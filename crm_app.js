@@ -33863,6 +33863,71 @@ function renderMultiAccountsHub() {
     countBadge.className = connectedCount > 0 ? "bg-emerald-400 text-slate-900 text-[10px] font-extrabold px-2.5 py-0.5 rounded-full" : "bg-amber-400 text-slate-900 text-[10px] font-extrabold px-2.5 py-0.5 rounded-full";
   }
 
+  const fullSig = accounts.map(acc =>
+    `${acc.id}|${acc.status}|${acc.connected_number || ''}|${acc.label || ''}|${ACTIVE_SEND_ACCOUNT_ID}|${acc.qr_image ? acc.qr_image.length : 0}|${canSettingsCreate}|${canSettingsEdit}|${canSettingsDelete}`
+  ).join(';;');
+
+  // Skip DOM rebuild if nothing changed (prevents 3.5s/5s container blink)
+  if (container.dataset.lastHubSig === fullSig && container.children.length === accounts.length) {
+    if (typeof window !== 'undefined') {
+      if (window._qrHubPollTimer) {
+        clearTimeout(window._qrHubPollTimer);
+        window._qrHubPollTimer = null;
+      }
+      const hasPendingScan = accounts.some(a => a.status === 'SCAN_QR' || a.status === 'CONNECTING');
+      if (hasPendingScan && ACTIVE_VIEW === 'settings') {
+        window._qrHubPollTimer = setTimeout(() => {
+          if (ACTIVE_VIEW === 'settings') fetchQRBridgeStatus();
+        }, 3500);
+      }
+    }
+    return;
+  }
+
+  // If all cards already exist and only QR image(s) updated, swap img.src in-place without rebuilding container
+  if (container.children.length === accounts.length) {
+    let canPatchQrOnly = true;
+    accounts.forEach(acc => {
+      const cardEl = document.getElementById(`wa-account-card-${acc.id}`);
+      const prevStatus = cardEl ? cardEl.dataset.status : '';
+      if (!cardEl || prevStatus !== acc.status || acc.status !== 'SCAN_QR' || !acc.qr_image) {
+        if (prevStatus !== acc.status) canPatchQrOnly = false;
+      }
+    });
+    if (canPatchQrOnly && accounts.some(a => a.status === 'SCAN_QR' && a.qr_image)) {
+      let patchedAll = true;
+      accounts.forEach(acc => {
+        if (acc.status === 'SCAN_QR' && acc.qr_image) {
+          const imgEl = document.getElementById(`wa-qr-img-${acc.id}`);
+          const overlayEl = document.getElementById(`wa-qr-overlay-${acc.id}`);
+          if (imgEl) {
+            if (imgEl.src !== acc.qr_image) imgEl.src = acc.qr_image;
+            if (overlayEl) overlayEl.classList.add('hidden');
+          } else {
+            patchedAll = false;
+          }
+        }
+      });
+      if (patchedAll) {
+        container.dataset.lastHubSig = fullSig;
+        if (typeof window !== 'undefined') {
+          if (window._qrHubPollTimer) {
+            clearTimeout(window._qrHubPollTimer);
+            window._qrHubPollTimer = null;
+          }
+          const hasPendingScan = accounts.some(a => a.status === 'SCAN_QR' || a.status === 'CONNECTING');
+          if (hasPendingScan && ACTIVE_VIEW === 'settings') {
+            window._qrHubPollTimer = setTimeout(() => {
+              if (ACTIVE_VIEW === 'settings') fetchQRBridgeStatus();
+            }, 3500);
+          }
+        }
+        return;
+      }
+    }
+  }
+
+  container.dataset.lastHubSig = fullSig;
   container.innerHTML = accounts.map((acc, index) => {
     const isConnected = acc.status === 'CONNECTED';
     const isReconnecting = acc.status === 'RECONNECTING';
@@ -33875,7 +33940,7 @@ function renderMultiAccountsHub() {
     const isSelectedActive = (ACTIVE_SEND_ACCOUNT_ID === acc.id);
 
     return `
-      <div class="bg-white rounded-2xl border ${isSelectedActive ? 'border-brand-wa ring-2 ring-brand-wa/30 shadow-md' : (isConnected ? 'border-emerald-300 ring-1 ring-emerald-200' : (isReconnecting ? 'border-amber-300 ring-1 ring-amber-200 shadow-sm' : 'border-amber-200 shadow-sm'))} p-3.5 sm:p-5 space-y-3.5 sm:space-y-4 flex flex-col justify-between transition-all">
+      <div id="wa-account-card-${acc.id}" data-status="${acc.status}" class="bg-white rounded-2xl border ${isSelectedActive ? 'border-brand-wa ring-2 ring-brand-wa/30 shadow-md' : (isConnected ? 'border-emerald-300 ring-1 ring-emerald-200' : (isReconnecting ? 'border-amber-300 ring-1 ring-amber-200 shadow-sm' : 'border-amber-200 shadow-sm'))} p-3.5 sm:p-5 space-y-3.5 sm:space-y-4 flex flex-col justify-between transition-all">
         
         <!-- Account Card Header -->
         <div class="flex items-start justify-between gap-2">
@@ -33908,8 +33973,12 @@ function renderMultiAccountsHub() {
             </div>
 
             <!-- Crisp QR Code Image -->
-            <div class="p-2 sm:p-2.5 bg-white rounded-xl shadow-md border border-amber-200 max-w-full">
-              <img src="${acc.qr_image}" alt="Scan WhatsApp QR" class="w-44 h-44 sm:w-52 sm:h-52 max-w-full rounded-lg object-contain mx-auto">
+            <div id="wa-qr-box-${acc.id}" class="relative p-2 sm:p-2.5 bg-white rounded-xl shadow-md border border-amber-200 max-w-full">
+              <img id="wa-qr-img-${acc.id}" src="${acc.qr_image}" alt="Scan WhatsApp QR" class="w-44 h-44 sm:w-52 sm:h-52 max-w-full rounded-lg object-contain mx-auto">
+              <div id="wa-qr-overlay-${acc.id}" class="hidden absolute inset-0 bg-white/85 backdrop-blur-[1px] rounded-xl flex flex-col items-center justify-center gap-1.5">
+                <span class="material-symbols-outlined text-[24px] text-amber-600 animate-spin">progress_activity</span>
+                <span class="text-[11px] font-bold text-amber-900">Refreshing QR...</span>
+              </div>
             </div>
 
             <!-- Step-by-Step Scan Instructions -->
@@ -34128,23 +34197,30 @@ function generateFreshAccountQR(accountId) {
   const targetId = accountId || 'account_1';
   showToast('Generating QR Code...', 'Initializing fresh WhatsApp session for scanning.', 'qr_code_scanner', 'emerald');
 
-  // Immediately mark account as CONNECTING in UI so user sees instant feedback
-  if (!Array.isArray(MULTI_ACCOUNTS_STATE)) MULTI_ACCOUNTS_STATE = [];
-  let acc = MULTI_ACCOUNTS_STATE.find(a => a.id === targetId);
-  if (acc) {
-    acc.status = 'CONNECTING';
-    acc.qr_image = null;
+  const existingQrImg = document.getElementById(`wa-qr-img-${targetId}`);
+  const existingQrOverlay = document.getElementById(`wa-qr-overlay-${targetId}`);
+  if (existingQrImg && existingQrOverlay) {
+    // Smooth QR-only refresh: keep the card intact and only show spinner over the QR image box
+    existingQrOverlay.classList.remove('hidden');
   } else {
-    MULTI_ACCOUNTS_STATE.push({ id: targetId, status: 'CONNECTING', qr_image: null });
-  }
-  if (Array.isArray(CRM_STATE?.whatsappLines)) {
-    const line = CRM_STATE.whatsappLines.find(a => a.id === targetId);
-    if (line) {
-      line.status = 'CONNECTING';
-      line.qr_image = null;
+    // Immediately mark account as CONNECTING in UI so user sees instant feedback
+    if (!Array.isArray(MULTI_ACCOUNTS_STATE)) MULTI_ACCOUNTS_STATE = [];
+    let acc = MULTI_ACCOUNTS_STATE.find(a => a.id === targetId);
+    if (acc) {
+      acc.status = 'CONNECTING';
+      acc.qr_image = null;
+    } else {
+      MULTI_ACCOUNTS_STATE.push({ id: targetId, status: 'CONNECTING', qr_image: null });
     }
+    if (Array.isArray(CRM_STATE?.whatsappLines)) {
+      const line = CRM_STATE.whatsappLines.find(a => a.id === targetId);
+      if (line) {
+        line.status = 'CONNECTING';
+        line.qr_image = null;
+      }
+    }
+    renderMultiAccountsHub();
   }
-  renderMultiAccountsHub();
 
   fetch(`${getBridgeBaseUrl()}/api/accounts/refresh_qr`, {
     method: 'POST',
