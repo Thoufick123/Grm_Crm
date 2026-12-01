@@ -33863,9 +33863,10 @@ function renderMultiAccountsHub() {
     countBadge.className = connectedCount > 0 ? "bg-emerald-400 text-slate-900 text-[10px] font-extrabold px-2.5 py-0.5 rounded-full" : "bg-amber-400 text-slate-900 text-[10px] font-extrabold px-2.5 py-0.5 rounded-full";
   }
 
-  const fullSig = accounts.map(acc =>
-    `${acc.id}|${acc.status}|${acc.connected_number || ''}|${acc.label || ''}|${ACTIVE_SEND_ACCOUNT_ID}|${acc.qr_image ? acc.qr_image.length : 0}|${canSettingsCreate}|${canSettingsEdit}|${canSettingsDelete}`
-  ).join(';;');
+  const fullSig = accounts.map(acc => {
+    const sigPhone = (acc.status === 'CONNECTED' || acc.status === 'RECONNECTING') ? (acc.connected_number || '') : '';
+    return `${acc.id}|${acc.status}|${sigPhone}|${acc.label || ''}|${ACTIVE_SEND_ACCOUNT_ID}|${acc.qr_image ? acc.qr_image.length : 0}|${canSettingsCreate}|${canSettingsEdit}|${canSettingsDelete}`;
+  }).join(';;');
 
   // Skip DOM rebuild if nothing changed (prevents 3.5s/5s container blink)
   if (container.dataset.lastHubSig === fullSig && container.children.length === accounts.length) {
@@ -33884,22 +33885,31 @@ function renderMultiAccountsHub() {
     return;
   }
 
-  // If all cards already exist and only QR image(s) updated, swap img.src in-place without rebuilding container
+  // If all cards already exist and only QR image(s) updated (or QR is mid-refresh), swap img.src in-place without rebuilding container
   if (container.children.length === accounts.length) {
     let canPatchQrOnly = true;
     accounts.forEach(acc => {
       const cardEl = document.getElementById(`wa-account-card-${acc.id}`);
       const prevStatus = cardEl ? cardEl.dataset.status : '';
-      if (!cardEl || prevStatus !== acc.status || acc.status !== 'SCAN_QR' || !acc.qr_image) {
-        if (prevStatus !== acc.status) canPatchQrOnly = false;
+      const overlayEl = document.getElementById(`wa-qr-overlay-${acc.id}`);
+      const isQrRefreshing = overlayEl && !overlayEl.classList.contains('hidden');
+      if (isQrRefreshing && (acc.status === 'CONNECTING' || (acc.status === 'SCAN_QR' && !acc.qr_image))) {
+        return; // Keep QR card + overlay intact while waiting for new QR image
+      }
+      if (!cardEl || prevStatus !== acc.status) {
+        canPatchQrOnly = false;
       }
     });
-    if (canPatchQrOnly && accounts.some(a => a.status === 'SCAN_QR' && a.qr_image)) {
+    if (canPatchQrOnly && accounts.some(a => a.status === 'SCAN_QR' || document.getElementById(`wa-qr-overlay-${a.id}`))) {
       let patchedAll = true;
       accounts.forEach(acc => {
+        const overlayEl = document.getElementById(`wa-qr-overlay-${acc.id}`);
+        const isQrRefreshing = overlayEl && !overlayEl.classList.contains('hidden');
+        if (isQrRefreshing && (acc.status === 'CONNECTING' || (acc.status === 'SCAN_QR' && !acc.qr_image))) {
+          return;
+        }
         if (acc.status === 'SCAN_QR' && acc.qr_image) {
           const imgEl = document.getElementById(`wa-qr-img-${acc.id}`);
-          const overlayEl = document.getElementById(`wa-qr-overlay-${acc.id}`);
           if (imgEl) {
             if (imgEl.src !== acc.qr_image) imgEl.src = acc.qr_image;
             if (overlayEl) overlayEl.classList.add('hidden');
