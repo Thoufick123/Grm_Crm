@@ -1128,6 +1128,59 @@
       min-width: 0 !important;
     }
 
+    @media (max-width: 767px) {
+      html,
+      body {
+        height: auto !important;
+        min-height: 100%;
+        overflow-x: hidden;
+        overflow-y: auto;
+      }
+
+      body {
+        min-height: 100dvh !important;
+        max-height: none !important;
+        overflow-x: hidden !important;
+        overflow-y: auto !important;
+      }
+
+      body > div.flex-1.flex.flex-col.h-full.overflow-hidden {
+        height: auto !important;
+        min-height: 100dvh !important;
+        overflow: visible !important;
+      }
+
+      main {
+        flex: 0 0 auto !important;
+        min-height: 0 !important;
+        overflow: visible !important;
+      }
+
+      #view-inbox,
+      main > section[id^="view-"] {
+        height: auto !important;
+        max-height: none !important;
+        overflow: visible !important;
+      }
+
+      #submodule-inbox-chats,
+      #inbox-left-panel {
+        height: auto !important;
+        max-height: none !important;
+        overflow: visible !important;
+      }
+
+      #submodule-inbox-chats {
+        flex: 0 0 auto;
+      }
+
+      #conversation-list-container {
+        flex: 0 0 auto;
+        max-height: none;
+        overflow: visible !important;
+      }
+    }
+
     /* Dedicated Print Styling for Packing Slips & Thermal Labels */
     @media print {
       body * {

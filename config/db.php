@@ -624,6 +624,8 @@ function initializeDatabaseSchema($pdo) {
         CREATE TABLE IF NOT EXISTS `products` (
             `id` INT AUTO_INCREMENT PRIMARY KEY,
             `sku` VARCHAR(50) UNIQUE NOT NULL,
+            `parent_sku` VARCHAR(50) NULL,
+            `parent_name` VARCHAR(150) NULL,
             `name` VARCHAR(150) NOT NULL,
             `category` VARCHAR(50) NOT NULL,
             `subcategory` VARCHAR(100) NULL,
@@ -631,6 +633,7 @@ function initializeDatabaseSchema($pdo) {
             `color` VARCHAR(50) NOT NULL,
             `fabric` VARCHAR(100) NULL,
             `specifications` TEXT NULL,
+            `custom_attributes` TEXT NULL,
             `price` DECIMAL(10,2) NOT NULL,
             `mrp` DECIMAL(10,2) NULL,
             `physical_stock` INT DEFAULT 0,
@@ -653,8 +656,11 @@ function initializeDatabaseSchema($pdo) {
             'description'    => "ALTER TABLE `products` ADD COLUMN `description` TEXT NULL AFTER `image`",
             'specifications' => "ALTER TABLE `products` ADD COLUMN `specifications` TEXT NULL AFTER `fabric`",
             'custom_caption' => "ALTER TABLE `products` ADD COLUMN `custom_caption` TEXT NULL AFTER `description`",
-            'delivery_note'  => "ALTER TABLE `products` ADD COLUMN `delivery_note` TEXT NULL AFTER `custom_caption`",
-            'account_id'     => "ALTER TABLE `products` ADD COLUMN `account_id` VARCHAR(50) DEFAULT 'account_1' AFTER `delivery_note`"
+            'delivery_note'     => "ALTER TABLE `products` ADD COLUMN `delivery_note` TEXT NULL AFTER `custom_caption`",
+            'account_id'        => "ALTER TABLE `products` ADD COLUMN `account_id` VARCHAR(50) DEFAULT 'account_1' AFTER `delivery_note`",
+            'parent_sku'        => "ALTER TABLE `products` ADD COLUMN `parent_sku` VARCHAR(50) NULL AFTER `sku`",
+            'parent_name'       => "ALTER TABLE `products` ADD COLUMN `parent_name` VARCHAR(150) NULL AFTER `parent_sku`",
+            'custom_attributes' => "ALTER TABLE `products` ADD COLUMN `custom_attributes` TEXT NULL AFTER `specifications`"
         ];
         foreach ($colDefs as $cName => $sql) {
             if (!in_array($cName, $existingCols)) {

@@ -3952,6 +3952,10 @@ function mergeCatalogProductsWithDB(dbRawProducts) {
   const mappedDb = dbRawProducts.map(p => ({
     id: p.id,
     sku: p.sku,
+    parentSku: p.parent_sku || p.parentSku || '',
+    parent_sku: p.parent_sku || p.parentSku || '',
+    parentName: p.parent_name || p.parentName || '',
+    parent_name: p.parent_name || p.parentName || '',
     name: p.name,
     category: p.category,
     subcategory: p.subcategory || '',
@@ -3975,6 +3979,8 @@ function mergeCatalogProductsWithDB(dbRawProducts) {
     reservedStock: parseInt(p.reserved_stock ?? p.reservedStock) || 0,
     image: p.image || getSmartProductImage(p),
     description: p.description || '',
+    delivery_note: p.delivery_note || p.deliveryNote || '',
+    deliveryNote: p.delivery_note || p.deliveryNote || '',
     custom_caption: p.custom_caption || p.customCaption || '',
     customCaption: p.custom_caption || p.customCaption || '',
     accountId: p.account_id || p.accountId || 'account_1'
@@ -3992,12 +3998,27 @@ function mergeCatalogProductsWithDB(dbRawProducts) {
       return {
         ...localMatch,
         ...dbP,
+        parentSku: dbP.parentSku || localMatch.parentSku || '',
+        parent_sku: dbP.parent_sku || localMatch.parent_sku || '',
+        parentName: dbP.parentName || localMatch.parentName || '',
+        parent_name: dbP.parent_name || localMatch.parent_name || '',
         image: bestImg,
         customAttributes: (dbP.customAttributes && Object.keys(dbP.customAttributes).length > 0) ? dbP.customAttributes : (localMatch.customAttributes || {}),
         specifications: (dbP.specifications && dbP.specifications.length > 0) ? dbP.specifications : (localMatch.specifications || [])
       };
     }
     return dbP;
+  });
+
+  // Preserve any newly saved product from the last 15s if an in-flight sync returned before DB write
+  const nowTs = Date.now();
+  localProducts.forEach(lp => {
+    if (lp && lp._justSavedAt && (nowTs - lp._justSavedAt < 15000)) {
+      const existsInMerged = merged.some(mp => (mp.id && lp.id && String(mp.id) === String(lp.id)) || (mp.sku && lp.sku && mp.sku === lp.sku));
+      if (!existsInMerged) {
+        merged.push(lp);
+      }
+    }
   });
 
   CRM_STATE.products = merged;
@@ -26251,7 +26272,19 @@ function scrollAndFocusProductField(el) {
   el.focus();
 }
 
-function refreshCatalogUIAfterProductSave() {
+function refreshCatalogUIAfterProductSave(savedCategory, savedSubcategory) {
+  if (typeof CATALOG_STOCK_STATUS_FILTER !== 'undefined' && CATALOG_STOCK_STATUS_FILTER && CATALOG_STOCK_STATUS_FILTER !== 'ALL') {
+    CATALOG_STOCK_STATUS_FILTER = 'ALL';
+  }
+  const catFilterEl = document.getElementById('catalog-category-filter');
+  if (catFilterEl && catFilterEl.value && catFilterEl.value !== 'ALL' && savedCategory && catFilterEl.value.toLowerCase() !== savedCategory.toLowerCase()) {
+    catFilterEl.value = 'ALL';
+  }
+  const subFilterEl = document.getElementById('catalog-subcategory-filter');
+  if (subFilterEl && subFilterEl.value && subFilterEl.value !== 'ALL' && savedSubcategory && subFilterEl.value.toLowerCase() !== savedSubcategory.toLowerCase()) {
+    subFilterEl.value = 'ALL';
+  }
+  if (typeof populateCatalogCategoryFilters === 'function') populateCatalogCategoryFilters();
   if (typeof filterCatalogGrid === 'function') filterCatalogGrid();
   if (typeof renderCatalogGrid === 'function') renderCatalogGrid();
   if (typeof updateOrderProductDropdown === 'function') updateOrderProductDropdown();
@@ -26433,19 +26466,20 @@ async function handleProductFormSubmit(e) {
             ...CRM_STATE.products[existingIdx],
             ...vp,
             id: finalId || CRM_STATE.products[existingIdx].id,
-            image: savedMatch?.image || vp.image
+            image: savedMatch?.image || vp.image,
+            _justSavedAt: Date.now()
           };
         } else {
           const nextId = finalId || (CRM_STATE.products.length > 0
             ? Math.max(...CRM_STATE.products.map(p => Number(p.id) || 0)) + 1
             : 1);
-          CRM_STATE.products.push({ ...vp, id: nextId, image: savedMatch?.image || vp.image });
+          CRM_STATE.products.push({ ...vp, id: nextId, image: savedMatch?.image || vp.image, _justSavedAt: Date.now() });
         }
       });
 
       saveCRMState();
       closeModal('modal-product-edit');
-      refreshCatalogUIAfterProductSave();
+      refreshCatalogUIAfterProductSave(category, subcategory);
       showToast('Matrix Saved', `Saved ${variantsPayload.length} product variants with individual pricing & inventory!`, 'check_circle', 'emerald');
       return;
     }
@@ -26531,6 +26565,7 @@ async function handleProductFormSubmit(e) {
       Object.assign(existing, singlePayload);
       if (respData.id) existing.id = respData.id;
       if (respData.image) existing.image = respData.image;
+      existing._justSavedAt = Date.now();
     } else {
       const newId = respData.id || (CRM_STATE.products.length > 0
         ? Math.max(...CRM_STATE.products.map(p => Number(p.id) || 0)) + 1
@@ -26538,14 +26573,15 @@ async function handleProductFormSubmit(e) {
       existing = {
         ...singlePayload,
         id: newId,
-        image: respData.image || singlePayload.image
+        image: respData.image || singlePayload.image,
+        _justSavedAt: Date.now()
       };
       CRM_STATE.products.push(existing);
     }
 
     saveCRMState();
     closeModal('modal-product-edit');
-    refreshCatalogUIAfterProductSave();
+    refreshCatalogUIAfterProductSave(category, subcategory);
     showToast('Garment Catalog Updated', `${sku} (${name}) price (₹${price}) saved successfully!`, 'check_circle', 'emerald');
   } catch (err) {
     console.error('Critical handleProductFormSubmit error:', err);

@@ -5881,6 +5881,8 @@ if ($action === 'save_product' && $_SERVER['REQUEST_METHOD'] === 'POST') {
             try {
                 $id = $p['id'] ?? null;
                 $sku = strtoupper(trim($p['sku']));
+                $parentSku = trim($p['parent_sku'] ?? ($p['parentSku'] ?? ''));
+                $parentName = trim($p['parent_name'] ?? ($p['parentName'] ?? ''));
                 $name = trim($p['name']);
                 $category = $p['category'] ?? '';
                 $subcategory = $p['subcategory'] ?? ($p['subCategory'] ?? '');
@@ -5889,6 +5891,8 @@ if ($action === 'save_product' && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 $fabric = $p['fabric'] ?? '';
                 $specs = $p['specifications'] ?? ($p['specs'] ?? null);
                 $specifications = !empty($specs) ? (is_string($specs) ? $specs : json_encode($specs, JSON_UNESCAPED_UNICODE)) : null;
+                $customAttrsRaw = $p['custom_attributes'] ?? ($p['customAttributes'] ?? null);
+                $customAttributes = !empty($customAttrsRaw) ? (is_string($customAttrsRaw) ? $customAttrsRaw : json_encode($customAttrsRaw, JSON_UNESCAPED_UNICODE)) : null;
                 $price = (float)($p['price'] ?? 0);
                 $mrp = !empty($p['mrp']) ? (float)$p['mrp'] : null;
                 $physical = (int)($p['physical_stock'] ?? ($p['physicalStock'] ?? 0));
@@ -5945,37 +5949,38 @@ if ($action === 'save_product' && $_SERVER['REQUEST_METHOD'] === 'POST') {
                     }
                     $stmt = $pdo->prepare("
                         UPDATE `products` SET 
-                            `sku` = ?, `name` = ?, `category` = ?, `subcategory` = ?, `size` = ?, `color` = ?, 
-                            `fabric` = ?, `specifications` = ?, `price` = ?, `mrp` = ?, `physical_stock` = ?, `reserved_stock` = ?, 
+                            `sku` = ?, `parent_sku` = ?, `parent_name` = ?, `name` = ?, `category` = ?, `subcategory` = ?, `size` = ?, `color` = ?, 
+                            `fabric` = ?, `specifications` = ?, `custom_attributes` = ?, `price` = ?, `mrp` = ?, `physical_stock` = ?, `reserved_stock` = ?, 
                             `image` = ?, `description` = ?, `delivery_note` = ?, `account_id` = ?
                         WHERE `id` = ?
                     ");
                     $stmt->execute([
-                        $sku, $name, $category, $subcategory, $size, $color, 
-                        $fabric, $specifications, $price, $mrp, $physical, $reserved, 
+                        $sku, $parentSku ?: null, $parentName ?: null, $name, $category, $subcategory, $size, $color, 
+                        $fabric, $specifications, $customAttributes, $price, $mrp, $physical, $reserved, 
                         $image, $description, $deliveryNote, $accountId, $targetId
                     ]);
                     $savedIds[] = (int)$targetId;
-                    $savedRows[] = ['id' => (int)$targetId, 'sku' => $sku, 'price' => $price, 'mrp' => $mrp, 'physical_stock' => $physical, 'reserved_stock' => $reserved, 'image' => $image, 'delivery_note' => $deliveryNote];
+                    $savedRows[] = ['id' => (int)$targetId, 'sku' => $sku, 'parent_sku' => $parentSku, 'parent_name' => $parentName, 'price' => $price, 'mrp' => $mrp, 'physical_stock' => $physical, 'reserved_stock' => $reserved, 'image' => $image, 'delivery_note' => $deliveryNote];
                 } else {
                     $stmt = $pdo->prepare("
-                        INSERT INTO `products` (`sku`, `name`, `category`, `subcategory`, `size`, `color`, `fabric`, `specifications`, `price`, `mrp`, `physical_stock`, `reserved_stock`, `image`, `description`, `delivery_note`, `account_id`)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        INSERT INTO `products` (`sku`, `parent_sku`, `parent_name`, `name`, `category`, `subcategory`, `size`, `color`, `fabric`, `specifications`, `custom_attributes`, `price`, `mrp`, `physical_stock`, `reserved_stock`, `image`, `description`, `delivery_note`, `account_id`)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         ON DUPLICATE KEY UPDATE 
+                            `parent_sku` = VALUES(`parent_sku`), `parent_name` = VALUES(`parent_name`),
                             `name` = VALUES(`name`), `category` = VALUES(`category`), `subcategory` = VALUES(`subcategory`),
                             `size` = VALUES(`size`), `color` = VALUES(`color`), `fabric` = VALUES(`fabric`),
-                            `specifications` = VALUES(`specifications`),
+                            `specifications` = VALUES(`specifications`), `custom_attributes` = VALUES(`custom_attributes`),
                             `price` = VALUES(`price`), `mrp` = VALUES(`mrp`), `physical_stock` = VALUES(`physical_stock`),
                             `image` = VALUES(`image`), `description` = VALUES(`description`), `delivery_note` = VALUES(`delivery_note`), `account_id` = VALUES(`account_id`)
                     ");
                     $stmt->execute([
-                        $sku, $name, $category, $subcategory, $size, $color, 
-                        $fabric, $specifications, $price, $mrp, $physical, $reserved, 
+                        $sku, $parentSku ?: null, $parentName ?: null, $name, $category, $subcategory, $size, $color, 
+                        $fabric, $specifications, $customAttributes, $price, $mrp, $physical, $reserved, 
                         $image, $description, $deliveryNote, $accountId
                     ]);
                     $insertedId = (int)($pdo->lastInsertId() ?: $targetId);
                     $savedIds[] = $insertedId;
-                    $savedRows[] = ['id' => $insertedId, 'sku' => $sku, 'price' => $price, 'mrp' => $mrp, 'physical_stock' => $physical, 'reserved_stock' => $reserved, 'image' => $image, 'delivery_note' => $deliveryNote];
+                    $savedRows[] = ['id' => $insertedId, 'sku' => $sku, 'parent_sku' => $parentSku, 'parent_name' => $parentName, 'price' => $price, 'mrp' => $mrp, 'physical_stock' => $physical, 'reserved_stock' => $reserved, 'image' => $image, 'delivery_note' => $deliveryNote];
                 }
             } catch (Exception $e) {
                 error_log("save_product exception for {$p['sku']}: " . $e->getMessage());
