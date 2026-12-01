@@ -8119,15 +8119,44 @@ function renderInboxConversationList() {
   const availableAccounts = getAvailableWhatsAppAccounts();
   const availableAccountIds = availableAccounts.map(a => a.id);
 
+  // If saved ACTIVE_SEND_ACCOUNT_ID no longer exists in availableAccounts, reset to 'all'
+  if (ACTIVE_SEND_ACCOUNT_ID && ACTIVE_SEND_ACCOUNT_ID !== 'all' && availableAccountIds.length > 0 && !availableAccountIds.includes(ACTIVE_SEND_ACCOUNT_ID)) {
+    ACTIVE_SEND_ACCOUNT_ID = 'all';
+    try { if (typeof localStorage !== 'undefined') localStorage.setItem('GRM_ACTIVE_SEND_ACCOUNT_ID', 'all'); } catch (e) {}
+  }
+
   if (ACTIVE_SEND_ACCOUNT_ID && ACTIVE_SEND_ACCOUNT_ID !== 'all') {
     const targetStr = String(ACTIVE_SEND_ACCOUNT_ID).trim().toLowerCase();
-    const isPrimaryTarget = targetStr === 'account_1' || targetStr === '1' || targetStr.includes('primary') || targetStr.startsWith('account_1795');
+    const selectedAccObj = availableAccounts.find(a => String(a.id).trim().toLowerCase() === targetStr);
+    const selectedPhone10 = selectedAccObj && selectedAccObj.phone
+      ? String(selectedAccObj.phone).replace(/[^0-9]/g, '').slice(-10)
+      : '';
+
+    // Canonical matching: include all account IDs that share the same normalized WhatsApp phone number
+    const matchingAccountIds = new Set([targetStr]);
+    if (selectedPhone10.length === 10) {
+      availableAccounts.forEach(a => {
+        const aPhone10 = String(a.phone || '').replace(/[^0-9]/g, '').slice(-10);
+        if (aPhone10 === selectedPhone10) {
+          matchingAccountIds.add(String(a.id).trim().toLowerCase());
+        }
+      });
+    }
+
+    const isPrimaryTarget = matchingAccountIds.has('account_1') || targetStr === '1' || targetStr.includes('primary') || targetStr.startsWith('account_1795');
 
     const lineCards = customerCards.filter(c => {
       const acc = String(c.accountId || c.customer?.accountId || 'account_1').trim().toLowerCase();
       const isPrimaryAcc = acc === 'account_1' || acc === '1' || acc.includes('primary') || acc.startsWith('account_1795') || !c.accountId;
-      if (isPrimaryTarget) {
-        return isPrimaryAcc;
+      if (isPrimaryTarget && isPrimaryAcc) {
+        return true;
+      }
+      if (matchingAccountIds.has(acc)) {
+        return true;
+      }
+      if (selectedPhone10.length === 10 && c.businessNumber) {
+        const cardBiz10 = String(c.businessNumber).replace(/[^0-9]/g, '').slice(-10);
+        if (cardBiz10 === selectedPhone10) return true;
       }
       return acc === targetStr || targetStr.includes(acc) || acc.includes(targetStr);
     });

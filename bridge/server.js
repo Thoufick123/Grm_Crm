@@ -1451,6 +1451,25 @@ async function initAccountSession(accountId, label = 'WhatsApp Account') {
 
                 const rawId = sock.user?.id || '';
                 const cleanNum = rawId.split(':')[0].split('@')[0];
+                const cleanNum10 = cleanNum.replace(/[^0-9]/g, '').slice(-10);
+
+                // Prevent multiple independent Baileys sessions from connecting to the same WhatsApp number
+                if (cleanNum10.length === 10) {
+                    for (const [otherId, otherObj] of accounts.entries()) {
+                        if (otherId !== accountId && otherObj.status === 'CONNECTED' && otherObj.connectedNumber) {
+                            const other10 = String(otherObj.connectedNumber).replace(/[^0-9]/g, '').slice(-10);
+                            if (other10 === cleanNum10) {
+                                console.warn(`[QR Bridge - ${accountId}] Duplicate session detected for ${cleanNum} (already active on ${otherId}). Closing duplicate socket.`);
+                                accountObj.status = 'DISCONNECTED';
+                                accountObj.isStarting = false;
+                                try { sock.end(undefined); } catch (e) {}
+                                broadcastAccountsUpdate();
+                                return;
+                            }
+                        }
+                    }
+                }
+
                 accountObj.connectedNumber = cleanNum.startsWith('+') ? cleanNum : ('+' + cleanNum);
                 accountObj.connectedName = sock.user?.name || `${label} (${accountObj.connectedNumber})`;
 
