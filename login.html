@@ -196,9 +196,20 @@
       }
     });
 
-    // Auto-redirect to dashboard if user is already signed in
+    // Auto-redirect to dashboard if user is already signed in and not timed out
     (function checkExistingSession() {
       try {
+        const TIMEOUT_MS = 10 * 60 * 1000;
+        const now = Date.now();
+        const lastAct = Number(localStorage.getItem('GRM_CRM_LAST_ACTIVITY')) || 0;
+        const tabInactive = Number(localStorage.getItem('GRM_CRM_TAB_INACTIVE_AT')) || 0;
+        if ((lastAct && now - lastAct >= TIMEOUT_MS) || (tabInactive && now - tabInactive >= TIMEOUT_MS)) {
+          localStorage.removeItem('GRM_CRM_SESSION');
+          sessionStorage.removeItem('GRM_CRM_SESSION');
+          localStorage.removeItem('GRM_CRM_LAST_ACTIVITY');
+          localStorage.removeItem('GRM_CRM_TAB_INACTIVE_AT');
+          return;
+        }
         const saved = localStorage.getItem('GRM_CRM_SESSION') || sessionStorage.getItem('GRM_CRM_SESSION');
         if (saved) {
           const user = JSON.parse(saved);
@@ -278,6 +289,8 @@
           localStorage.setItem('GRM_CRM_SESSION', JSON.stringify(data.user));
           sessionStorage.setItem('GRM_CRM_SESSION', JSON.stringify(data.user));
           localStorage.setItem('GRM_REMEMBER_FLAG', 'true');
+          localStorage.setItem('GRM_CRM_LAST_ACTIVITY', String(Date.now()));
+          localStorage.removeItem('GRM_CRM_TAB_INACTIVE_AT');
 
           successMsg.innerText = `Welcome, ${data.user.name}! Redirecting to your panel...`;
           successBox.classList.remove('hidden');
@@ -331,6 +344,8 @@
         localStorage.setItem('GRM_CRM_SESSION', JSON.stringify(accounts[u]));
         sessionStorage.setItem('GRM_CRM_SESSION', JSON.stringify(accounts[u]));
         localStorage.setItem('GRM_REMEMBER_FLAG', 'true');
+        localStorage.setItem('GRM_CRM_LAST_ACTIVITY', String(Date.now()));
+        localStorage.removeItem('GRM_CRM_TAB_INACTIVE_AT');
 
         successMsg.innerText = `Welcome, ${accounts[u].name}! Redirecting...`;
         successBox.classList.remove('hidden');

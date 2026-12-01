@@ -36,8 +36,8 @@ if (empty($_SESSION['user'])) {
     }
 }
 
-$currentUser = $_SESSION['user'];
-$isAdmin = ($currentUser['role'] === 'admin');
+$currentUser = is_array($_SESSION['user']) ? $_SESSION['user'] : [];
+$isAdmin = (($currentUser['role'] ?? '') === 'admin' || ($currentUser['id'] ?? '') === 'admin');
 
 // Load configured WhatsApp account for initial render
 $waPhone = '+91 86680 07593';

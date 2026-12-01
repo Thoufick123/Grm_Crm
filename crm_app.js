@@ -1480,7 +1480,8 @@ function getCurrentUser() {
     if (url.includes('api.php') || url.includes('auth.php')) {
       init.credentials = init.credentials || 'same-origin';
       init.headers = init.headers || {};
-      const curUser = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER) ? CURRENT_USER : (typeof getCurrentUser === 'function' ? getCurrentUser() : null);
+      const isLoggingOut = (typeof CRM_LOGOUT_IN_PROGRESS !== 'undefined' && CRM_LOGOUT_IN_PROGRESS);
+      const curUser = (!isLoggingOut && typeof CURRENT_USER !== 'undefined' && CURRENT_USER) ? CURRENT_USER : ((!isLoggingOut && typeof getCurrentUser === 'function') ? getCurrentUser() : null);
       if (curUser && curUser.id) {
         if (typeof Headers !== 'undefined' && init.headers instanceof Headers) {
           if (!init.headers.has('X-User-Id')) init.headers.append('X-User-Id', curUser.id);
@@ -1492,10 +1493,10 @@ function getCurrentUser() {
     return _origFetch.call(this, resource, init).then(res => {
       if (res.status === 401 && (url.includes('api.php?action=get_state') || url.includes('api.php?action=get_all'))) {
         console.warn('[CRM Auth Guard] Session expired or invalid, redirecting to login.');
-        if (typeof window !== 'undefined' && window.location && !window.location.pathname.endsWith('login.html')) {
+        if (typeof window !== 'undefined' && window.location && !window.location.pathname.endsWith('login.html') && !window.location.pathname.endsWith('login.php')) {
           localStorage.removeItem('GRM_CRM_SESSION');
           sessionStorage.removeItem('GRM_CRM_SESSION');
-          window.location.href = 'login.html';
+          window.location.href = (typeof getCRMLoginPageUrl === 'function') ? getCRMLoginPageUrl() : 'login.html';
         }
       }
       return res;
@@ -6785,21 +6786,36 @@ if (typeof window !== 'undefined') {
 // 2. AUTHENTICATION & ROLE-BASED ACCESS CONTROL (RBAC) SYSTEM
 // =========================================================================
 
-const CRM_IDLE_TIMEOUT_MS = 5 * 60 * 1000;
+const CRM_IDLE_TIMEOUT_MS = 10 * 60 * 1000;
+const CRM_TAB_INACTIVE_TIMEOUT_MS = 10 * 60 * 1000;
 const CRM_IDLE_ACTIVITY_KEY = 'GRM_CRM_LAST_ACTIVITY';
+const CRM_TAB_INACTIVE_KEY = 'GRM_CRM_TAB_INACTIVE_AT';
 const CRM_ACTIVE_TAB_KEY_PREFIX = 'GRM_CRM_ACTIVE_TAB_';
 const CRM_ACTIVE_TAB_HEARTBEAT_MS = 30000;
 const CRM_ACTIVE_TAB_STALE_MS = 15 * 60 * 1000;
 let CRM_IDLE_LOGOUT_TIMER = null;
+let CRM_TAB_INACTIVE_TIMER = null;
 let CRM_IDLE_LAST_ACTIVITY_AT = 0;
 let CRM_IDLE_LAST_STORAGE_WRITE_AT = 0;
 let CRM_IDLE_EVENTS_BOUND = false;
 let CRM_IDLE_STORAGE_WARNING_SHOWN = false;
+let CRM_LOGOUT_IN_PROGRESS = false;
 let CRM_ACTIVE_TAB_KEY = null;
 let CRM_ACTIVE_TAB_HEARTBEAT = null;
 let CRM_TAB_EXIT_NAVIGATION_TYPE = null;
 let CRM_TAB_CLOSE_EVENTS_BOUND = false;
 let CRM_NAVIGATION_API_AVAILABLE = false;
+
+function isCRMPhpHosted() {
+  if (typeof window === 'undefined') return false;
+  if (window.PHP_USER_SESSION) return true;
+  const path = (window.location && window.location.pathname) ? window.location.pathname.toLowerCase() : '';
+  return path.endsWith('.php');
+}
+
+function getCRMLoginPageUrl() {
+  return isCRMPhpHosted() ? 'login.php' : 'login.html';
+}
 
 function getCRMIdleLastActivityAt() {
   let storedAt = 0;
@@ -6812,6 +6828,41 @@ function getCRMIdleLastActivityAt() {
     }
   }
   return Math.max(storedAt, CRM_IDLE_LAST_ACTIVITY_AT);
+}
+
+function getCRMTabInactiveAt() {
+  try {
+    return Number(localStorage.getItem(CRM_TAB_INACTIVE_KEY)) || 0;
+  } catch (err) {
+    return 0;
+  }
+}
+
+function writeCRMTabInactiveAt(timestamp) {
+  try {
+    if (timestamp) {
+      localStorage.setItem(CRM_TAB_INACTIVE_KEY, String(timestamp));
+    } else {
+      localStorage.removeItem(CRM_TAB_INACTIVE_KEY);
+    }
+  } catch (err) {
+    if (!CRM_IDLE_STORAGE_WARNING_SHOWN) {
+      console.warn('[CRM Tab Inactive] Could not update inactive timestamp:', err);
+      CRM_IDLE_STORAGE_WARNING_SHOWN = true;
+    }
+  }
+}
+
+function isCRMSessionTimedOut(now = Date.now()) {
+  const lastActivityAt = getCRMIdleLastActivityAt();
+  if (lastActivityAt && (now - lastActivityAt >= CRM_IDLE_TIMEOUT_MS)) {
+    return true;
+  }
+  const tabInactiveAt = getCRMTabInactiveAt();
+  if (tabInactiveAt && (now - tabInactiveAt >= CRM_TAB_INACTIVE_TIMEOUT_MS)) {
+    return true;
+  }
+  return false;
 }
 
 function writeCRMIdleActivity(timestamp) {
@@ -6830,7 +6881,7 @@ function writeCRMIdleActivity(timestamp) {
 function scheduleCRMIdleLogout() {
   if (CRM_IDLE_LOGOUT_TIMER) clearTimeout(CRM_IDLE_LOGOUT_TIMER);
   CRM_IDLE_LOGOUT_TIMER = null;
-  if (!CURRENT_USER) return;
+  if (CRM_LOGOUT_IN_PROGRESS || !CURRENT_USER) return;
 
   const remainingMs = CRM_IDLE_TIMEOUT_MS - (Date.now() - getCRMIdleLastActivityAt());
   if (remainingMs <= 0) {
@@ -6844,11 +6895,56 @@ function scheduleCRMIdleLogout() {
   }, remainingMs);
 }
 
+function scheduleCRMTabInactiveLogout() {
+  if (CRM_TAB_INACTIVE_TIMER) clearTimeout(CRM_TAB_INACTIVE_TIMER);
+  CRM_TAB_INACTIVE_TIMER = null;
+  if (CRM_LOGOUT_IN_PROGRESS || !CURRENT_USER) return;
+
+  const tabInactiveAt = getCRMTabInactiveAt();
+  if (!tabInactiveAt) return;
+
+  const remainingMs = CRM_TAB_INACTIVE_TIMEOUT_MS - (Date.now() - tabInactiveAt);
+  if (remainingMs <= 0) {
+    handleLogout();
+    return;
+  }
+
+  CRM_TAB_INACTIVE_TIMER = setTimeout(() => {
+    CRM_TAB_INACTIVE_TIMER = null;
+    scheduleCRMTabInactiveLogout();
+  }, remainingMs);
+}
+
+function syncCRMTabVisibilityState() {
+  if (CRM_LOGOUT_IN_PROGRESS || !CURRENT_USER) return;
+  updateCRMActiveTabMarker();
+
+  if (typeof document !== 'undefined' && document.hidden) {
+    if (!hasOtherVisibleCRMTabs()) {
+      if (!getCRMTabInactiveAt()) {
+        writeCRMTabInactiveAt(Date.now());
+      }
+      scheduleCRMTabInactiveLogout();
+    }
+  } else {
+    if (isCRMSessionTimedOut()) {
+      handleLogout();
+      return;
+    }
+    writeCRMTabInactiveAt(0);
+    if (CRM_TAB_INACTIVE_TIMER) {
+      clearTimeout(CRM_TAB_INACTIVE_TIMER);
+      CRM_TAB_INACTIVE_TIMER = null;
+    }
+    scheduleCRMIdleLogout();
+  }
+}
+
 function recordCRMUserActivity() {
-  if (!CURRENT_USER) return;
+  if (CRM_LOGOUT_IN_PROGRESS || !CURRENT_USER) return;
 
   const now = Date.now();
-  if (now - getCRMIdleLastActivityAt() >= CRM_IDLE_TIMEOUT_MS) {
+  if (isCRMSessionTimedOut(now)) {
     handleLogout();
     return;
   }
@@ -6862,10 +6958,28 @@ function recordCRMUserActivity() {
   }
 }
 
+function parseCRMActiveTabEntry(rawValue) {
+  if (!rawValue) return { ts: 0, visible: false };
+  const asNum = Number(rawValue);
+  if (!Number.isNaN(asNum) && asNum > 0) {
+    return { ts: asNum, visible: true };
+  }
+  try {
+    const parsed = JSON.parse(rawValue);
+    return {
+      ts: Number(parsed && parsed.ts) || 0,
+      visible: Boolean(parsed && parsed.visible)
+    };
+  } catch (err) {
+    return { ts: 0, visible: false };
+  }
+}
+
 function updateCRMActiveTabMarker() {
   if (!CRM_ACTIVE_TAB_KEY) return;
   try {
-    localStorage.setItem(CRM_ACTIVE_TAB_KEY, String(Date.now()));
+    const isVisible = (typeof document !== 'undefined') ? !document.hidden : true;
+    localStorage.setItem(CRM_ACTIVE_TAB_KEY, JSON.stringify({ ts: Date.now(), visible: isVisible }));
   } catch (err) {
     if (!CRM_IDLE_STORAGE_WARNING_SHOWN) {
       console.warn('[CRM Tab Close] Could not update active-tab marker:', err);
@@ -6887,20 +7001,24 @@ function stopCRMActiveTabTracking() {
   CRM_ACTIVE_TAB_KEY = null;
 }
 
-function hasOtherActiveCRMTabs() {
+function hasOtherActiveCRMTabs(requireVisible = false) {
   const now = Date.now();
   let hasOtherTab = false;
   for (let i = localStorage.length - 1; i >= 0; i--) {
     const key = localStorage.key(i);
     if (!key || !key.startsWith(CRM_ACTIVE_TAB_KEY_PREFIX)) continue;
-    const lastSeen = Number(localStorage.getItem(key)) || 0;
-    if (now - lastSeen > CRM_ACTIVE_TAB_STALE_MS) {
+    const entry = parseCRMActiveTabEntry(localStorage.getItem(key));
+    if (now - entry.ts > CRM_ACTIVE_TAB_STALE_MS) {
       localStorage.removeItem(key);
-    } else if (key !== CRM_ACTIVE_TAB_KEY) {
+    } else if (key !== CRM_ACTIVE_TAB_KEY && (!requireVisible || entry.visible)) {
       hasOtherTab = true;
     }
   }
   return hasOtherTab;
+}
+
+function hasOtherVisibleCRMTabs() {
+  return hasOtherActiveCRMTabs(true);
 }
 
 function clearCRMStoredSession() {
@@ -6908,6 +7026,7 @@ function clearCRMStoredSession() {
   sessionStorage.removeItem('GRM_CRM_SESSION');
   localStorage.removeItem('GRM_REMEMBER_FLAG');
   localStorage.removeItem(CRM_IDLE_ACTIVITY_KEY);
+  localStorage.removeItem(CRM_TAB_INACTIVE_KEY);
 }
 
 function sendCRMLogoutBeacon() {
@@ -6962,27 +7081,17 @@ function startCRMTabCloseLogout() {
 
   window.addEventListener('pagehide', event => {
     if (event.persisted) return;
-    const navigationType = CRM_TAB_EXIT_NAVIGATION_TYPE;
     CRM_TAB_EXIT_NAVIGATION_TYPE = null;
-    if (navigationType === 'reload') return;
-
+    // Only clean up this tab's active-tab marker; never log out on pagehide/refresh.
+    // Session logout is strictly governed by the 10-minute idle & Chrome tab-inactive timers.
     stopCRMActiveTabTracking();
-    if (!CURRENT_USER || navigationType || !CRM_NAVIGATION_API_AVAILABLE) return;
-    if (hasOtherActiveCRMTabs()) return;
-
-    CURRENT_USER = null;
-    CRM_AUTH_SESSION = null;
-    window.CURRENT_USER = null;
-    window.CRM_AUTH_SESSION = null;
-    clearCRMStoredSession();
-    sendCRMLogoutBeacon();
   });
 
   CRM_TAB_CLOSE_EVENTS_BOUND = true;
 }
 
 function startCRMIdleLogout() {
-  if (!CURRENT_USER) return;
+  if (CRM_LOGOUT_IN_PROGRESS || !CURRENT_USER) return;
 
   if (!CRM_IDLE_EVENTS_BOUND) {
     const activityEvents = ['pointerdown', 'keydown', 'mousemove', 'touchstart', 'wheel'];
@@ -6990,20 +7099,37 @@ function startCRMIdleLogout() {
       document.addEventListener(eventName, recordCRMUserActivity, { passive: true });
     });
 
-    const recheckTimeout = () => scheduleCRMIdleLogout();
-    window.addEventListener('focus', recheckTimeout);
-    document.addEventListener('visibilitychange', () => {
-      if (!document.hidden) recheckTimeout();
+    const recheckTimeout = () => {
+      if (CRM_LOGOUT_IN_PROGRESS || !CURRENT_USER) return;
+      if (isCRMSessionTimedOut()) {
+        handleLogout();
+        return;
+      }
+      scheduleCRMIdleLogout();
+      scheduleCRMTabInactiveLogout();
+    };
+    window.addEventListener('focus', () => {
+      recheckTimeout();
+      syncCRMTabVisibilityState();
     });
+    document.addEventListener('visibilitychange', syncCRMTabVisibilityState);
     window.addEventListener('storage', event => {
       if (event.key === CRM_IDLE_ACTIVITY_KEY) {
         CRM_IDLE_LAST_ACTIVITY_AT = Math.max(CRM_IDLE_LAST_ACTIVITY_AT, Number(event.newValue) || 0);
         scheduleCRMIdleLogout();
+      } else if (event.key === CRM_TAB_INACTIVE_KEY) {
+        if (event.newValue) {
+          scheduleCRMTabInactiveLogout();
+        } else if (CRM_TAB_INACTIVE_TIMER) {
+          clearTimeout(CRM_TAB_INACTIVE_TIMER);
+          CRM_TAB_INACTIVE_TIMER = null;
+        }
       } else if (event.key === 'GRM_CRM_SESSION' && event.newValue === null) {
         sessionStorage.removeItem('GRM_CRM_SESSION');
         if (CRM_IDLE_LOGOUT_TIMER) clearTimeout(CRM_IDLE_LOGOUT_TIMER);
+        if (CRM_TAB_INACTIVE_TIMER) clearTimeout(CRM_TAB_INACTIVE_TIMER);
         stopCRMActiveTabTracking();
-        window.location.replace('login.html');
+        window.location.replace(getCRMLoginPageUrl());
       }
     });
     CRM_IDLE_EVENTS_BOUND = true;
@@ -7013,10 +7139,13 @@ function startCRMIdleLogout() {
     writeCRMIdleActivity(Date.now());
   }
   scheduleCRMIdleLogout();
-  if (CURRENT_USER) startCRMTabCloseLogout();
+  if (CURRENT_USER) {
+    startCRMTabCloseLogout();
+    syncCRMTabVisibilityState();
+  }
 }
 
-// Initialize user session from storage or redirect to login.html
+// Initialize user session from storage or redirect to login page
 function initAuthSystem() {
   const sessionStr = localStorage.getItem('GRM_CRM_SESSION') || sessionStorage.getItem('GRM_CRM_SESSION');
 
@@ -7029,11 +7158,20 @@ function initAuthSystem() {
     }
 
     if (CURRENT_USER && (CURRENT_USER.username || CURRENT_USER.id || CURRENT_USER.role)) {
+      if (isCRMSessionTimedOut()) {
+        handleLogout();
+        return;
+      }
+
       // Ensure session is synchronized in both storage containers
       try {
         localStorage.setItem('GRM_CRM_SESSION', JSON.stringify(CURRENT_USER));
         sessionStorage.setItem('GRM_CRM_SESSION', JSON.stringify(CURRENT_USER));
         localStorage.setItem('GRM_REMEMBER_FLAG', 'true');
+        if (typeof document === 'undefined' || !document.hidden) {
+          writeCRMTabInactiveAt(0);
+          writeCRMIdleActivity(Date.now());
+        }
       } catch (e) { }
 
       startCRMIdleLogout();
@@ -7051,7 +7189,7 @@ function initAuthSystem() {
   // If no saved session, redirect cleanly to separate login page
   const currentPath = window.location.pathname.toLowerCase();
   if (!currentPath.endsWith('login.html') && !currentPath.endsWith('login.php')) {
-    window.location.href = 'login.html';
+    window.location.href = getCRMLoginPageUrl();
   }
 }
 
@@ -7160,8 +7298,12 @@ function quickLogin(accountKey) {
 
 // Logout handler
 function handleLogout() {
+  if (CRM_LOGOUT_IN_PROGRESS) return;
+  CRM_LOGOUT_IN_PROGRESS = true;
   if (CRM_IDLE_LOGOUT_TIMER) clearTimeout(CRM_IDLE_LOGOUT_TIMER);
   CRM_IDLE_LOGOUT_TIMER = null;
+  if (CRM_TAB_INACTIVE_TIMER) clearTimeout(CRM_TAB_INACTIVE_TIMER);
+  CRM_TAB_INACTIVE_TIMER = null;
   stopCRMActiveTabTracking();
   CRM_IDLE_LAST_ACTIVITY_AT = 0;
   CURRENT_USER = null;
@@ -7169,6 +7311,12 @@ function handleLogout() {
   window.CURRENT_USER = null;
   window.CRM_AUTH_SESSION = null;
   clearCRMStoredSession();
+
+  if (isCRMPhpHosted()) {
+    // Navigate to logout.php so PHP clears session & remember-me cookie synchronously before redirecting to login.php
+    window.location.href = 'logout.php';
+    return;
+  }
 
   // Notify backend auth API to clear PHP session
   fetch('auth.php?action=logout', { keepalive: true }).catch(err => {
@@ -24818,10 +24966,24 @@ function calculateProductVariantMatrix() {
 
     return {
       index: idx,
+      id: (prev && prev.id) ? prev.id : (
+        (typeof EDITING_PRODUCT_SNAPSHOT !== 'undefined' && EDITING_PRODUCT_SNAPSHOT &&
+          (combo.size || '').trim().toLowerCase() === (EDITING_PRODUCT_SNAPSHOT.size || '').trim().toLowerCase() &&
+          (combo.color || '').trim().toLowerCase() === (EDITING_PRODUCT_SNAPSHOT.color || '').trim().toLowerCase())
+          ? EDITING_PRODUCT_SNAPSHOT.id
+          : null
+      ),
       size: combo.size || '',
       color: combo.color || '',
       customAttributes: combo._custom || {},
-      sku: (prev && prev.sku) ? prev.sku : defaultSku,
+      sku: (prev && prev.sku) ? prev.sku : (
+        (typeof EDITING_PRODUCT_SNAPSHOT !== 'undefined' && EDITING_PRODUCT_SNAPSHOT &&
+          EDITING_PRODUCT_SNAPSHOT.sku &&
+          (combo.size || '').trim().toLowerCase() === (EDITING_PRODUCT_SNAPSHOT.size || '').trim().toLowerCase() &&
+          (combo.color || '').trim().toLowerCase() === (EDITING_PRODUCT_SNAPSHOT.color || '').trim().toLowerCase())
+          ? EDITING_PRODUCT_SNAPSHOT.sku
+          : defaultSku
+      ),
       image: (prev && prev.image) ? prev.image : '',
       price: (prev && prev.price !== undefined && prev.price !== null && prev.price !== '') ? prev.price : basePrice,
       mrp: (prev && prev.mrp !== undefined && prev.mrp !== null && prev.mrp !== '') ? prev.mrp : baseMrp,
@@ -25598,9 +25760,23 @@ function updateProductFormPreview() {
   const physVal = (document.getElementById('prod-form-physical')?.value || '').trim();
   const resVal = (document.getElementById('prod-form-reserved')?.value || '').trim();
 
-  const price = parseFloat(priceVal) || 0;
-  const mrp = parseFloat(mrpVal) || 0;
-  const physical = physVal !== '' ? (parseInt(physVal) || 0) : null;
+  const matrixSecEl = document.getElementById('prod-matrix-pricing-section');
+  const isMatrixPreview = matrixSecEl && !matrixSecEl.classList.contains('hidden') && Array.isArray(PRODUCT_VARIANTS_MATRIX) && PRODUCT_VARIANTS_MATRIX.length > 0;
+
+  let price = parseFloat(priceVal) || 0;
+  let mrp = parseFloat(mrpVal) || 0;
+  let physical = physVal !== '' ? (parseInt(physVal) || 0) : null;
+  if (isMatrixPreview) {
+    const matrixPrices = PRODUCT_VARIANTS_MATRIX.map((v, idx) => parseFloat(document.getElementById(`matrix-price-${idx}`)?.value) || parseFloat(v.price) || 0).filter(p => p > 0);
+    const matrixMrps = PRODUCT_VARIANTS_MATRIX.map((v, idx) => parseFloat(document.getElementById(`matrix-mrp-${idx}`)?.value) || parseFloat(v.mrp) || 0).filter(m => m > 0);
+    const matrixStocks = PRODUCT_VARIANTS_MATRIX.map((v, idx) => {
+      const el = document.getElementById(`matrix-stock-${idx}`);
+      return el && el.value !== '' ? (parseInt(el.value) || 0) : (parseInt(v.physicalStock) || 0);
+    });
+    if (matrixPrices.length > 0) price = Math.min(...matrixPrices);
+    if (matrixMrps.length > 0) mrp = Math.min(...matrixMrps);
+    physical = matrixStocks.reduce((sum, s) => sum + s, 0);
+  }
   const reserved = resVal !== '' ? (parseInt(resVal) || 0) : 0;
   const available = physical !== null ? Math.max(0, physical - reserved) : null;
   const accountId = document.getElementById('prod-form-account-id')?.value || 'account_1';
@@ -25880,11 +26056,17 @@ function openAddProductModal() {
   calculateSellableAndPreview();
   updateProductFormPreview();
 
+  EDITING_PRODUCT_SNAPSHOT = null;
+  const saveAsNewBtn = document.getElementById('btn-save-as-new-product');
+  if (saveAsNewBtn) saveAsNewBtn.classList.add('hidden');
+
   const delBtn = document.getElementById('prod-delete-btn');
   if (delBtn) delBtn.classList.add('hidden');
 
   openModal('modal-product-edit');
 }
+
+var EDITING_PRODUCT_SNAPSHOT = null;
 
 function openEditProductModal(productId) {
   const isSuperAdmin = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER && (CURRENT_USER.role === 'admin' || CURRENT_USER.role === 'Super Admin'));
@@ -26014,13 +26196,42 @@ function openEditProductModal(productId) {
     }
   });
 
+  EDITING_PRODUCT_SNAPSHOT = {
+    id: p.id,
+    sku: p.sku || '',
+    size: (Array.isArray(p.size) ? p.size[0] : String(p.size || '').split(',')[0] || '').trim(),
+    color: (Array.isArray(p.color) ? p.color[0] : String(p.color || '').split(',')[0] || '').trim()
+  };
+
   PRODUCT_VARIANTS_MATRIX = [];
   renderProductFormAttributeChips(SELECTED_PRODUCT_SIZES, SELECTED_PRODUCT_COLORS, SELECTED_PRODUCT_SPECS, SELECTED_CUSTOM_ATTRIBUTES);
   calculateProductVariantMatrix();
 
+  // Preserve original product ID/SKU/pricing on matching matrix row when editing
+  if (Array.isArray(PRODUCT_VARIANTS_MATRIX) && PRODUCT_VARIANTS_MATRIX.length > 0) {
+    const targetIdx = PRODUCT_VARIANTS_MATRIX.findIndex(v =>
+      (v.sku && p.sku && v.sku.toUpperCase() === String(p.sku).toUpperCase()) ||
+      ((v.size || '').trim().toLowerCase() === EDITING_PRODUCT_SNAPSHOT.size.toLowerCase() &&
+       (v.color || '').trim().toLowerCase() === EDITING_PRODUCT_SNAPSHOT.color.toLowerCase())
+    );
+    if (targetIdx >= 0) {
+      PRODUCT_VARIANTS_MATRIX[targetIdx].id = p.id;
+      if (p.sku) PRODUCT_VARIANTS_MATRIX[targetIdx].sku = String(p.sku).toUpperCase();
+      if (p.price) PRODUCT_VARIANTS_MATRIX[targetIdx].price = parseFloat(p.price) || 0;
+      if (p.mrp) PRODUCT_VARIANTS_MATRIX[targetIdx].mrp = parseFloat(p.mrp) || 0;
+      if (p.physicalStock !== undefined && p.physicalStock !== null) {
+        PRODUCT_VARIANTS_MATRIX[targetIdx].physicalStock = parseInt(p.physicalStock) || 0;
+      }
+    }
+    if (typeof renderMatrixVariantRows === 'function') renderMatrixVariantRows();
+  }
+
   calculateDiscountAndPreview();
   calculateSellableAndPreview();
   updateProductFormPreview();
+
+  const saveAsNewBtn = document.getElementById('btn-save-as-new-product');
+  if (saveAsNewBtn) saveAsNewBtn.classList.remove('hidden');
 
   const delBtn = document.getElementById('prod-delete-btn');
   if (delBtn) delBtn.classList.remove('hidden');
@@ -26032,9 +26243,44 @@ window.openEditProductModal = openEditProductModal;
 // -------------------------------------------------------------------------
 // SAVE & DELETE PRODUCT API HANDLERS
 // -------------------------------------------------------------------------
+function scrollAndFocusProductField(el) {
+  if (!el) return;
+  try {
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  } catch (e) {}
+  el.focus();
+}
+
+function refreshCatalogUIAfterProductSave() {
+  if (typeof filterCatalogGrid === 'function') filterCatalogGrid();
+  if (typeof renderCatalogGrid === 'function') renderCatalogGrid();
+  if (typeof updateOrderProductDropdown === 'function') updateOrderProductDropdown();
+  if (typeof refreshVariantsModalIfOpen === 'function') refreshVariantsModalIfOpen();
+  if (typeof renderModalProductList === 'function') renderModalProductList();
+  if (typeof renderCustomer360Panel === 'function') renderCustomer360Panel();
+}
+
+function handleSaveAsNewProduct() {
+  const idEl = document.getElementById('prod-form-id');
+  if (idEl) idEl.value = '';
+  EDITING_PRODUCT_SNAPSHOT = null;
+  if (Array.isArray(PRODUCT_VARIANTS_MATRIX)) {
+    PRODUCT_VARIANTS_MATRIX.forEach(v => {
+      v.id = null;
+    });
+  }
+  const skuEl = document.getElementById('prod-form-sku');
+  if (skuEl && typeof autoGenerateProductSKU === 'function') {
+    const freshSku = autoGenerateProductSKU();
+    if (freshSku) skuEl.value = freshSku;
+  }
+  handleProductFormSubmit(null);
+}
+window.handleSaveAsNewProduct = handleSaveAsNewProduct;
+
 async function handleProductFormSubmit(e) {
   if (e && e.preventDefault) e.preventDefault();
-  const idVal = document.getElementById('prod-form-id')?.value;
+  const idVal = document.getElementById('prod-form-id')?.value || '';
   const isSuperAdmin = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER && (CURRENT_USER.role === 'admin' || CURRENT_USER.role === 'Super Admin'));
   const reqAction = idVal ? 'edit' : 'create';
   if (!isSuperAdmin && typeof canUserPerformAction === 'function' && !canUserPerformAction('catalog', reqAction)) {
@@ -26042,25 +26288,31 @@ async function handleProductFormSubmit(e) {
     return;
   }
 
+  const submitBtn = document.querySelector('#form-product-edit button[type="submit"]');
+  const origBtnHtml = submitBtn ? submitBtn.innerHTML : '';
+  if (submitBtn) {
+    submitBtn.disabled = true;
+    submitBtn.innerHTML = '<span class="material-symbols-outlined text-[18px] animate-spin">progress_activity</span><span>Saving...</span>';
+  }
+
   try {
-    const idVal = document.getElementById('prod-form-id')?.value || '';
     const name = (document.getElementById('prod-form-name')?.value || '').trim();
     const category = (document.getElementById('prod-form-category')?.value || '').trim();
     const subcategory = (document.getElementById('prod-form-subcategory')?.value || '').trim();
 
     if (!name) {
       showToast('Name Required', 'Please enter a product name.', 'warning', 'amber');
-      document.getElementById('prod-form-name')?.focus();
+      scrollAndFocusProductField(document.getElementById('prod-form-name'));
       return;
     }
     if (!category) {
       showToast('Category Required', 'Please select a main category.', 'warning', 'amber');
-      document.getElementById('prod-form-category')?.focus();
+      scrollAndFocusProductField(document.getElementById('prod-form-category'));
       return;
     }
     if (!subcategory) {
       showToast('Subcategory Required', 'Please select a subcategory.', 'warning', 'amber');
-      document.getElementById('prod-form-subcategory')?.focus();
+      scrollAndFocusProductField(document.getElementById('prod-form-subcategory'));
       return;
     }
 
@@ -26118,7 +26370,7 @@ async function handleProductFormSubmit(e) {
           });
         }
 
-        return {
+        const itemPayload = {
           sku: varSku,
           parentSku: sku,
           parent_sku: sku,
@@ -26143,6 +26395,10 @@ async function handleProductFormSubmit(e) {
           delivery_note: deliveryNote,
           deliveryNote: deliveryNote
         };
+        if (v.id) {
+          itemPayload.id = v.id;
+        }
+        return itemPayload;
       });
 
       // Enforce: selling price wants to be smaller than MRP. Always MRP is bigger!
@@ -26152,48 +26408,44 @@ async function handleProductFormSubmit(e) {
         return;
       }
 
-      // Update in CRM_STATE memory
+      const res = await fetch('api.php?action=save_product', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ variants: variantsPayload })
+      });
+      const respData = await res.json().catch(() => null);
+      if (!res.ok || !respData || respData.status !== 'success') {
+        const errMsg = (respData && respData.message) || `Server error (${res.status}) while saving variants.`;
+        showToast('Save Failed', errMsg, 'error', 'rose');
+        return;
+      }
+
+      // Update in CRM_STATE memory after verified DB save
       variantsPayload.forEach(vp => {
-        const existingIdx = CRM_STATE.products.findIndex(p => p.sku === vp.sku);
+        const savedMatch = (respData.products || []).find(sp => sp.sku === vp.sku);
+        const finalId = savedMatch?.id || vp.id;
+        const existingIdx = CRM_STATE.products.findIndex(p =>
+          (finalId && String(p.id) === String(finalId)) ||
+          (p.sku && p.sku.toUpperCase() === vp.sku.toUpperCase())
+        );
         if (existingIdx >= 0) {
-          CRM_STATE.products[existingIdx] = { ...CRM_STATE.products[existingIdx], ...vp };
+          CRM_STATE.products[existingIdx] = {
+            ...CRM_STATE.products[existingIdx],
+            ...vp,
+            id: finalId || CRM_STATE.products[existingIdx].id,
+            image: savedMatch?.image || vp.image
+          };
         } else {
-          const nextId = CRM_STATE.products.length > 0
+          const nextId = finalId || (CRM_STATE.products.length > 0
             ? Math.max(...CRM_STATE.products.map(p => Number(p.id) || 0)) + 1
-            : 1;
-          CRM_STATE.products.push({ id: nextId, ...vp });
+            : 1);
+          CRM_STATE.products.push({ ...vp, id: nextId, image: savedMatch?.image || vp.image });
         }
       });
 
       saveCRMState();
-
-      try {
-        const res = await fetch('api.php?action=save_product', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ variants: variantsPayload })
-        });
-        if (res.ok) {
-          const respData = await res.json();
-          if (respData.products && Array.isArray(respData.products)) {
-            respData.products.forEach(sp => {
-              const p = CRM_STATE.products.find(cp => cp.sku === sp.sku);
-              if (p) {
-                if (sp.id) p.id = sp.id;
-                if (sp.image) p.image = sp.image;
-              }
-            });
-            saveCRMState();
-          }
-        }
-      } catch (err) {
-        console.warn('API save_product matrix batch failed:', err);
-      }
-
       closeModal('modal-product-edit');
-      filterCatalogGrid();
-      updateOrderProductDropdown();
-      if (typeof refreshVariantsModalIfOpen === 'function') refreshVariantsModalIfOpen();
+      refreshCatalogUIAfterProductSave();
       showToast('Matrix Saved', `Saved ${variantsPayload.length} product variants with individual pricing & inventory!`, 'check_circle', 'emerald');
       return;
     }
@@ -26212,8 +26464,8 @@ async function handleProductFormSubmit(e) {
       showToast('Pricing Error', `Selling price (₹${price}) cannot be greater than MRP (₹${mrp}). Always MRP is bigger!`, 'error', 'rose');
       const mrpInput = document.getElementById('prod-form-mrp');
       if (mrpInput) {
-        mrpInput.focus();
         mrpInput.classList.add('border-rose-500', 'ring-2', 'ring-rose-200');
+        scrollAndFocusProductField(mrpInput);
       }
       return;
     }
@@ -26236,94 +26488,73 @@ async function handleProductFormSubmit(e) {
       existing = CRM_STATE.products.find(p => p.sku && String(p.sku).toUpperCase() === String(sku).toUpperCase());
     }
 
-    if (existing) {
-      existing.sku = sku;
-      existing.category = category;
-      existing.subcategory = subcategory;
-      existing.name = name;
-      existing.description = description;
-      existing.delivery_note = deliveryNote;
-      existing.deliveryNote = deliveryNote;
-      existing.size = size;
-      existing.color = color;
-      existing.fabric = fabric;
-      existing.specifications = singleSpecs;
-      existing.customAttributes = SELECTED_CUSTOM_ATTRIBUTES || {};
-      existing.custom_attributes = JSON.stringify(SELECTED_CUSTOM_ATTRIBUTES || {});
-      existing.price = price;
-      existing.mrp = mrp;
-      existing.physicalStock = physical;
-      existing.reservedStock = reserved;
-      existing.accountId = accountId;
-      existing.image = image;
-    } else {
-      const newId = CRM_STATE.products.length > 0
-        ? Math.max(...CRM_STATE.products.map(p => Number(p.id) || 0)) + 1
-        : 1;
+    const singlePayload = {
+      sku,
+      category,
+      subcategory,
+      name,
+      description,
+      delivery_note: deliveryNote,
+      deliveryNote: deliveryNote,
+      size,
+      color,
+      fabric,
+      specifications: singleSpecs,
+      customAttributes: SELECTED_CUSTOM_ATTRIBUTES || {},
+      custom_attributes: JSON.stringify(SELECTED_CUSTOM_ATTRIBUTES || {}),
+      price,
+      mrp,
+      physicalStock: physical,
+      reservedStock: reserved,
+      accountId,
+      image
+    };
+    if (idVal) {
+      singlePayload.id = idVal;
+    } else if (existing && existing.id) {
+      singlePayload.id = existing.id;
+    }
 
+    const res = await fetch('api.php?action=save_product', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(singlePayload)
+    });
+    const respData = await res.json().catch(() => null);
+    if (!res.ok || !respData || respData.status !== 'success') {
+      const errMsg = (respData && respData.message) || `Server error (${res.status}) while saving product.`;
+      showToast('Save Failed', errMsg, 'error', 'rose');
+      return;
+    }
+
+    if (existing) {
+      Object.assign(existing, singlePayload);
+      if (respData.id) existing.id = respData.id;
+      if (respData.image) existing.image = respData.image;
+    } else {
+      const newId = respData.id || (CRM_STATE.products.length > 0
+        ? Math.max(...CRM_STATE.products.map(p => Number(p.id) || 0)) + 1
+        : 1);
       existing = {
+        ...singlePayload,
         id: newId,
-        sku,
-        category,
-        subcategory,
-        name,
-        description,
-        delivery_note: deliveryNote,
-        deliveryNote: deliveryNote,
-        size,
-        color,
-        fabric,
-        specifications: singleSpecs,
-        customAttributes: SELECTED_CUSTOM_ATTRIBUTES || {},
-        custom_attributes: JSON.stringify(SELECTED_CUSTOM_ATTRIBUTES || {}),
-        price,
-        mrp,
-        physicalStock: physical,
-        reservedStock: reserved,
-        accountId,
-        image
+        image: respData.image || singlePayload.image
       };
       CRM_STATE.products.push(existing);
     }
 
     saveCRMState();
-
-    // API Call to database
-    try {
-      const payload = { ...existing };
-      if (!idVal) {
-        delete payload.id;
-      }
-      const res = await fetch('api.php?action=save_product', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
-      });
-      if (res.ok) {
-        const respData = await res.json();
-        if (respData.id) {
-          existing.id = respData.id;
-        }
-        if (respData.image) {
-          existing.image = respData.image;
-        }
-        saveCRMState();
-      }
-    } catch (err) {
-      console.warn('API save_product failed, state updated in RAM:', err);
-    }
-
     closeModal('modal-product-edit');
-    if (typeof filterCatalogGrid === 'function') filterCatalogGrid();
-    if (typeof renderCatalogGrid === 'function') renderCatalogGrid();
-    if (typeof updateOrderProductDropdown === 'function') updateOrderProductDropdown();
-    if (typeof refreshVariantsModalIfOpen === 'function') refreshVariantsModalIfOpen();
-    if (typeof renderModalProductList === 'function') renderModalProductList();
-    if (typeof renderCustomer360Panel === 'function') renderCustomer360Panel();
+    refreshCatalogUIAfterProductSave();
     showToast('Garment Catalog Updated', `${sku} (${name}) price (₹${price}) saved successfully!`, 'check_circle', 'emerald');
   } catch (err) {
     console.error('Critical handleProductFormSubmit error:', err);
     showToast('Save Error', 'Failed to save product: ' + err.message, 'error', 'rose');
+  } finally {
+    if (submitBtn) {
+      submitBtn.disabled = false;
+      submitBtn.innerHTML = origBtnHtml;
+    }
   }
 }
 window.handleProductFormSubmit = handleProductFormSubmit;
@@ -26478,21 +26709,101 @@ window.confirmDeleteProduct = confirmDeleteProduct;
 
 let ACTIVE_MANAGER_CATEGORY = '';
 
-function openManageCategoriesModal() {
-  const categories = CRM_STATE.categories || INITIAL_CRM_DATA.categories || [];
-  if (!ACTIVE_MANAGER_CATEGORY && categories.length > 0) {
+function syncProductTaxonomyToManager() {
+  if (!Array.isArray(CRM_STATE.categories)) CRM_STATE.categories = [];
+  if (!Array.isArray(CRM_STATE.subcategories)) CRM_STATE.subcategories = [];
+
+  if (CRM_STATE.categories.length === 0 && Array.isArray(INITIAL_CRM_DATA?.categories)) {
+    INITIAL_CRM_DATA.categories.forEach((c, idx) => {
+      if (c && c.name) {
+        CRM_STATE.categories.push({ ...c, id: c.id || (idx + 1) });
+      }
+    });
+  }
+  if (CRM_STATE.subcategories.length === 0 && Array.isArray(INITIAL_CRM_DATA?.subcategories)) {
+    INITIAL_CRM_DATA.subcategories.forEach((s, idx) => {
+      if (s && s.name) {
+        CRM_STATE.subcategories.push({ ...s, id: s.id || (idx + 1) });
+      }
+    });
+  }
+
+  const prods = Array.isArray(CRM_STATE.products) ? CRM_STATE.products : [];
+  prods.forEach((p, idx) => {
+    const catName = String(p?.category || '').trim();
+    const subName = String(p?.subcategory || '').trim();
+    if (catName) {
+      const hasCat = CRM_STATE.categories.some(c => (c.name || '').trim().toLowerCase() === catName.toLowerCase());
+      if (!hasCat) {
+        CRM_STATE.categories.push({
+          id: Date.now() + idx,
+          name: catName,
+          icon: 'checkroom',
+          description: '',
+          slug: catName.toLowerCase().replace(/[^a-z0-9]+/g, '_')
+        });
+      }
+    }
+    if (catName && subName && subName.toLowerCase() !== 'general') {
+      const hasSub = CRM_STATE.subcategories.some(s =>
+        (s.name || '').trim().toLowerCase() === subName.toLowerCase() &&
+        ((s.category_name || s.category || '').trim().toLowerCase() === catName.toLowerCase())
+      );
+      if (!hasSub) {
+        const skuPrefix = (p.sku && String(p.sku).includes('-')) ? String(p.sku).split('-')[0].toUpperCase() : 'GRM';
+        CRM_STATE.subcategories.push({
+          id: Date.now() + idx + 1000,
+          category_name: catName,
+          name: subName,
+          sku_prefix: skuPrefix,
+          slug: subName.toLowerCase().replace(/[^a-z0-9]+/g, '_')
+        });
+      }
+    }
+  });
+}
+
+async function openManageCategoriesModal() {
+  syncProductTaxonomyToManager();
+  const categories = CRM_STATE.categories || [];
+  if ((!ACTIVE_MANAGER_CATEGORY || !categories.some(c => (c.name || '').trim().toLowerCase() === ACTIVE_MANAGER_CATEGORY.trim().toLowerCase())) && categories.length > 0) {
     ACTIVE_MANAGER_CATEGORY = categories[0].name;
   }
+  if (typeof cancelCategoryEdit === 'function') cancelCategoryEdit();
+  if (typeof cancelSubcategoryEdit === 'function') cancelSubcategoryEdit();
   renderCategoriesManager();
   openModal('modal-manage-categories');
+
+  try {
+    const res = await fetch('api.php?action=get_catalog_meta');
+    if (res.ok) {
+      const meta = await res.json();
+      if (meta && meta.status === 'success') {
+        if (Array.isArray(meta.categories) && meta.categories.length > 0) {
+          CRM_STATE.categories = meta.categories;
+        }
+        if (Array.isArray(meta.subcategories) && meta.subcategories.length > 0) {
+          CRM_STATE.subcategories = meta.subcategories;
+        }
+        syncProductTaxonomyToManager();
+        if ((!ACTIVE_MANAGER_CATEGORY || !CRM_STATE.categories.some(c => (c.name || '').trim().toLowerCase() === ACTIVE_MANAGER_CATEGORY.trim().toLowerCase())) && CRM_STATE.categories.length > 0) {
+          ACTIVE_MANAGER_CATEGORY = CRM_STATE.categories[0].name;
+        }
+        renderCategoriesManager();
+      }
+    }
+  } catch (err) {
+    console.warn('[Manage Categories] Could not refresh catalog metadata:', err);
+  }
 }
 
 function renderCategoriesManager() {
   const isSuperAdmin = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER && (CURRENT_USER.role === 'admin' || CURRENT_USER.role === 'Super Admin'));
-  const canCatCreate = isSuperAdmin || (typeof canUserPerformAction === 'function' ? canUserPerformAction('catalog', 'create') : true);
+  const canCatEdit = isSuperAdmin || (typeof canUserPerformAction === 'function' ? canUserPerformAction('catalog', 'edit') : true);
   const canCatDelete = isSuperAdmin || (typeof canUserPerformAction === 'function' ? canUserPerformAction('catalog', 'delete') : true);
-  const categories = CRM_STATE.categories || INITIAL_CRM_DATA.categories || [];
-  const subcategories = CRM_STATE.subcategories || INITIAL_CRM_DATA.subcategories || [];
+  syncProductTaxonomyToManager();
+  const categories = CRM_STATE.categories || [];
+  const subcategories = CRM_STATE.subcategories || [];
 
   const catListCont = document.getElementById('categories-manager-list');
   const subcatListCont = document.getElementById('subcategories-manager-list');
@@ -26501,35 +26812,55 @@ function renderCategoriesManager() {
   const parentLabel = document.getElementById('subcat-parent-label');
   const formCatName = document.getElementById('form-subcat-cat-name');
 
+  const activeCatLower = (ACTIVE_MANAGER_CATEGORY || '').trim().toLowerCase();
+
   if (catBadge) catBadge.innerText = `${categories.length} Categories`;
 
   // Render left column: categories
   if (catListCont) {
-    catListCont.innerHTML = categories.map(c => {
-      const subCount = subcategories.filter(s => s.category_name === c.name || s.category === c.name).length;
-      const isSelected = ACTIVE_MANAGER_CATEGORY === c.name;
-      return `
-        <div onclick="selectCategoryInManager('${c.name}')" class="p-3 rounded-2xl border cursor-pointer transition flex items-center justify-between ${isSelected ? 'bg-teal-50 border-teal-500 shadow-sm' : 'bg-white border-slate-200 hover:border-slate-300'}">
-          <div class="flex items-center gap-2.5 min-w-0">
-            <span class="material-symbols-outlined text-[20px] ${isSelected ? 'text-teal-700' : 'text-slate-400'}">${c.icon || 'checkroom'}</span>
-            <div class="min-w-0">
-              <h5 class="font-bold text-slate-900 text-xs truncate">${c.name}</h5>
-              <p class="text-[10px] text-slate-400 truncate">${c.description || (subCount + ' subcategories')}</p>
-            </div>
-          </div>
-          <div class="flex items-center gap-1.5 shrink-0">
-            <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${isSelected ? 'bg-teal-200/80 text-teal-900' : 'bg-slate-100 text-slate-600'}">
-              ${subCount}
-            </span>
-            ${canCatDelete ? `
-            <button type="button" onclick="event.stopPropagation(); deleteCategory(${c.id}, '${c.name}')" class="p-1 text-slate-300 hover:text-rose-600 transition" title="Delete Category">
-              <span class="material-symbols-outlined text-[16px]">delete</span>
-            </button>
-            ` : ''}
-          </div>
+    if (categories.length === 0) {
+      catListCont.innerHTML = `
+        <div class="p-6 text-center bg-slate-50 rounded-2xl border border-dashed border-slate-300">
+          <p class="font-bold text-slate-500 text-xs">No categories found yet</p>
+          <p class="text-[10px] text-slate-400 mt-1">Use the form above to add your first category.</p>
         </div>
       `;
-    }).join('');
+    } else {
+      catListCont.innerHTML = categories.map((c, idx) => {
+        const catName = String(c.name || '');
+        const catLower = catName.trim().toLowerCase();
+        const subCount = subcategories.filter(s => (s.category_name || s.category || '').trim().toLowerCase() === catLower).length;
+        const isSelected = activeCatLower === catLower;
+        const safeNameAttr = encodeURIComponent(catName);
+        const safeId = encodeURIComponent(String(c.id ?? idx));
+        return `
+          <div onclick="selectCategoryInManager(decodeURIComponent('${safeNameAttr}'))" class="p-3 rounded-2xl border cursor-pointer transition flex items-center justify-between ${isSelected ? 'bg-teal-50 border-teal-500 shadow-sm' : 'bg-white border-slate-200 hover:border-slate-300'}">
+            <div class="flex items-center gap-2.5 min-w-0">
+              <span class="material-symbols-outlined text-[20px] ${isSelected ? 'text-teal-700' : 'text-slate-400'}">${c.icon || 'checkroom'}</span>
+              <div class="min-w-0">
+                <h5 class="font-bold text-slate-900 text-xs truncate">${escapeHtml(catName)}</h5>
+                <p class="text-[10px] text-slate-400 truncate">${escapeHtml(c.description || (subCount + ' subcategories'))}</p>
+              </div>
+            </div>
+            <div class="flex items-center gap-1 shrink-0">
+              <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${isSelected ? 'bg-teal-200/80 text-teal-900' : 'bg-slate-100 text-slate-600'}">
+                ${subCount}
+              </span>
+              ${canCatEdit ? `
+              <button type="button" onclick="event.stopPropagation(); editCategory(decodeURIComponent('${safeId}'), decodeURIComponent('${safeNameAttr}'))" class="p-1 text-slate-400 hover:text-teal-700 transition" title="Edit Category">
+                <span class="material-symbols-outlined text-[16px]">edit</span>
+              </button>
+              ` : ''}
+              ${canCatDelete ? `
+              <button type="button" onclick="event.stopPropagation(); deleteCategory(decodeURIComponent('${safeId}'), decodeURIComponent('${safeNameAttr}'))" class="p-1 text-slate-300 hover:text-rose-600 transition" title="Delete Category">
+                <span class="material-symbols-outlined text-[16px]">delete</span>
+              </button>
+              ` : ''}
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
   }
 
   // Update right column labels
@@ -26537,32 +26868,42 @@ function renderCategoriesManager() {
   if (formCatName) formCatName.innerText = ACTIVE_MANAGER_CATEGORY || 'Selected Category';
 
   // Render right column: subcategories
-  const currentSubs = subcategories.filter(s => s.category_name === ACTIVE_MANAGER_CATEGORY || s.category === ACTIVE_MANAGER_CATEGORY);
+  const currentSubs = subcategories.filter(s => (s.category_name || s.category || '').trim().toLowerCase() === activeCatLower);
   if (subcatBadge) subcatBadge.innerText = `${currentSubs.length} Subcategories`;
 
   if (subcatListCont) {
     if (currentSubs.length === 0) {
       subcatListCont.innerHTML = `
         <div class="p-6 text-center bg-slate-50 rounded-2xl border border-dashed border-slate-300">
-          <p class="font-bold text-slate-500 text-xs">No subcategories under "${ACTIVE_MANAGER_CATEGORY}" yet</p>
+          <p class="font-bold text-slate-500 text-xs">No subcategories under "${escapeHtml(ACTIVE_MANAGER_CATEGORY)}" yet</p>
           <p class="text-[10px] text-slate-400 mt-1">Use the form above to add a subcategory with its unique SKU prefix.</p>
         </div>
       `;
     } else {
-      subcatListCont.innerHTML = currentSubs.map(s => {
+      subcatListCont.innerHTML = currentSubs.map((s, idx) => {
+        const subName = String(s.name || '');
+        const safeSubName = encodeURIComponent(subName);
+        const safeSubId = encodeURIComponent(String(s.id ?? idx));
         return `
           <div class="p-3 bg-white rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
             <div class="flex items-center gap-2 min-w-0">
               <span class="font-mono text-[10px] font-extrabold px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-300">
-                ${s.sku_prefix || 'GRM'}
+                ${escapeHtml(s.sku_prefix || 'GRM')}
               </span>
-              <span class="font-bold text-slate-800 text-xs truncate">${s.name}</span>
+              <span class="font-bold text-slate-800 text-xs truncate">${escapeHtml(subName)}</span>
             </div>
-            ${canCatDelete ? `
-            <button type="button" onclick="deleteSubcategory(${s.id}, '${s.name}')" class="p-1 text-slate-300 hover:text-rose-600 transition" title="Delete Subcategory">
-              <span class="material-symbols-outlined text-[16px]">delete</span>
-            </button>
-            ` : ''}
+            <div class="flex items-center gap-1 shrink-0">
+              ${canCatEdit ? `
+              <button type="button" onclick="editSubcategory(decodeURIComponent('${safeSubId}'), decodeURIComponent('${safeSubName}'))" class="p-1 text-slate-400 hover:text-emerald-700 transition" title="Edit Subcategory">
+                <span class="material-symbols-outlined text-[16px]">edit</span>
+              </button>
+              ` : ''}
+              ${canCatDelete ? `
+              <button type="button" onclick="deleteSubcategory(decodeURIComponent('${safeSubId}'), decodeURIComponent('${safeSubName}'))" class="p-1 text-slate-300 hover:text-rose-600 transition" title="Delete Subcategory">
+                <span class="material-symbols-outlined text-[16px]">delete</span>
+              </button>
+              ` : ''}
+            </div>
           </div>
         `;
       }).join('');
@@ -26605,7 +26946,11 @@ function handleCategoryNameInput(val) {
     return;
   }
 
-  const existingCat = (CRM_STATE.categories || []).find(c => (c.name || '').trim().toLowerCase() === clean.toLowerCase());
+  const editCatId = (document.getElementById('edit-cat-id')?.value || '').trim();
+  const existingCat = (CRM_STATE.categories || []).find(c =>
+    (c.name || '').trim().toLowerCase() === clean.toLowerCase() &&
+    (!editCatId || String(c.id) !== String(editCatId))
+  );
 
   if (existingCat) {
     input.classList.add('border-amber-500', 'ring-2', 'ring-amber-400', 'bg-amber-50/20');
@@ -26939,22 +27284,72 @@ window.applyPrefixSuggestion = applyPrefixSuggestion;
 
 function selectCategoryInManager(catName) {
   ACTIVE_MANAGER_CATEGORY = catName;
-  const subNameInput = document.getElementById('new-subcat-name');
-  const subPrefixInput = document.getElementById('new-subcat-prefix');
-  if (subNameInput) subNameInput.value = '';
-  if (subPrefixInput) {
-    subPrefixInput.value = '';
-    delete subPrefixInput.dataset.autogen;
-  }
-  const nameBox = document.getElementById('subcat-name-suggestions');
-  if (nameBox) { nameBox.className = 'hidden'; nameBox.innerHTML = ''; }
-  const prefixBox = document.getElementById('subcat-prefix-suggestions');
-  if (prefixBox) { prefixBox.className = 'hidden'; prefixBox.innerHTML = ''; }
+  cancelSubcategoryEdit();
   renderCategoriesManager();
 }
 
+function editCategory(catId, catName) {
+  const cat = (CRM_STATE.categories || []).find(c =>
+    (catId && String(c.id) === String(catId)) ||
+    ((c.name || '').trim().toLowerCase() === String(catName || '').trim().toLowerCase())
+  );
+  if (!cat) return;
+
+  const idInput = document.getElementById('edit-cat-id');
+  const oldNameInput = document.getElementById('edit-cat-old-name');
+  const nameInput = document.getElementById('new-cat-name');
+  const descInput = document.getElementById('new-cat-desc');
+  const iconInput = document.getElementById('new-cat-icon');
+  const titleEl = document.getElementById('form-cat-title');
+  const btnEl = document.getElementById('btn-save-category');
+  const cancelBtn = document.getElementById('btn-cancel-cat-edit');
+
+  if (idInput) idInput.value = String(cat.id ?? '');
+  if (oldNameInput) oldNameInput.value = cat.name || '';
+  if (nameInput) {
+    nameInput.value = cat.name || '';
+    nameInput.focus();
+  }
+  if (descInput) descInput.value = cat.description || '';
+  if (iconInput) iconInput.value = cat.icon || 'checkroom';
+  if (titleEl) titleEl.innerText = `Edit Category: ${cat.name}`;
+  if (btnEl) btnEl.innerHTML = '<span class="material-symbols-outlined text-[16px]">save</span> Save Category';
+  if (cancelBtn) cancelBtn.classList.remove('hidden');
+
+  const catBox = document.getElementById('cat-name-suggestions');
+  if (catBox) { catBox.className = 'hidden'; catBox.innerHTML = ''; }
+}
+window.editCategory = editCategory;
+
+function cancelCategoryEdit() {
+  const idInput = document.getElementById('edit-cat-id');
+  const oldNameInput = document.getElementById('edit-cat-old-name');
+  const nameInput = document.getElementById('new-cat-name');
+  const descInput = document.getElementById('new-cat-desc');
+  const iconInput = document.getElementById('new-cat-icon');
+  const titleEl = document.getElementById('form-cat-title');
+  const btnEl = document.getElementById('btn-save-category');
+  const cancelBtn = document.getElementById('btn-cancel-cat-edit');
+
+  if (idInput) idInput.value = '';
+  if (oldNameInput) oldNameInput.value = '';
+  if (nameInput) nameInput.value = '';
+  if (descInput) descInput.value = '';
+  if (iconInput) iconInput.value = 'checkroom';
+  if (titleEl) titleEl.innerText = '+ Add New Category';
+  if (btnEl) btnEl.innerHTML = '<span class="material-symbols-outlined text-[16px]">add</span> Add Category';
+  if (cancelBtn) cancelBtn.classList.add('hidden');
+
+  const catBox = document.getElementById('cat-name-suggestions');
+  if (catBox) { catBox.className = 'hidden'; catBox.innerHTML = ''; }
+}
+window.cancelCategoryEdit = cancelCategoryEdit;
+
 async function saveCategorySubmit(e) {
   if (e && e.preventDefault) e.preventDefault();
+  const editCatId = (document.getElementById('edit-cat-id')?.value || '').trim();
+  const oldCatName = (document.getElementById('edit-cat-old-name')?.value || '').trim();
+  const isEditing = Boolean(editCatId || oldCatName);
   const name = document.getElementById('new-cat-name').value.trim();
   const icon = (document.getElementById('new-cat-icon')?.value || '').trim() || 'checkroom';
   const desc = document.getElementById('new-cat-desc').value.trim();
@@ -26963,11 +27358,68 @@ async function saveCategorySubmit(e) {
 
   if (!Array.isArray(CRM_STATE.categories)) CRM_STATE.categories = [];
 
-  const existIdx = CRM_STATE.categories.findIndex(c => c.name.toLowerCase() === name.toLowerCase());
-  if (existIdx >= 0) {
+  const duplicateIdx = CRM_STATE.categories.findIndex(c =>
+    (c.name || '').trim().toLowerCase() === name.toLowerCase() &&
+    (!isEditing || (String(c.id) !== String(editCatId) && (c.name || '').trim().toLowerCase() !== oldCatName.toLowerCase()))
+  );
+  if (duplicateIdx >= 0) {
     handleCategoryNameInput(name);
     showToast('Category Exists', `Category "${name}" already exists! Please choose one of the suggested names.`, 'warning', 'amber');
     document.getElementById('new-cat-name')?.focus();
+    return;
+  }
+
+  let targetCat = null;
+  if (isEditing) {
+    targetCat = CRM_STATE.categories.find(c =>
+      (editCatId && String(c.id) === String(editCatId)) ||
+      (oldCatName && (c.name || '').trim().toLowerCase() === oldCatName.toLowerCase())
+    );
+  }
+
+  if (targetCat) {
+    const prevName = targetCat.name;
+    targetCat.name = name;
+    targetCat.icon = icon;
+    targetCat.description = desc;
+    targetCat.slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '_');
+
+    if (prevName && prevName.toLowerCase() !== name.toLowerCase()) {
+      (CRM_STATE.subcategories || []).forEach(s => {
+        if ((s.category_name || s.category || '').trim().toLowerCase() === prevName.trim().toLowerCase()) {
+          s.category_name = name;
+          if ('category' in s) s.category = name;
+        }
+      });
+      (CRM_STATE.products || []).forEach(p => {
+        if ((p.category || '').trim().toLowerCase() === prevName.trim().toLowerCase()) {
+          p.category = name;
+        }
+      });
+    }
+    ACTIVE_MANAGER_CATEGORY = name;
+
+    try {
+      const res = await fetch('api.php?action=save_category', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...targetCat, old_name: prevName })
+      });
+      if (res.ok) {
+        const respData = await res.json();
+        if (respData.id) targetCat.id = respData.id;
+      }
+    } catch (err) {
+      console.warn('API save_category (update) failed:', err);
+    }
+
+    saveCRMState();
+    cancelCategoryEdit();
+    renderCategoriesManager();
+    populateCatalogCategoryFilters();
+    populateProductFormCategories(name);
+    if (typeof renderCatalogGrid === 'function' && ACTIVE_VIEW === 'catalog') renderCatalogGrid('');
+    showToast('Category Updated', `Category "${name}" updated successfully!`, 'check_circle', 'teal');
     return;
   }
 
@@ -26997,10 +27449,7 @@ async function saveCategorySubmit(e) {
   }
 
   saveCRMState();
-  document.getElementById('new-cat-name').value = '';
-  document.getElementById('new-cat-desc').value = '';
-  const catBox = document.getElementById('cat-name-suggestions');
-  if (catBox) { catBox.className = 'hidden'; catBox.innerHTML = ''; }
+  cancelCategoryEdit();
 
   renderCategoriesManager();
   populateCatalogCategoryFilters();
@@ -27050,8 +27499,80 @@ async function deleteCategory(catId, catName) {
   });
 }
 
+function editSubcategory(subId, subName) {
+  const activeCatLower = (ACTIVE_MANAGER_CATEGORY || '').trim().toLowerCase();
+  const sub = (CRM_STATE.subcategories || []).find(s =>
+    ((subId && String(s.id) === String(subId)) ||
+      ((s.name || '').trim().toLowerCase() === String(subName || '').trim().toLowerCase())) &&
+    ((s.category_name || s.category || '').trim().toLowerCase() === activeCatLower)
+  );
+  if (!sub) return;
+
+  const idInput = document.getElementById('edit-subcat-id');
+  const oldNameInput = document.getElementById('edit-subcat-old-name');
+  const nameInput = document.getElementById('new-subcat-name');
+  const prefixInput = document.getElementById('new-subcat-prefix');
+  const titleEl = document.getElementById('form-subcat-title');
+  const btnEl = document.getElementById('btn-save-subcategory');
+  const cancelBtn = document.getElementById('btn-cancel-subcat-edit');
+
+  if (idInput) idInput.value = String(sub.id ?? '');
+  if (oldNameInput) oldNameInput.value = sub.name || '';
+  if (nameInput) {
+    nameInput.value = sub.name || '';
+    nameInput.focus();
+  }
+  if (prefixInput) {
+    prefixInput.value = sub.sku_prefix || 'GRM';
+    delete prefixInput.dataset.autogen;
+  }
+  if (titleEl) {
+    titleEl.innerHTML = `Edit Subcategory under <span id="form-subcat-cat-name">${escapeHtml(ACTIVE_MANAGER_CATEGORY)}</span>`;
+  }
+  if (btnEl) btnEl.innerHTML = '<span class="material-symbols-outlined text-[16px]">save</span> Save Subcategory';
+  if (cancelBtn) cancelBtn.classList.remove('hidden');
+
+  const subBox = document.getElementById('subcat-name-suggestions');
+  if (subBox) { subBox.className = 'hidden'; subBox.innerHTML = ''; }
+  const prefixBox = document.getElementById('subcat-prefix-suggestions');
+  if (prefixBox) { prefixBox.className = 'hidden'; prefixBox.innerHTML = ''; }
+}
+window.editSubcategory = editSubcategory;
+
+function cancelSubcategoryEdit() {
+  const idInput = document.getElementById('edit-subcat-id');
+  const oldNameInput = document.getElementById('edit-subcat-old-name');
+  const nameInput = document.getElementById('new-subcat-name');
+  const prefixInput = document.getElementById('new-subcat-prefix');
+  const titleEl = document.getElementById('form-subcat-title');
+  const btnEl = document.getElementById('btn-save-subcategory');
+  const cancelBtn = document.getElementById('btn-cancel-subcat-edit');
+
+  if (idInput) idInput.value = '';
+  if (oldNameInput) oldNameInput.value = '';
+  if (nameInput) nameInput.value = '';
+  if (prefixInput) {
+    prefixInput.value = '';
+    delete prefixInput.dataset.autogen;
+  }
+  if (titleEl) {
+    titleEl.innerHTML = `+ Add Subcategory under <span id="form-subcat-cat-name">${escapeHtml(ACTIVE_MANAGER_CATEGORY || 'Selected Category')}</span>`;
+  }
+  if (btnEl) btnEl.innerHTML = '<span class="material-symbols-outlined text-[16px]">add_circle</span> Add Subcategory';
+  if (cancelBtn) cancelBtn.classList.add('hidden');
+
+  const subBox = document.getElementById('subcat-name-suggestions');
+  if (subBox) { subBox.className = 'hidden'; subBox.innerHTML = ''; }
+  const prefixBox = document.getElementById('subcat-prefix-suggestions');
+  if (prefixBox) { prefixBox.className = 'hidden'; prefixBox.innerHTML = ''; }
+}
+window.cancelSubcategoryEdit = cancelSubcategoryEdit;
+
 async function saveSubcategorySubmit(e) {
   if (e && e.preventDefault) e.preventDefault();
+  const editSubId = (document.getElementById('edit-subcat-id')?.value || '').trim();
+  const oldSubName = (document.getElementById('edit-subcat-old-name')?.value || '').trim();
+  const isEditing = Boolean(editSubId || oldSubName);
   const name = document.getElementById('new-subcat-name').value.trim();
   let prefix = document.getElementById('new-subcat-prefix').value.trim().toUpperCase();
 
@@ -27061,11 +27582,13 @@ async function saveSubcategorySubmit(e) {
   }
 
   if (!Array.isArray(CRM_STATE.subcategories)) CRM_STATE.subcategories = [];
+  const activeCatLower = ACTIVE_MANAGER_CATEGORY.trim().toLowerCase();
 
-  // 1. Check if subcategory already exists under this category
+  // 1. Check if subcategory already exists under this category (excluding the item being edited)
   const existSubIdx = CRM_STATE.subcategories.findIndex(s =>
-    s.name.toLowerCase() === name.toLowerCase() &&
-    (s.category_name === ACTIVE_MANAGER_CATEGORY || s.category === ACTIVE_MANAGER_CATEGORY)
+    (s.name || '').trim().toLowerCase() === name.toLowerCase() &&
+    ((s.category_name || s.category || '').trim().toLowerCase() === activeCatLower) &&
+    (!isEditing || (String(s.id) !== String(editSubId) && (s.name || '').trim().toLowerCase() !== oldSubName.toLowerCase()))
   );
   if (existSubIdx >= 0) {
     handleSubcategoryNameInput(name);
@@ -27074,17 +27597,17 @@ async function saveSubcategorySubmit(e) {
     return;
   }
 
-  // 2. Check if SKU prefix is taken or empty
+  // 2. Check if SKU prefix is taken or empty (excluding the item being edited)
   const prefixTakenSub = (CRM_STATE.subcategories || []).find(s =>
-    (s.sku_prefix || '').toUpperCase().trim() === prefix
+    (s.sku_prefix || '').toUpperCase().trim() === prefix &&
+    (!isEditing || (String(s.id) !== String(editSubId) && (s.name || '').trim().toLowerCase() !== oldSubName.toLowerCase()))
   );
-  const prefixTakenProd = (CRM_STATE.products || []).find(p =>
+  const prefixTakenProd = !isEditing && (CRM_STATE.products || []).find(p =>
     (p.sku || '').toUpperCase().startsWith(prefix + '-') || (p.sku || '').toUpperCase() === prefix
   );
 
   let wasAutoResolved = false;
   if (!prefix || prefixTakenSub || prefixTakenProd) {
-    // Generate unique category + subcategory combined prefix
     const suggestions = generateUniqueSkuPrefixes(ACTIVE_MANAGER_CATEGORY, name, prefix);
     if (suggestions.length > 0) {
       prefix = suggestions[0];
@@ -27093,6 +27616,53 @@ async function saveSubcategorySubmit(e) {
       handleSubcategoryPrefixInput(prefix);
       showToast('SKU Prefix Taken', `SKU Prefix [${prefix}] is already in use! Click a suggested unique prefix below.`, 'block', 'rose');
       document.getElementById('new-subcat-prefix')?.focus();
+      return;
+    }
+  }
+
+  if (isEditing) {
+    const targetSub = CRM_STATE.subcategories.find(s =>
+      ((editSubId && String(s.id) === String(editSubId)) ||
+        (oldSubName && (s.name || '').trim().toLowerCase() === oldSubName.toLowerCase())) &&
+      ((s.category_name || s.category || '').trim().toLowerCase() === activeCatLower)
+    );
+    if (targetSub) {
+      const prevName = targetSub.name;
+      targetSub.category_name = ACTIVE_MANAGER_CATEGORY;
+      targetSub.name = name;
+      targetSub.sku_prefix = prefix;
+      targetSub.slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '_');
+
+      if (prevName && prevName.toLowerCase() !== name.toLowerCase()) {
+        (CRM_STATE.products || []).forEach(p => {
+          if ((p.subcategory || '').trim().toLowerCase() === prevName.trim().toLowerCase() &&
+              (p.category || '').trim().toLowerCase() === activeCatLower) {
+            p.subcategory = name;
+          }
+        });
+      }
+
+      try {
+        const res = await fetch('api.php?action=save_subcategory', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...targetSub, old_name: prevName })
+        });
+        if (res.ok) {
+          const respData = await res.json();
+          if (respData.id) targetSub.id = respData.id;
+        }
+      } catch (err) {
+        console.warn('API save_subcategory (update) failed:', err);
+      }
+
+      saveCRMState();
+      cancelSubcategoryEdit();
+      renderCategoriesManager();
+      populateCatalogCategoryFilters();
+      populateProductFormCategories(ACTIVE_MANAGER_CATEGORY, name);
+      if (typeof renderCatalogGrid === 'function' && ACTIVE_VIEW === 'catalog') renderCatalogGrid('');
+      showToast('Subcategory Updated', `Updated "${name}" [${prefix}] successfully!`, 'check_circle', 'emerald');
       return;
     }
   }
@@ -27122,12 +27692,7 @@ async function saveSubcategorySubmit(e) {
   }
 
   saveCRMState();
-  document.getElementById('new-subcat-name').value = '';
-  document.getElementById('new-subcat-prefix').value = '';
-  const subBox = document.getElementById('subcat-name-suggestions');
-  if (subBox) { subBox.className = 'hidden'; subBox.innerHTML = ''; }
-  const prefixBox = document.getElementById('subcat-prefix-suggestions');
-  if (prefixBox) { prefixBox.className = 'hidden'; prefixBox.innerHTML = ''; }
+  cancelSubcategoryEdit();
 
   renderCategoriesManager();
   populateCatalogCategoryFilters();
@@ -33109,7 +33674,59 @@ function updateQRBridgeUI(res) {
   }
 }
 
-// Poll Bridge Server on http://localhost:3000/api/qr/status
+function fetchQRStatusFromCrmApi(icon, btnEl, toastMessage = 'Connected lines synchronized with database.') {
+  return fetch('api.php?action=get_whatsapp_accounts')
+    .then(r => {
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      return r.json();
+    })
+    .then(res => {
+      const rawList = res.accounts || res.whatsappAccounts || (res.data && res.data.whatsappAccounts) || [];
+      if (Array.isArray(rawList) && rawList.length > 0) {
+        const accounts = rawList.map(a => ({
+          id: a.account_slot || a.id,
+          name: a.display_name || a.account_name || a.name || 'WhatsApp Line',
+          label: a.display_name || a.account_name || a.name || 'WhatsApp Line',
+          phone: a.phone_number || a.phone || '',
+          status: (a.status || 'DISCONNECTED').toUpperCase(),
+          qr_image: a.qr_code || a.qr_image || null,
+          connected_number: a.phone_number || a.phone || 'Awaiting Link'
+        }));
+        applyUpdatedAccountsDelta(accounts, false);
+        const primary = accounts.find(a => a.id === 'account_1') || accounts[0];
+        if (primary) {
+          updateQRBridgeUI({
+            connection: primary.status,
+            connected_number: primary.phone,
+            qr_image: primary.qr_image
+          });
+        }
+      }
+      if (res.whatsappAccount) {
+        CRM_STATE.whatsappAccount = Object.assign(CRM_STATE.whatsappAccount || {}, res.whatsappAccount);
+        saveCRMState();
+        updateConfiguredPhoneDisplays();
+      }
+    })
+    .catch(() => {
+      const accounts = getAvailableWhatsAppAccounts();
+      if (accounts.length > 0) {
+        applyUpdatedAccountsDelta(accounts, false);
+      }
+    })
+    .finally(() => {
+      renderMultiAccountsHub();
+      renderQuickLineSwitcher();
+      renderPhoneSwitcherDropdown();
+      if (icon) icon.classList.remove('animate-spin');
+      if (btnEl) {
+        btnEl.disabled = false;
+        showToast('WhatsApp Lines Refreshed', toastMessage, 'sync', 'emerald');
+      }
+    });
+}
+
+// Poll Bridge Server on http://localhost:3000/api/qr/status (with automatic CRM API DB fallback)
 function fetchQRBridgeStatus(btnEl) {
   const icon = (btnEl ? btnEl.querySelector('.material-symbols-outlined') : null) ||
     document.querySelector('#view-settings button[onclick*="fetchQRBridgeStatus"] .material-symbols-outlined') ||
@@ -33127,27 +33744,23 @@ function fetchQRBridgeStatus(btnEl) {
     fetch(`${bUrl}/api/qr/status`, qrAbort ? { signal: qrAbort.signal } : {})
       .then(r => {
         if (qrTimer) clearTimeout(qrTimer);
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
         return r.json();
       })
       .then(res => {
-        if (res.status === 'success' && Array.isArray(res.accounts)) {
-          applyUpdatedAccountsDelta(res.accounts, true);
-          updateQRBridgeUI(res);
-          const primary = res.accounts.find(a => a.id === 'account_1') || res.accounts[0];
-          if (primary) {
-            updateQRBridgeUI({
-              connection: primary.status,
-              connected_number: primary.connected_number || primary.phone,
-              qr_image: primary.qr_image
-            });
-          }
+        if (!res || res.status !== 'success' || !Array.isArray(res.accounts)) {
+          throw new Error('Invalid bridge status payload');
         }
-      })
-      .catch((err) => {
-        // Direct bridge fetch failed or timed out: Safely retain in-memory status quo without demoting accounts to DISCONNECTED
-        console.warn('[fetchQRBridgeStatus] Bridge poll blip or timeout (preserving connected state):', err);
-      })
-      .finally(() => {
+        applyUpdatedAccountsDelta(res.accounts, true);
+        updateQRBridgeUI(res);
+        const primary = res.accounts.find(a => a.id === 'account_1') || res.accounts[0];
+        if (primary) {
+          updateQRBridgeUI({
+            connection: primary.status,
+            connected_number: primary.phone || primary.connected_number,
+            qr_image: primary.qr_image
+          });
+        }
         renderMultiAccountsHub();
         renderQuickLineSwitcher();
         renderPhoneSwitcherDropdown();
@@ -33156,56 +33769,14 @@ function fetchQRBridgeStatus(btnEl) {
           btnEl.disabled = false;
           showToast('WhatsApp Lines Refreshed', 'Live multi-account connection status checked.', 'sync', 'emerald');
         }
+      })
+      .catch((err) => {
+        if (qrTimer) clearTimeout(qrTimer);
+        console.warn('[fetchQRBridgeStatus] Direct bridge poll failed, falling back to CRM DB API:', err);
+        fetchQRStatusFromCrmApi(icon, btnEl);
       });
   } else {
-    // Hosted server fallback (e.g. Hostinger / MariaDB) - Fast dedicated accounts query (<5ms)
-    fetch('api.php?action=get_whatsapp_accounts')
-      .then(r => r.json())
-      .then(res => {
-        const rawList = res.accounts || res.whatsappAccounts || (res.data && res.data.whatsappAccounts) || [];
-        if (Array.isArray(rawList) && rawList.length > 0) {
-          const accounts = rawList.map(a => ({
-            id: a.account_slot || a.id,
-            name: a.display_name || a.account_name || a.name || 'WhatsApp Line',
-            label: a.display_name || a.account_name || a.name || 'WhatsApp Line',
-            phone: a.phone_number || a.phone || '',
-            status: (a.status || 'DISCONNECTED').toUpperCase(),
-            qr_image: a.qr_code || a.qr_image || null,
-            connected_number: a.phone_number || a.phone || 'Awaiting Link'
-          }));
-          applyUpdatedAccountsDelta(accounts, false);
-          const primary = accounts.find(a => a.id === 'account_1') || accounts[0];
-          if (primary) {
-            updateQRBridgeUI({
-              connection: primary.status,
-              connected_number: primary.phone,
-              qr_image: primary.qr_image
-            });
-          }
-        }
-        if (res.whatsappAccount) {
-          CRM_STATE.whatsappAccount = Object.assign(CRM_STATE.whatsappAccount || {}, res.whatsappAccount);
-          saveCRMState();
-          updateConfiguredPhoneDisplays();
-        }
-      })
-      .catch(() => {
-        // Fallback safely to in-memory accounts without secondary network latency
-        const accounts = getAvailableWhatsAppAccounts();
-        if (accounts.length > 0) {
-          applyUpdatedAccountsDelta(accounts, false);
-        }
-      })
-      .finally(() => {
-        renderMultiAccountsHub();
-        renderQuickLineSwitcher();
-        renderPhoneSwitcherDropdown();
-        if (icon) icon.classList.remove('animate-spin');
-        if (btnEl) {
-          btnEl.disabled = false;
-          showToast('WhatsApp Lines Refreshed', 'Connected lines synchronized with database.', 'sync', 'emerald');
-        }
-      });
+    fetchQRStatusFromCrmApi(icon, btnEl);
   }
 }
 window.fetchQRBridgeStatus = fetchQRBridgeStatus;
@@ -33259,10 +33830,11 @@ function renderMultiAccountsHub() {
   container.innerHTML = accounts.map((acc, index) => {
     const isConnected = acc.status === 'CONNECTED';
     const isReconnecting = acc.status === 'RECONNECTING';
-    const isScanning = (acc.status === 'SCAN_QR' && acc.qr_image);
+    const isScanning = (acc.status === 'SCAN_QR' && Boolean(acc.qr_image));
+    const isAwaitingQr = (acc.status === 'CONNECTING' || (acc.status === 'SCAN_QR' && !acc.qr_image));
     const isConnecting = acc.status === 'CONNECTING';
     const isLoggingOut = acc.status === 'LOGGING_OUT';
-    const isDisconnected = (!isConnected && !isReconnecting && !isScanning && !isConnecting && !isLoggingOut);
+    const isDisconnected = (!isConnected && !isReconnecting && !isScanning && !isAwaitingQr && !isLoggingOut);
     const phoneNum = acc.connected_number || 'Awaiting Link';
     const isSelectedActive = (ACTIVE_SEND_ACCOUNT_ID === acc.id);
 
@@ -33357,8 +33929,15 @@ function renderMultiAccountsHub() {
           </div>
         ` : ''}
 
-        <!-- 4. DISCONNECTED / INITIALIZING STATE BUTTON -->
-        ${(!isConnected && !isScanning && !isReconnecting) ? `
+        <!-- 4. GENERATING QR / DISCONNECTED STATE -->
+        ${isAwaitingQr ? `
+          <div class="bg-amber-50/70 p-4 sm:p-5 rounded-xl border border-amber-200 flex flex-col items-center justify-center text-center space-y-2.5">
+            <span class="material-symbols-outlined text-[28px] text-amber-600 animate-spin">progress_activity</span>
+            <p class="text-xs font-bold text-amber-950">Generating WhatsApp QR Code...</p>
+            <p class="text-[11px] text-amber-700">Connecting to WhatsApp Bridge for <span class="font-mono font-bold">${acc.id}</span>. Please wait a few seconds.</p>
+          </div>
+        ` : ''}
+        ${isDisconnected ? `
           <div class="bg-slate-50 p-3.5 sm:p-4 rounded-xl border border-slate-200 flex flex-col items-center justify-center text-center space-y-2.5">
             <p class="text-xs font-bold text-slate-700">${isLoggingOut ? 'Unlinking session from mobile phone...' : (isConnecting ? 'Connecting to WhatsApp Socket...' : 'Device not linked. Click below to generate scan QR code.')}</p>
             ${canSettingsCreate ? `
@@ -33536,15 +34115,38 @@ function generateFreshAccountQR(accountId) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ accountId: targetId, forceReset: true })
   })
-    .then(r => r.json())
+    .then(r => {
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      return r.json();
+    })
     .then(res => {
+      if (!res || res.status !== 'success') throw new Error(res?.message || 'Bridge QR error');
       setTimeout(fetchQRBridgeStatus, 1000);
       setTimeout(fetchQRBridgeStatus, 2500);
       setTimeout(fetchQRBridgeStatus, 4500);
       setTimeout(fetchQRBridgeStatus, 7000);
     })
-    .catch(() => {
-      showToast('Bridge Offline', 'WhatsApp Bridge server is currently unreachable. Please verify connection.', 'warning', 'rose');
+    .catch((err) => {
+      console.warn('[generateFreshAccountQR] Direct bridge refresh_qr failed, using PHP command relay:', err);
+      fetch('api.php?action=request_whatsapp_qr', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ account_slot: targetId, force_reset: true })
+      })
+        .then(r => r.json())
+        .then(relayRes => {
+          if (relayRes && relayRes.status === 'success') {
+            setTimeout(fetchQRBridgeStatus, 2000);
+            setTimeout(fetchQRBridgeStatus, 5000);
+            setTimeout(fetchQRBridgeStatus, 8000);
+            setTimeout(fetchQRBridgeStatus, 12000);
+          } else {
+            throw new Error(relayRes?.message || 'Relay failed');
+          }
+        })
+        .catch(() => {
+          showToast('Bridge Offline', 'WhatsApp Bridge server is currently unreachable. Please ensure bridge/server.js is running.', 'warning', 'rose');
+        });
     });
 }
 
@@ -34026,11 +34628,32 @@ async function handleExportBackupJSON(customEmailOverride) {
     return;
   }
 
-  const _isSuperAdminExp = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER && (CURRENT_USER.role === 'admin' || CURRENT_USER.role === 'Super Admin'));
+  const _isSuperAdminExp = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER && (CURRENT_USER.role === 'admin' || CURRENT_USER.id === 'admin' || CURRENT_USER.role === 'Super Admin'));
   if (!_isSuperAdminExp && typeof canUserPerformAction === 'function') {
     if (!canUserPerformAction('backup', 'create')) {
       if (typeof showToast === 'function') showToast('🔒 View-Only Mode', 'Exporting database backups is restricted.', 'warning', 'rose');
       return;
+    }
+  }
+
+  const isLocalHost = (typeof window !== 'undefined' && window.location && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1'));
+  if (_isSuperAdminExp && isLocalHost && !customEmailOverride) {
+    try {
+      if (typeof showToast === 'function') {
+        showToast('Preparing Local Backup...', 'Super Admin verified on localhost. Downloading backup file...', 'cloud_download', 'emerald');
+      }
+      const directRes = await fetch('api.php?action=approve_backup_in_crm', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ direct_local: true })
+      });
+      const directData = await directRes.json().catch(() => null);
+      if (directRes.ok && directData && directData.success && directData.download_token) {
+        await executeAuthorizedBackupDownload(directData.download_token);
+        return;
+      }
+    } catch (localErr) {
+      console.warn('[Backup Local Direct] Falling back to approval flow:', localErr);
     }
   }
 
@@ -34100,6 +34723,29 @@ async function handleExportBackupJSON(customEmailOverride) {
     // Reset status box UI to Pending
     renderBackupApprovalStatusUI('PENDING', data.admin_email);
 
+    // Reflect real email delivery status instead of always showing Sent
+    const deliveryBadge = document.getElementById('backup-email-delivery-badge');
+    if (deliveryBadge) {
+      if (data.mail_sent) {
+        deliveryBadge.className = 'text-[10px] bg-emerald-100 text-emerald-800 font-bold px-2 py-0.5 rounded-full flex items-center gap-1 shrink-0';
+        deliveryBadge.title = `Email sent via ${data.mail_method || 'SMTP'}`;
+        deliveryBadge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span><span>Sent</span>';
+      } else {
+        deliveryBadge.className = 'text-[10px] bg-rose-100 text-rose-800 font-bold px-2 py-0.5 rounded-full flex items-center gap-1 shrink-0';
+        deliveryBadge.title = data.mail_error || 'SMTP / PHP mail failed on this server';
+        deliveryBadge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-rose-500"></span><span>Email Failed</span>';
+      }
+    }
+
+    const adminApproveBtn = document.getElementById('btn-backup-admin-approve-now');
+    if (adminApproveBtn) {
+      if (_isSuperAdminExp) {
+        adminApproveBtn.classList.remove('hidden');
+      } else {
+        adminApproveBtn.classList.add('hidden');
+      }
+    }
+
     // Start 60-minute countdown timer (server authoritative)
     BACKUP_APPROVAL_REMAINING_SECS = (typeof data.remaining_seconds === 'number' && data.remaining_seconds > 0)
       ? data.remaining_seconds
@@ -34137,6 +34783,41 @@ async function handleExportBackupJSON(customEmailOverride) {
     alert('Failed to connect to server for backup authorization: ' + err.message);
   }
 }
+
+async function approveBackupInCrmNow() {
+  if (!CURRENT_BACKUP_REQUEST_CODE) return;
+  const btn = document.getElementById('btn-backup-admin-approve-now');
+  const origHtml = btn ? btn.innerHTML : '';
+  if (btn) {
+    btn.disabled = true;
+    btn.innerHTML = '<span class="material-symbols-outlined text-[16px] animate-spin">progress_activity</span><span>Approving...</span>';
+  }
+  try {
+    const res = await fetch('api.php?action=approve_backup_in_crm', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ request_code: CURRENT_BACKUP_REQUEST_CODE })
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data || !data.success || !data.download_token) {
+      showToast('Approval Failed', (data && data.message) || 'Could not approve backup request.', 'error', 'rose');
+      return;
+    }
+    if (BACKUP_APPROVAL_POLLER) { clearInterval(BACKUP_APPROVAL_POLLER); BACKUP_APPROVAL_POLLER = null; }
+    if (BACKUP_APPROVAL_COUNTDOWN) { clearInterval(BACKUP_APPROVAL_COUNTDOWN); BACKUP_APPROVAL_COUNTDOWN = null; }
+    renderBackupApprovalStatusUI('APPROVED', 'Super Admin (In-CRM)');
+    await executeAuthorizedBackupDownload(data.download_token);
+    setTimeout(() => { closeBackupApprovalModal(); }, 2500);
+  } catch (err) {
+    showToast('Approval Error', err.message || 'Network error', 'error', 'rose');
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.innerHTML = origHtml;
+    }
+  }
+}
+window.approveBackupInCrmNow = approveBackupInCrmNow;
 
 async function pollBackupApprovalStatus(requestCode) {
   if (!requestCode) return;

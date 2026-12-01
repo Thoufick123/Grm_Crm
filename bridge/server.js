@@ -47,6 +47,7 @@ const {
     makeCacheableSignalKeyStore,
     DisconnectReason,
     fetchLatestBaileysVersion,
+    fetchLatestWaWebVersion,
     downloadMediaMessage,
     Browsers
 } = require('@whiskeysockets/baileys');
@@ -966,6 +967,21 @@ setInterval(async () => {
     }
 }, 60 * 1000);
 
+// Poll CRM PHP API for queued QR refresh commands (fallback when browser cannot reach Bridge HTTP directly)
+setInterval(async () => {
+    try {
+        const res = await callCrmApi('get_bridge_commands', null);
+        if (res && res.status === 'success' && Array.isArray(res.commands) && res.commands.length > 0) {
+            for (const cmd of res.commands) {
+                if (cmd && cmd.action === 'refresh_qr' && cmd.account_slot) {
+                    console.log(`[Bridge Command Relay] Executing queued refresh_qr for ${cmd.account_slot}`);
+                    triggerAccountRefreshQr(cmd.account_slot, cmd.force_reset !== false);
+                }
+            }
+        }
+    } catch (e) {}
+}, 5000);
+
 // Keep-Alive Self Ping: Prevents Hostinger Passenger / CloudLinux Node.js process from sleeping / idle spin-down
 setInterval(() => {
     try {
@@ -1134,11 +1150,16 @@ async function initAccountSession(accountId, label = 'WhatsApp Account') {
             accountObj.connectedName = state.creds.me.name || `${label} (${accountObj.connectedNumber})`;
         }
 
-        let version = [2, 3000, 1015901307];
+        let version = [2, 3000, 1056643362];
         try {
-            const v = await fetchLatestBaileysVersion();
+            const v = await fetchLatestWaWebVersion();
             if (v && v.version) version = v.version;
-        } catch (e) {}
+        } catch (e) {
+            try {
+                const v2 = await fetchLatestBaileysVersion();
+                if (v2 && v2.version) version = v2.version;
+            } catch (e2) {}
+        }
 
         const silentLogger = pino({ level: 'silent' });
 
@@ -1268,11 +1289,30 @@ async function initAccountSession(accountId, label = 'WhatsApp Account') {
                     return; // Crucial: ZERO auto-reconnection on logged out!
                 }
 
-                // If credentials don't exist on disk, we cannot reconnect anyway
+                // If credentials don't exist on disk, allow up to 2 quick retries for transient handshake drops (428/515/408)
                 const credsFile = path.join(sessionDir, 'creds.json');
                 if (!fs.existsSync(credsFile)) {
+                    const qrLock = accountLocks.get(accountId) || { isConnecting: false, attempts: 0 };
+                    const isTransient = (statusCode === 428 || statusCode === 515 || statusCode === 408 || !statusCode);
+                    if (isTransient && (qrLock.attempts || 0) < 2) {
+                        qrLock.attempts = (qrLock.attempts || 0) + 1;
+                        qrLock.isConnecting = false;
+                        accountLocks.set(accountId, qrLock);
+                        accountObj.status = 'CONNECTING';
+                        accountObj.isStarting = true;
+                        broadcastAccountsUpdate();
+                        clearReconnectTimer(accountId);
+                        console.log(`[QR Bridge - ${accountId}] Transient QR handshake close (${statusCode || 'network'}), retrying #${qrLock.attempts} in 1200ms...`);
+                        const timer = setTimeout(() => {
+                            reconnectTimers.delete(accountId);
+                            initAccountSession(accountId, label);
+                        }, 1200);
+                        reconnectTimers.set(accountId, timer);
+                        return;
+                    }
                     console.log(`[QR Bridge - ${accountId}] No session credentials on disk. Setting to DISCONNECTED.`);
                     clearReconnectTimer(accountId);
+                    accountLocks.set(accountId, { isConnecting: false, attempts: 0 });
                     accountObj.status = 'DISCONNECTED';
                     accountObj.qrImage = null;
                     accountObj.connectedNumber = null;
@@ -3303,49 +3343,54 @@ app.post('/api/accounts/add', (req, res) => {
     res.json({ status: 'success', message: 'Account initialization started', account_id: nextId });
 });
 
+function triggerAccountRefreshQr(accountId, forceReset = true) {
+    const targetId = accountId || 'account_1';
+    const defaultDef = DEFAULT_ACCOUNT_DEFINITIONS.find(d => d.id === targetId);
+    const label = accounts.get(targetId)?.label || (defaultDef ? defaultDef.label : (targetId === 'account_1' ? 'Primary WhatsApp' : 'WhatsApp Business'));
+
+    clearReconnectTimer(targetId);
+    accountLocks.set(targetId, { isConnecting: false, attempts: 0 });
+
+    if (accounts.has(targetId)) {
+        const acc = accounts.get(targetId);
+        acc.intentionalLogout = false;
+        if (!forceReset && acc.status === 'CONNECTED' && acc.connectedNumber) {
+            return { alreadyConnected: true, message: `Account ${targetId} is already connected (${acc.connectedNumber}).` };
+        }
+        if (acc.sock) {
+            try { acc.sock.ev.removeAllListeners(); acc.sock.end(); } catch (e) { }
+            acc.sock = null;
+        }
+        if (forceReset) {
+            acc.status = 'DISCONNECTED';
+            acc.connectedNumber = null;
+            acc.connectedName = null;
+            acc.qrImage = null;
+        }
+    }
+
+    const sessionDir = path.join(SESSIONS_BASE_DIR, targetId);
+
+    // When forceReset is explicitly requested, wipe stale credentials so a clean QR code is generated for new scans
+    if (forceReset && fs.existsSync(sessionDir)) {
+        try { fs.rmSync(sessionDir, { recursive: true, force: true }); } catch (e) { }
+        if (targetId === 'account_1') {
+            const legacyDir = path.join(__dirname, 'auth_session');
+            if (fs.existsSync(legacyDir)) {
+                try { fs.rmSync(legacyDir, { recursive: true, force: true }); } catch (e) { }
+            }
+        }
+    }
+
+    initAccountSession(targetId, label);
+    return { alreadyConnected: false, message: `Refreshing connection for ${targetId}` };
+}
+
 app.post('/api/accounts/refresh_qr', async (req, res) => {
     try {
         const { accountId, forceReset } = req.body;
-        const targetId = accountId || 'account_1';
-        const defaultDef = DEFAULT_ACCOUNT_DEFINITIONS.find(d => d.id === targetId);
-        const label = accounts.get(targetId)?.label || (defaultDef ? defaultDef.label : (targetId === 'account_1' ? 'Primary WhatsApp' : `WhatsApp Business`));
-
-        clearReconnectTimer(targetId);
-        accountLocks.set(targetId, { isConnecting: false, attempts: 0 });
-
-        if (accounts.has(targetId)) {
-            const acc = accounts.get(targetId);
-            acc.intentionalLogout = false;
-            if (!forceReset && acc.status === 'CONNECTED' && acc.connectedNumber) {
-                return res.json({ status: 'success', message: `Account ${targetId} is already connected (${acc.connectedNumber}).` });
-            }
-            if (acc.sock) {
-                try { acc.sock.ev.removeAllListeners(); acc.sock.end(); } catch (e) { }
-                acc.sock = null;
-            }
-            if (forceReset) {
-                acc.status = 'DISCONNECTED';
-                acc.connectedNumber = null;
-                acc.connectedName = null;
-                acc.qrImage = null;
-            }
-        }
-
-        const sessionDir = path.join(SESSIONS_BASE_DIR, targetId);
-
-        // When forceReset is explicitly requested, wipe stale credentials so a clean QR code is generated for new scans
-        if (forceReset && fs.existsSync(sessionDir)) {
-            try { fs.rmSync(sessionDir, { recursive: true, force: true }); } catch (e) { }
-            if (targetId === 'account_1') {
-                const legacyDir = path.join(__dirname, 'auth_session');
-                if (fs.existsSync(legacyDir)) {
-                    try { fs.rmSync(legacyDir, { recursive: true, force: true }); } catch (e) { }
-                }
-            }
-        }
-
-        initAccountSession(targetId, label);
-        res.json({ status: 'success', message: `Refreshing connection for ${targetId}` });
+        const result = triggerAccountRefreshQr(accountId, Boolean(forceReset));
+        res.json({ status: 'success', message: result.message });
     } catch (e) {
         res.status(500).json({ status: 'error', message: e.message });
     }

@@ -280,6 +280,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
   </footer>
 
   <script>
+    try {
+      localStorage.removeItem('GRM_CRM_SESSION');
+      sessionStorage.removeItem('GRM_CRM_SESSION');
+      localStorage.removeItem('GRM_CRM_LAST_ACTIVITY');
+      localStorage.removeItem('GRM_CRM_TAB_INACTIVE_AT');
+    } catch (e) {}
+
     function togglePasswordVisibility() {
       const passInput = document.getElementById('password');
       const icon = document.getElementById('pass-visibility-icon');

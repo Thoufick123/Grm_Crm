@@ -10924,6 +10924,12 @@
               class="px-5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-semibold transition">
               Cancel
             </button>
+            <button type="button" id="btn-save-as-new-product" onclick="handleSaveAsNewProduct()"
+              class="hidden px-4 py-2.5 bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-300 rounded-xl font-bold shadow-sm flex items-center gap-1.5 transition"
+              title="Keep original product unchanged and save these changes as a new product">
+              <span class="material-symbols-outlined text-[18px]">library_add</span>
+              <span>Save as New</span>
+            </button>
             <button type="submit"
               class="px-6 py-2.5 bg-brand-wa hover:bg-brand-waDark text-white rounded-xl font-bold shadow-md hover:shadow-lg flex items-center gap-2 transition">
               <span class="material-symbols-outlined text-[18px]">save</span>
@@ -10980,10 +10986,18 @@
             </span>
           </div>
 
-          <!-- Add New Category Form -->
+          <!-- Add / Edit Category Form -->
           <form id="form-add-category" onsubmit="saveCategorySubmit(event)"
             class="p-3.5 bg-slate-50 rounded-2xl border border-slate-200 space-y-2.5">
-            <p class="font-bold text-slate-700 text-[11px]">+ Add New Category</p>
+            <div class="flex items-center justify-between">
+              <p id="form-cat-title" class="font-bold text-slate-700 text-[11px]">+ Add New Category</p>
+              <button type="button" id="btn-cancel-cat-edit" onclick="cancelCategoryEdit()"
+                class="hidden text-[10px] font-bold text-slate-500 hover:text-rose-600 px-2 py-0.5 rounded bg-slate-200/70 hover:bg-rose-50 transition">
+                Cancel Edit
+              </button>
+            </div>
+            <input type="hidden" id="edit-cat-id" value="">
+            <input type="hidden" id="edit-cat-old-name" value="">
             <input type="hidden" id="new-cat-icon" value="checkroom">
             <div>
               <input type="text" id="new-cat-name" oninput="handleCategoryNameInput(this.value)" required
@@ -10994,8 +11008,8 @@
             <input type="text" id="new-cat-desc"
               placeholder="Brief description (e.g. Pure cotton frocks &amp; rompers 0-3Y)"
               class="w-full bg-white border border-slate-300 rounded-xl p-2 text-xs focus:ring-2 focus:ring-teal-500">
-            <div class="flex justify-end">
-              <button type="submit"
+            <div class="flex justify-end gap-2">
+              <button type="submit" id="btn-save-category"
                 class="px-4 py-2 bg-teal-700 hover:bg-teal-800 text-white rounded-xl font-bold flex items-center gap-1 shadow-sm transition">
                 <span class="material-symbols-outlined text-[16px]">add</span> Add Category
               </button>
@@ -11025,11 +11039,19 @@
             </span>
           </div>
 
-          <!-- Add New Subcategory Form -->
+          <!-- Add / Edit Subcategory Form -->
           <form id="form-add-subcategory" onsubmit="saveSubcategorySubmit(event)"
             class="p-3.5 bg-emerald-50/60 rounded-2xl border border-emerald-200 space-y-2.5">
-            <p class="font-bold text-emerald-950 text-[11px]">+ Add Subcategory under <span
-                id="form-subcat-cat-name">Baby Collection</span></p>
+            <div class="flex items-center justify-between">
+              <p id="form-subcat-title" class="font-bold text-emerald-950 text-[11px]">+ Add Subcategory under <span
+                  id="form-subcat-cat-name">Baby Collection</span></p>
+              <button type="button" id="btn-cancel-subcat-edit" onclick="cancelSubcategoryEdit()"
+                class="hidden text-[10px] font-bold text-slate-600 hover:text-rose-600 px-2 py-0.5 rounded bg-white border border-slate-200 hover:bg-rose-50 transition">
+                Cancel Edit
+              </button>
+            </div>
+            <input type="hidden" id="edit-subcat-id" value="">
+            <input type="hidden" id="edit-subcat-old-name" value="">
             <div class="grid grid-cols-1 sm:grid-cols-12 gap-2">
               <div class="sm:col-span-8">
                 <input type="text" id="new-subcat-name" oninput="handleSubcategoryNameInput(this.value)" required
@@ -11045,8 +11067,8 @@
             <!-- Subcategory & SKU Suggestions Container -->
             <div id="subcat-name-suggestions" class="hidden"></div>
             <div id="subcat-prefix-suggestions" class="hidden"></div>
-            <div class="flex justify-end">
-              <button type="submit"
+            <div class="flex justify-end gap-2">
+              <button type="submit" id="btn-save-subcategory"
                 class="px-4 py-2 bg-brand-wa hover:bg-brand-waDark text-white rounded-xl font-bold flex items-center gap-1 shadow-sm transition">
                 <span class="material-symbols-outlined text-[16px]">add_circle</span> Add Subcategory
               </button>

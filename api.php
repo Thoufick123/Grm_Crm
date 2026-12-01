@@ -798,6 +798,7 @@ $publicActions = [
     'receive_message',
     'record_outbound_message',
     'sync_account_status',
+    'get_bridge_commands',
     'save_auth_session',
     'get_auth_session',
     'clear_auth_session',
@@ -2570,6 +2571,68 @@ if ($action === 'sync_account_status' && $_SERVER['REQUEST_METHOD'] === 'POST') 
     ]));
 
     echo json_encode(["status" => "success", "message" => "Account $slotId status synced: $status"]);
+    exit;
+}
+
+// =========================================================================
+// REQUEST WHATSAPP QR RELAY (Fallback when browser cannot reach Bridge HTTP)
+// =========================================================================
+if ($action === 'request_whatsapp_qr' && $_SERVER['REQUEST_METHOD'] === 'POST') {
+    $rawInput = file_get_contents('php://input');
+    $data = json_decode($rawInput, true) ?: $_POST;
+    $slotId = trim($data['account_slot'] ?? ($data['accountId'] ?? 'account_1'));
+    if (empty($slotId)) $slotId = 'account_1';
+
+    $storageDir = __DIR__ . '/storage';
+    if (!is_dir($storageDir)) @mkdir($storageDir, 0777, true);
+    $cmdFile = $storageDir . '/bridge_commands.json';
+
+    $commands = [];
+    if (file_exists($cmdFile)) {
+        $decoded = json_decode(@file_get_contents($cmdFile), true);
+        if (is_array($decoded)) $commands = $decoded;
+    }
+
+    // Deduplicate pending refresh_qr for the same slot
+    $now = time();
+    $commands = array_values(array_filter($commands, function($cmd) use ($slotId, $now) {
+        if (!is_array($cmd)) return false;
+        if (($now - (int)($cmd['requested_at'] ?? 0)) > 300) return false;
+        return !($cmd['action'] === 'refresh_qr' && ($cmd['account_slot'] ?? '') === $slotId);
+    }));
+    $commands[] = [
+        'action' => 'refresh_qr',
+        'account_slot' => $slotId,
+        'force_reset' => true,
+        'requested_at' => $now
+    ];
+    @file_put_contents($cmdFile, json_encode($commands, JSON_PRETTY_PRINT));
+
+    if ($pdo) {
+        try {
+            $pdo->prepare("UPDATE `whatsapp_accounts` SET `status` = 'CONNECTING', `qr_code` = NULL WHERE `account_slot` = ?")->execute([$slotId]);
+        } catch (Exception $e) {}
+    }
+
+    echo json_encode(["status" => "success", "message" => "QR generation queued for $slotId", "account_slot" => $slotId]);
+    exit;
+}
+
+if ($action === 'get_bridge_commands') {
+    $cmdFile = __DIR__ . '/storage/bridge_commands.json';
+    $commands = [];
+    if (file_exists($cmdFile)) {
+        $raw = @file_get_contents($cmdFile);
+        $decoded = json_decode($raw, true);
+        if (is_array($decoded)) {
+            $now = time();
+            $commands = array_values(array_filter($decoded, function($cmd) use ($now) {
+                return is_array($cmd) && (($now - (int)($cmd['requested_at'] ?? 0)) <= 300);
+            }));
+        }
+        @file_put_contents($cmdFile, '[]');
+    }
+    echo json_encode(["status" => "success", "commands" => $commands]);
     exit;
 }
 
@@ -5806,9 +5869,13 @@ if ($action === 'save_product' && $_SERVER['REQUEST_METHOD'] === 'POST') {
 
     $savedIds = [];
     $savedRows = [];
+    $errors = [];
 
     foreach ($productsList as $p) {
-        if (empty($p['name']) || empty($p['sku'])) continue;
+        if (empty($p['name']) || empty($p['sku'])) {
+            $errors[] = "Product name and SKU are required.";
+            continue;
+        }
 
         if ($pdo) {
             try {
@@ -5889,7 +5956,7 @@ if ($action === 'save_product' && $_SERVER['REQUEST_METHOD'] === 'POST') {
                         $image, $description, $deliveryNote, $accountId, $targetId
                     ]);
                     $savedIds[] = (int)$targetId;
-                    $savedRows[] = ['id' => (int)$targetId, 'sku' => $sku, 'price' => $price, 'mrp' => $mrp, 'image' => $image, 'delivery_note' => $deliveryNote];
+                    $savedRows[] = ['id' => (int)$targetId, 'sku' => $sku, 'price' => $price, 'mrp' => $mrp, 'physical_stock' => $physical, 'reserved_stock' => $reserved, 'image' => $image, 'delivery_note' => $deliveryNote];
                 } else {
                     $stmt = $pdo->prepare("
                         INSERT INTO `products` (`sku`, `name`, `category`, `subcategory`, `size`, `color`, `fabric`, `specifications`, `price`, `mrp`, `physical_stock`, `reserved_stock`, `image`, `description`, `delivery_note`, `account_id`)
@@ -5908,12 +5975,23 @@ if ($action === 'save_product' && $_SERVER['REQUEST_METHOD'] === 'POST') {
                     ]);
                     $insertedId = (int)($pdo->lastInsertId() ?: $targetId);
                     $savedIds[] = $insertedId;
-                    $savedRows[] = ['id' => $insertedId, 'sku' => $sku, 'price' => $price, 'mrp' => $mrp, 'image' => $image, 'delivery_note' => $deliveryNote];
+                    $savedRows[] = ['id' => $insertedId, 'sku' => $sku, 'price' => $price, 'mrp' => $mrp, 'physical_stock' => $physical, 'reserved_stock' => $reserved, 'image' => $image, 'delivery_note' => $deliveryNote];
                 }
             } catch (Exception $e) {
                 error_log("save_product exception for {$p['sku']}: " . $e->getMessage());
+                $errors[] = "SKU {$p['sku']}: " . $e->getMessage();
             }
         }
+    }
+
+    if ($pdo && count($savedIds) === 0) {
+        http_response_code(!empty($errors) ? 500 : 400);
+        echo json_encode([
+            "status" => "error",
+            "message" => $errors[0] ?? "No product variants were saved to database.",
+            "errors" => $errors
+        ]);
+        exit;
     }
 
     echo json_encode([
@@ -5922,7 +6000,8 @@ if ($action === 'save_product' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         "ids" => $savedIds,
         "id" => $savedIds[0] ?? null,
         "image" => $savedRows[0]['image'] ?? '',
-        "products" => $savedRows
+        "products" => $savedRows,
+        "errors" => $errors
     ]);
     exit;
 }
@@ -6267,6 +6346,14 @@ if ($action === 'save_category' && $_SERVER['REQUEST_METHOD'] === 'POST') {
             if ($rowExists) {
                 $stmt = $pdo->prepare("UPDATE `categories` SET `name` = ?, `slug` = ?, `icon` = ?, `description` = ?, `display_order` = ? WHERE `id` = ?");
                 $stmt->execute([$name, $slug, $icon, $desc, $order, $id]);
+
+                $oldName = trim($c['old_name'] ?? '');
+                if (!empty($oldName) && strcasecmp($oldName, $name) !== 0) {
+                    try {
+                        $pdo->prepare("UPDATE `subcategories` SET `category_name` = ? WHERE `category_id` = ? OR `category_name` = ?")->execute([$name, $id, $oldName]);
+                        $pdo->prepare("UPDATE `products` SET `category` = ? WHERE `category` = ?")->execute([$name, $oldName]);
+                    } catch (Exception $eCascade) {}
+                }
             } else {
                 $stmt = $pdo->prepare("
                     INSERT INTO `categories` (`name`, `slug`, `icon`, `description`, `display_order`)
@@ -6348,6 +6435,13 @@ if ($action === 'save_subcategory' && $_SERVER['REQUEST_METHOD'] === 'POST') {
             if ($rowExists) {
                 $stmt = $pdo->prepare("UPDATE `subcategories` SET `category_id` = ?, `category_name` = ?, `name` = ?, `slug` = ?, `sku_prefix` = ? WHERE `id` = ?");
                 $stmt->execute([$catId, $catName, $name, $slug, $prefix, $id]);
+
+                $oldName = trim($s['old_name'] ?? '');
+                if (!empty($oldName) && strcasecmp($oldName, $name) !== 0) {
+                    try {
+                        $pdo->prepare("UPDATE `products` SET `subcategory` = ? WHERE `subcategory` = ? AND (`category` = ? OR `category` = '')")->execute([$name, $oldName, $catName]);
+                    } catch (Exception $eCascade) {}
+                }
             } else {
                 $stmt = $pdo->prepare("INSERT INTO `subcategories` (`category_id`, `category_name`, `name`, `slug`, `sku_prefix`) VALUES (?, ?, ?, ?, ?)");
                 $stmt->execute([$catId, $catName, $name, $slug, $prefix]);
