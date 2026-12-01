@@ -5871,6 +5871,21 @@ if ($action === 'save_product' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     $savedRows = [];
     $errors = [];
 
+    if ($pdo) {
+        try {
+            $pCols = $pdo->query("SHOW COLUMNS FROM `products`")->fetchAll(PDO::FETCH_COLUMN);
+            if (!in_array('parent_sku', $pCols)) {
+                $pdo->exec("ALTER TABLE `products` ADD COLUMN `parent_sku` VARCHAR(50) NULL AFTER `sku`");
+            }
+            if (!in_array('parent_name', $pCols)) {
+                $pdo->exec("ALTER TABLE `products` ADD COLUMN `parent_name` VARCHAR(150) NULL AFTER `parent_sku`");
+            }
+            if (!in_array('custom_attributes', $pCols)) {
+                $pdo->exec("ALTER TABLE `products` ADD COLUMN `custom_attributes` TEXT NULL AFTER `specifications`");
+            }
+        } catch (Exception $eCol) {}
+    }
+
     foreach ($productsList as $p) {
         if (empty($p['name']) || empty($p['sku'])) {
             $errors[] = "Product name and SKU are required.";
