@@ -2928,6 +2928,8 @@ function ingestInboundMessage(payload, suppressChime = false) {
       media_url: mediaUrl,
       media_urls: payloadMediaUrls.length > 1 ? payloadMediaUrls : undefined,
       album_parent_id: albumParentId,
+      quoted_message_id: payload.quoted_message_id || null,
+      quoted_message_data: payload.quoted_message_data || null,
       duration: duration,
       timestamp: msgTimestamp
     };
@@ -9360,6 +9362,49 @@ function renderChatMessages() {
       Array.from(matchingKeywords).some(kw => kw && kw.length > 4 && msgTextLower.includes(kw))
     );
 
+    let quotedRefHtml = '';
+    const qMsgId = msg.quoted_message_id || (msg.quoted_message_data && msg.quoted_message_data.stanzaId) || null;
+    const qData = msg.quoted_message_data || null;
+    if (qMsgId || qData) {
+      const origMsg = qMsgId ? mergedList.find(m => m && (String(m.id) === String(qMsgId) || String(m.message_uid) === String(qMsgId))) : null;
+      const origUrls = origMsg ? parseMessageMediaUrls(origMsg) : [];
+      const origImgUrl = origUrls.length > 0 ? resolveAppMediaUrl(origUrls[0]) : null;
+      const qType = (qData && qData.type) || (origMsg && (origMsg.type || origMsg.media_type)) || 'text';
+      const qText = (qData && qData.text) || (origMsg && origMsg.text) || '';
+
+      if (origImgUrl) {
+        const safeUrl = String(origImgUrl).replace(/'/g, "\\'");
+        quotedRefHtml = `
+          <div onclick="event.stopPropagation(); if(typeof openMediaLightbox==='function'){openMediaLightbox('${safeUrl}');}else{window.open('${safeUrl}','_blank');}"
+               class="mb-2 p-1.5 rounded-lg bg-black/5 border-l-4 border-emerald-500 flex items-center gap-2.5 cursor-pointer hover:bg-black/10 transition">
+            <img src="${origImgUrl}" alt="Referenced Photo" class="w-12 h-12 rounded object-cover shrink-0 border border-slate-200 bg-white" loading="lazy" />
+            <div class="min-w-0 flex-1">
+              <div class="text-[10px] font-bold text-emerald-700 flex items-center gap-1">
+                <span class="material-symbols-outlined text-[12px]">reply</span> Replying to Photo
+              </div>
+              <div class="text-[11px] text-slate-600 truncate">${escapeHtml(qText || 'Customer Photo')}</div>
+            </div>
+          </div>`;
+      } else if (qType === 'image') {
+        quotedRefHtml = `
+          <div class="mb-2 p-2 rounded-lg bg-black/5 border-l-4 border-amber-500 flex items-center gap-2 text-slate-500">
+            <span class="material-symbols-outlined text-[18px] text-amber-600">broken_image</span>
+            <div class="min-w-0 flex-1">
+              <div class="text-[10px] font-bold text-amber-700">Replying to Photo (Unavailable locally)</div>
+              ${qText ? `<div class="text-[11px] text-slate-600 truncate">${escapeHtml(qText)}</div>` : ''}
+            </div>
+          </div>`;
+      } else if (qText) {
+        quotedRefHtml = `
+          <div class="mb-2 p-2 rounded-lg bg-black/5 border-l-4 border-slate-400">
+            <div class="text-[10px] font-bold text-slate-600 flex items-center gap-1">
+              <span class="material-symbols-outlined text-[12px]">reply</span> Quoted ${escapeHtml(String(qType).toUpperCase())}
+            </div>
+            <div class="text-[11px] text-slate-600 line-clamp-2">${escapeHtml(qText)}</div>
+          </div>`;
+      }
+    }
+
     let contentHtml = '';
 
     if (isAudio) {
@@ -9602,7 +9647,7 @@ function renderChatMessages() {
               <span class="text-[9px] uppercase tracking-wider text-teal-700 bg-white/90 px-1 py-0.2 rounded font-mono">Sent Auto</span>
             </div>
           ` : ''}
-          ${contentHtml}
+          ${quotedRefHtml}${contentHtml}
           <!-- On-Demand Translation Container -->
           <div id="trans-box-${msgId}" class="empty:hidden"></div>
 

@@ -5344,26 +5344,40 @@ if ($action === 'receive_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
             $isBrandNewMessage = true;
         }
 
+        // Ensure quoted_message_id and quoted_message_data columns exist (safe auto-migration)
+        $quotedMsgId = $payload['quoted_message_id'] ?? null;
+        $quotedMsgData = !empty($payload['quoted_message_data'])
+            ? (is_string($payload['quoted_message_data']) ? $payload['quoted_message_data'] : json_encode($payload['quoted_message_data']))
+            : null;
+        if ($quotedMsgId || $quotedMsgData) {
+            try {
+                $pdo->exec("ALTER TABLE `messages` ADD COLUMN IF NOT EXISTS `quoted_message_id` VARCHAR(100) NULL AFTER `media_url`");
+                $pdo->exec("ALTER TABLE `messages` ADD COLUMN IF NOT EXISTS `quoted_message_data` TEXT NULL AFTER `quoted_message_id`");
+            } catch (Exception $eCol) {}
+        }
+
         // Insert message (Deduplicated with UNIQUE message_uid, all values stored!)
         try {
             $pdo->prepare("
                 INSERT INTO `messages` (
                     `message_uid`, `customer_id`, `sender`, `sender_name`, `sender_phone`, `sender_jid`,
-                    `direction`, `text`, `message_text`, `media_type`, `media_url`, `audio_duration`,
+                    `direction`, `text`, `message_text`, `media_type`, `media_url`, `quoted_message_id`, `quoted_message_data`, `audio_duration`,
                     `account_id`, `received_on_number`, `is_bot`, `rule_name`, `rule_id`, `source`,
                     `time_str`, `timestamp_epoch`, `status`
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'DELIVERED')
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'DELIVERED')
                 ON DUPLICATE KEY UPDATE 
                     `sender_name` = IF(VALUES(`sender_name`) IS NOT NULL, VALUES(`sender_name`), `sender_name`),
                     `account_id` = IF(VALUES(`account_id`) IS NOT NULL, VALUES(`account_id`), `account_id`),
                     `is_bot` = VALUES(`is_bot`),
                     `direction` = VALUES(`direction`),
                     `media_url` = IF(VALUES(`media_url`) IS NOT NULL, VALUES(`media_url`), `media_url`),
+                    `quoted_message_id` = IF(VALUES(`quoted_message_id`) IS NOT NULL, VALUES(`quoted_message_id`), `quoted_message_id`),
+                    `quoted_message_data` = IF(VALUES(`quoted_message_data`) IS NOT NULL, VALUES(`quoted_message_data`), `quoted_message_data`),
                     `text` = IF(VALUES(`text` ) IS NOT NULL, VALUES(`text`), `text`),
                     `message_text` = IF(VALUES(`message_text`) IS NOT NULL, VALUES(`message_text`), `message_text`)
             ")->execute([
                 $msgUid, $custId, $sender, $senderName, $senderPhone, $payload['sender_jid'] ?? null,
-                $direction, $messageText, $messageText, $type, $mediaUrl, $duration,
+                $direction, $messageText, $messageText, $type, $mediaUrl, $quotedMsgId, $quotedMsgData, $duration,
                 $payload['account_id'] ?? 'account_1', $payload['received_on_number'] ?? null,
                 $isBot, $payload['rule_name'] ?? null, $payload['rule_id'] ?? null, $payload['source'] ?? 'REAL_WHATSAPP_LIVE',
                 $receivedAt, (int)$timestampEpoch
@@ -5653,6 +5667,8 @@ if ($action === 'get_customer_messages') {
                 'mediaType' => $r['media_type'],
                 'media_url' => $r['media_url'],
                 'mediaUrl' => $r['media_url'],
+                'quoted_message_id' => $r['quoted_message_id'] ?? null,
+                'quoted_message_data' => !empty($r['quoted_message_data']) ? (json_decode($r['quoted_message_data'], true) ?: $r['quoted_message_data']) : null,
                 'media_urls' => (count($rList = extractMediaUrlsList($r['media_url'])) > 1) ? $rList : null,
                 'duration' => (float)($r['audio_duration'] ?: 8),
                 'audioDuration' => (float)($r['audio_duration'] ?: 8),

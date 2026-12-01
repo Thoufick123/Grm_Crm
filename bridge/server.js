@@ -1943,6 +1943,50 @@ async function initAccountSession(accountId, label = 'WhatsApp Account') {
                         const rawMsg = unwrapWhatsAppMessageContent(msg.message);
                         const albumParentId = extractAlbumParentId(msg.message, rawMsg);
 
+                        // Extract Quoted / Reply-to-Message contextInfo (e.g. customer replying to an earlier product image)
+                        const msgContextInfo =
+                            rawMsg?.extendedTextMessage?.contextInfo ||
+                            rawMsg?.imageMessage?.contextInfo ||
+                            rawMsg?.videoMessage?.contextInfo ||
+                            rawMsg?.documentMessage?.contextInfo ||
+                            rawMsg?.audioMessage?.contextInfo ||
+                            rawMsg?.stickerMessage?.contextInfo ||
+                            msg?.message?.extendedTextMessage?.contextInfo ||
+                            null;
+
+                        let quotedMessageId = msgContextInfo?.stanzaId || null;
+                        let quotedMessageData = null;
+                        if (quotedMessageId || msgContextInfo?.quotedMessage) {
+                            const qm = unwrapWhatsAppMessageContent(msgContextInfo?.quotedMessage || {});
+                            let qType = 'text';
+                            let qText = '';
+                            if (qm?.imageMessage) {
+                                qType = 'image';
+                                qText = qm.imageMessage.caption || '[Photo]';
+                            } else if (qm?.videoMessage) {
+                                qType = 'video';
+                                qText = qm.videoMessage.caption || '[Video]';
+                            } else if (qm?.audioMessage) {
+                                qType = 'audio';
+                                qText = '[Voice Note]';
+                            } else if (qm?.documentMessage) {
+                                qType = 'document';
+                                qText = qm.documentMessage.fileName || qm.documentMessage.caption || '[Document]';
+                            } else if (qm?.stickerMessage) {
+                                qType = 'image';
+                                qText = '[Sticker]';
+                            } else {
+                                qType = 'text';
+                                qText = qm?.conversation || qm?.extendedTextMessage?.text || '';
+                            }
+                            quotedMessageData = {
+                                stanzaId: quotedMessageId,
+                                type: qType,
+                                text: qText,
+                                participant: msgContextInfo?.participant || null
+                            };
+                        }
+
                         // Skip empty WhatsApp album container headers (individual child images arrive separately)
                         if (rawMsg.albumMessage && !rawMsg.imageMessage && !rawMsg.videoMessage && !rawMsg.documentMessage) {
                             console.log(`🖼️ [Inbound Album Header] Expecting ${rawMsg.albumMessage.expectedImageCount || 0} photo(s) from ${senderName} (Parent ID: ${msgId})`);
@@ -2360,6 +2404,8 @@ async function initAccountSession(accountId, label = 'WhatsApp Account') {
                             type: msgType,
                             media_url: mediaUrl,
                             album_parent_id: albumParentId || null,
+                            quoted_message_id: quotedMessageId || null,
+                            quoted_message_data: quotedMessageData || null,
                             duration: duration,
                             account_id: accountId,
                             received_on_number: accountObj.connectedNumber || 'Primary',
