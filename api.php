@@ -1,35 +1,33 @@
 <?php
 /**
  * Universal Base64 Media Decoder & File Persister
- * Safely decodes data:image/... and data:audio/... to Hostinger uploads/ storage.
+ * Safely decodes data:image/... and data:audio/... (single string, array, or JSON array) to Hostinger uploads/ storage.
  */
-function saveBase64MediaIfPresent(&$mediaUrl, $type = null) {
-    if (empty($mediaUrl) || !is_string($mediaUrl)) return null;
+function saveSingleBase64Media($mediaUrl, $type = null) {
+    if (empty($mediaUrl) || !is_string($mediaUrl)) return $mediaUrl;
     if (strpos($mediaUrl, 'data:') !== 0 || strpos($mediaUrl, ';base64,') === false) return $mediaUrl;
 
     list($meta, $b64data) = explode(';base64,', $mediaUrl, 2);
     $mime = strtolower(substr($meta, 5));
-    
+
     $isImg = (strpos($mime, 'image') !== false || $type === 'image');
     $isAudio = (strpos($mime, 'audio') !== false || strpos($mime, 'ogg') !== false || strpos($mime, 'webm') !== false || strpos($mime, 'opus') !== false || $type === 'audio');
-    
+
     $subDir = $isImg ? 'media' : ($isAudio ? 'voice' : 'media');
-    
-    // Accurate audio extension detection based on mime type
+
     $ext = 'bin';
     if ($isImg) {
-        $ext = (strpos($mime, 'png') !== false) ? 'png' : ((strpos($mime, 'webp') !== false) ? 'webp' : 'jpg');
+        $ext = (strpos($mime, 'png') !== false) ? 'png' : ((strpos($mime, 'webp') !== false) ? 'webp' : ((strpos($mime, 'gif') !== false) ? 'gif' : 'jpg'));
     } elseif ($isAudio) {
         $ext = (strpos($mime, 'webm') !== false) ? 'webm' : ((strpos($mime, 'mp3') !== false) ? 'mp3' : 'ogg');
     }
-    
+
     $dir = __DIR__ . '/uploads/' . $subDir;
     if (!file_exists($dir)) @mkdir($dir, 0777, true);
-    
+
     $cleanB64 = str_replace(["\r", "\n", " "], '', $b64data);
     $rawBytes = base64_decode($cleanB64);
     if ($rawBytes !== false && strlen($rawBytes) > 0) {
-        // Inspect raw magic bytes to guarantee valid extension
         if ($isAudio && strlen($rawBytes) >= 4) {
             if (substr($rawBytes, 0, 4) === "\x1A\x45\xDF\xA3") {
                 $ext = 'webm';
@@ -39,11 +37,59 @@ function saveBase64MediaIfPresent(&$mediaUrl, $type = null) {
                 $ext = 'mp3';
             }
         }
-        $fileName = ($isImg ? 'img_' : 'voice_') . time() . '_' . substr(uniqid(), -5) . '.' . $ext;
+        $randToken = function_exists('random_bytes') ? bin2hex(random_bytes(4)) : substr(str_replace('.', '', uniqid('', true)), -8);
+        $fileName = ($isImg ? 'img_' : 'voice_') . time() . '_' . $randToken . '.' . $ext;
         file_put_contents($dir . '/' . $fileName, $rawBytes);
-        $mediaUrl = 'uploads/' . $subDir . '/' . $fileName;
-        return $mediaUrl;
+        return 'uploads/' . $subDir . '/' . $fileName;
     }
+    return $mediaUrl;
+}
+
+function extractMediaUrlsList($rawMedia) {
+    $list = [];
+    if (empty($rawMedia)) return $list;
+    if (is_array($rawMedia)) {
+        foreach ($rawMedia as $item) {
+            if (is_string($item) && trim($item) !== '') {
+                $list[] = trim($item);
+            }
+        }
+        return $list;
+    }
+    if (is_string($rawMedia)) {
+        $trimmed = trim($rawMedia);
+        if ($trimmed === '') return $list;
+        if ($trimmed[0] === '[') {
+            $decoded = json_decode($trimmed, true);
+            if (is_array($decoded)) {
+                foreach ($decoded as $item) {
+                    if (is_string($item) && trim($item) !== '') {
+                        $list[] = trim($item);
+                    }
+                }
+                return $list;
+            }
+        }
+        $list[] = $trimmed;
+    }
+    return $list;
+}
+
+function saveBase64MediaIfPresent(&$mediaUrl, $type = null) {
+    if (empty($mediaUrl)) return null;
+    if (is_array($mediaUrl) || (is_string($mediaUrl) && strpos(trim($mediaUrl), '[') === 0)) {
+        $items = extractMediaUrlsList($mediaUrl);
+        if (!empty($items)) {
+            $saved = [];
+            foreach ($items as $it) {
+                $saved[] = saveSingleBase64Media($it, $type);
+            }
+            $mediaUrl = (count($saved) === 1) ? $saved[0] : json_encode($saved);
+            return $mediaUrl;
+        }
+    }
+    if (!is_string($mediaUrl)) return null;
+    $mediaUrl = saveSingleBase64Media($mediaUrl, $type);
     return $mediaUrl;
 }
 
@@ -1663,6 +1709,7 @@ if ($action === 'get_state' || $action === 'get_all') {
                     'mediaType' => $msg['media_type'],
                     'media_url' => $msg['media_url'],
                     'mediaUrl' => $msg['media_url'],
+                    'media_urls' => (count($mList = extractMediaUrlsList($msg['media_url'])) > 1) ? $mList : null,
                     'duration' => (float)($msg['audio_duration'] ?: 8),
                     'audio_duration' => $msg['audio_duration'],
                     'audioDuration' => $msg['audio_duration'],
@@ -4697,35 +4744,59 @@ if ($action === 'send_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     $text = $postData['text'] ?? ($postData['message'] ?? '');
     $customerId = $postData['customer_id'] ?? null;
     $mediaUrl = $postData['media_url'] ?? ($postData['mediaUrl'] ?? null);
+    $mediaUrls = $postData['media_urls'] ?? ($postData['mediaUrls'] ?? null);
     $mediaData = $postData['media_data'] ?? ($postData['mediaData'] ?? null);
+    $mediaDataList = $postData['media_data_list'] ?? ($postData['mediaDataList'] ?? null);
     if (!empty($mediaData) && empty($mediaUrl)) {
         $mediaUrl = $mediaData;
     }
-    $mediaType = $postData['type'] ?? ($mediaUrl ? 'image' : null);
+    $resolvedList = extractMediaUrlsList(!empty($mediaUrls) ? $mediaUrls : $mediaUrl);
+    if (empty($resolvedList) && !empty($mediaDataList)) {
+        $resolvedList = extractMediaUrlsList($mediaDataList);
+    }
+    $isMultiPhoto = count($resolvedList) > 1;
+    if ($isMultiPhoto && empty($mediaUrl)) {
+        $mediaUrl = json_encode($resolvedList);
+    }
+    $mediaType = $postData['type'] ?? ((!empty($mediaUrl) || $isMultiPhoto) ? 'image' : null);
 
     if (empty($phone) && empty($postData['jid'])) {
         http_response_code(400);
         echo json_encode(["status" => "error", "message" => "Phone or JID is required"]);
         exit;
     }
-    if (empty($text) && empty($mediaUrl) && empty($mediaData)) {
+    if (empty($text) && empty($mediaUrl) && empty($mediaData) && empty($resolvedList)) {
         http_response_code(400);
         echo json_encode(["status" => "error", "message" => "Text or media is required"]);
         exit;
     }
-    if (empty($text) && (!empty($mediaUrl) || !empty($mediaData))) {
-        $text = ($mediaType === 'audio' || strpos((string)$mediaUrl, 'voice') !== false) ? '🎤 Voice Note' : '[Photo Attachment]';
+    if (empty($text) && (!empty($mediaUrl) || !empty($mediaData) || !empty($resolvedList))) {
+        $text = ($mediaType === 'audio' || (is_string($mediaUrl) && strpos($mediaUrl, 'voice') !== false)) ? '🎤 Voice Note' : ($isMultiPhoto ? ('[Photo Album (' . count($resolvedList) . ' photos)]') : '[Photo Attachment]');
     }
 
     $rawBase64Media = (!empty($mediaUrl) && is_string($mediaUrl) && strpos($mediaUrl, 'data:') === 0) ? $mediaUrl : (!empty($mediaData) ? $mediaData : null);
+    if ($isMultiPhoto) {
+        $mediaUrl = json_encode($resolvedList);
+    }
     saveBase64MediaIfPresent($mediaUrl, $mediaType);
 
-    // Build absolute URL for the bridge if relative
+    // Build absolute URL(s) for the bridge if relative
+    $scheme = (isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] === 'on') ? 'https' : 'http';
+    $host = $_SERVER['HTTP_HOST'] ?? 'maroon-partridge-532881.hostingersite.com';
     $bridgeMediaUrl = $rawBase64Media ?: $mediaUrl;
-    if (!empty($bridgeMediaUrl) && strpos($bridgeMediaUrl, 'http') !== 0 && strpos($bridgeMediaUrl, 'data:') !== 0) {
-        $scheme = (isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] === 'on') ? 'https' : 'http';
-        $host = $_SERVER['HTTP_HOST'] ?? 'maroon-partridge-532881.hostingersite.com';
+    if (!empty($bridgeMediaUrl) && is_string($bridgeMediaUrl) && strpos($bridgeMediaUrl, '[') !== 0 && strpos($bridgeMediaUrl, 'http') !== 0 && strpos($bridgeMediaUrl, 'data:') !== 0) {
         $bridgeMediaUrl = $scheme . '://' . $host . '/' . ltrim($bridgeMediaUrl, '/');
+    }
+    $bridgeMediaUrls = null;
+    if ($isMultiPhoto) {
+        $rawBridgeList = !empty($mediaDataList) ? extractMediaUrlsList($mediaDataList) : extractMediaUrlsList($mediaUrl);
+        $bridgeMediaUrls = [];
+        foreach ($rawBridgeList as $bu) {
+            if (strpos($bu, 'http') !== 0 && strpos($bu, 'data:') !== 0) {
+                $bu = $scheme . '://' . $host . '/' . ltrim($bu, '/');
+            }
+            $bridgeMediaUrls[] = $bu;
+        }
     }
 
     // Sanitize phone and JID
@@ -4759,9 +4830,12 @@ if ($action === 'send_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         'message_uid' => $postData['message_uid'] ?? ($postData['id'] ?? null),
         'mediaUrl' => $bridgeMediaUrl,
         'media_url' => $bridgeMediaUrl,
+        'mediaUrls' => $bridgeMediaUrls,
+        'media_urls' => $bridgeMediaUrls,
         'mediaData' => $rawBase64Media,
-        'media_data' => $rawBase64Media
-    ], 10);
+        'media_data' => $rawBase64Media,
+        'mediaDataList' => $mediaDataList
+    ], 25);
     $response = $bRes['response'];
     $httpCode = $bRes['http_code'];
     $decRes = json_decode($response, true);
@@ -4866,6 +4940,15 @@ if ($action === 'record_outbound_message' && $_SERVER['REQUEST_METHOD'] === 'POS
     $text = trim($payload['text'] ?? ($payload['message'] ?? ''));
     $customerId = $payload['customer_id'] ?? null;
     $mediaUrl = $payload['media_url'] ?? ($payload['mediaUrl'] ?? null);
+    $mediaUrls = $payload['media_urls'] ?? ($payload['mediaUrls'] ?? null);
+    if (!empty($mediaUrls)) {
+        $mList = extractMediaUrlsList($mediaUrls);
+        if (count($mList) > 1) {
+            $mediaUrl = json_encode($mList);
+        } elseif (count($mList) === 1 && empty($mediaUrl)) {
+            $mediaUrl = $mList[0];
+        }
+    }
     $mediaType = $payload['type'] ?? ($mediaUrl ? 'image' : null);
     $msgUid = (string)($payload['message_uid'] ?? ($payload['id'] ?? ('msg_out_' . time() . '_' . rand(100, 999))));
     $accSlot = (!empty($payload['accountId']) && $payload['accountId'] !== 'all') ? $payload['accountId'] : 'account_1';
@@ -4890,11 +4973,12 @@ if ($action === 'record_outbound_message' && $_SERVER['REQUEST_METHOD'] === 'POS
     // Universal Base64 decoding for outbound images & voice notes
     saveBase64MediaIfPresent($mediaUrl, $mediaType);
     if (!empty($mediaUrl) && empty($mediaType)) {
-        $mediaType = (strpos($mediaUrl, 'voice') !== false || strpos($mediaUrl, '.ogg') !== false || strpos($mediaUrl, '.mp3') !== false) ? 'audio' : 'image';
+        $mediaType = (is_string($mediaUrl) && (strpos($mediaUrl, 'voice') !== false || strpos($mediaUrl, '.ogg') !== false || strpos($mediaUrl, '.mp3') !== false)) ? 'audio' : 'image';
     }
+    $savedMediaList = extractMediaUrlsList($mediaUrl);
 
     if (empty($text) && !empty($mediaUrl)) {
-        $text = ($mediaType === 'audio') ? '🎙️ Voice Message' : '[Photo Attachment]';
+        $text = ($mediaType === 'audio') ? '🎙️ Voice Message' : (count($savedMediaList) > 1 ? ('[Photo Album (' . count($savedMediaList) . ' photos)]') : '[Photo Attachment]');
     }
 
     $effectiveCustId = $customerId;
@@ -5014,6 +5098,7 @@ if ($action === 'record_outbound_message' && $_SERVER['REQUEST_METHOD'] === 'POS
                         "text" => $text,
                         "type" => $mediaType ?: "text",
                         "media_url" => $mediaUrl,
+                        "media_urls" => (count($savedMediaList) > 1) ? $savedMediaList : null,
                         "account_id" => $accSlot,
                         "direction" => "outbound",
                         "is_outbound" => true,
@@ -5133,6 +5218,7 @@ if ($action === 'receive_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         "message_text" => $messageText,
         "type" => $type,
         "media_url" => $mediaUrl,
+        "album_parent_id" => $payload['album_parent_id'] ?? null,
         "duration" => $duration,
         "account_id" => $payload['account_id'] ?? 'account_1',
         "received_on_number" => $payload['received_on_number'] ?? '+91 97896 60115',
@@ -5567,6 +5653,7 @@ if ($action === 'get_customer_messages') {
                 'mediaType' => $r['media_type'],
                 'media_url' => $r['media_url'],
                 'mediaUrl' => $r['media_url'],
+                'media_urls' => (count($rList = extractMediaUrlsList($r['media_url'])) > 1) ? $rList : null,
                 'duration' => (float)($r['audio_duration'] ?: 8),
                 'audioDuration' => (float)($r['audio_duration'] ?: 8),
                 'time' => $r['time_str'],
@@ -5652,7 +5739,7 @@ if ($action === 'get_inbound_messages') {
         $queue = json_decode($rawQueue, true) ?: [];
         $cleanedQueue = false;
         foreach ($queue as &$item) {
-            if (!empty($item['media_url']) && strpos($item['media_url'], 'data:') === 0) {
+            if (!empty($item['media_url']) && (is_array($item['media_url']) || (is_string($item['media_url']) && (strpos($item['media_url'], 'data:') === 0 || strpos(trim($item['media_url']), '[') === 0)))) {
                 saveBase64MediaIfPresent($item['media_url'], $item['type'] ?? null);
                 $cleanedQueue = true;
             }
@@ -6688,7 +6775,8 @@ if (($action === 'upload_product_image' || $action === 'upload_media' || $action
         if (!in_array($ext, $allowed)) {
             $ext = 'jpg';
         }
-        $fileName = 'img_' . time() . '_' . rand(1000, 9999) . '.' . $ext;
+        $randSuffix = function_exists('random_bytes') ? bin2hex(random_bytes(3)) : rand(1000, 9999);
+        $fileName = 'img_' . time() . '_' . $randSuffix . '.' . $ext;
         $targetPath = $uploadDir . $fileName;
 
         if (move_uploaded_file($file['tmp_name'], $targetPath)) {
@@ -6720,7 +6808,8 @@ if (($action === 'upload_product_image' || $action === 'upload_media' || $action
             if ($ext === 'jpeg') $ext = 'jpg';
             $data = base64_decode($data);
             if ($data !== false) {
-                $fileName = 'img_' . time() . '_' . rand(1000, 9999) . '.' . $ext;
+                $randSuffix = function_exists('random_bytes') ? bin2hex(random_bytes(3)) : rand(1000, 9999);
+        $fileName = 'img_' . time() . '_' . $randSuffix . '.' . $ext;
                 file_put_contents($uploadDir . $fileName, $data);
                 $url = 'uploads/' . $folderName . '/' . $fileName;
                 $scheme = (isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] === 'on') ? 'https' : 'http';

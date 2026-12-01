@@ -1005,6 +1005,83 @@ async function forwardToCRM(data) {
     }
 }
 
+/**
+ * Unwraps nested WhatsApp protobuf message containers (ephemeral, viewOnce,
+ * associatedChildMessage for albums, documentWithCaption, edited, etc.).
+ */
+function unwrapWhatsAppMessageContent(message) {
+    let rawMsg = message || {};
+    let unwrapCycles = 12;
+    while (unwrapCycles-- > 0) {
+        if (rawMsg.ephemeralMessage?.message) {
+            rawMsg = rawMsg.ephemeralMessage.message;
+        } else if (rawMsg.viewOnceMessage?.message) {
+            rawMsg = rawMsg.viewOnceMessage.message;
+        } else if (rawMsg.viewOnceMessageV2?.message) {
+            rawMsg = rawMsg.viewOnceMessageV2.message;
+        } else if (rawMsg.viewOnceMessageV2Extension?.message) {
+            rawMsg = rawMsg.viewOnceMessageV2Extension.message;
+        } else if (rawMsg.documentWithCaptionMessage?.message) {
+            rawMsg = rawMsg.documentWithCaptionMessage.message;
+        } else if (rawMsg.deviceSentMessage?.message) {
+            rawMsg = rawMsg.deviceSentMessage.message;
+        } else if (rawMsg.associatedChildMessage?.message) {
+            rawMsg = rawMsg.associatedChildMessage.message;
+        } else if (rawMsg.groupStatusMessage?.message) {
+            rawMsg = rawMsg.groupStatusMessage.message;
+        } else if (rawMsg.groupStatusMessageV2?.message) {
+            rawMsg = rawMsg.groupStatusMessageV2.message;
+        } else if (rawMsg.editedMessage?.message?.protocolMessage?.editedMessage) {
+            rawMsg = rawMsg.editedMessage.message.protocolMessage.editedMessage;
+        } else {
+            break;
+        }
+    }
+    return rawMsg;
+}
+
+/**
+ * Extracts parent album message ID when WhatsApp associates multiple photos into an album.
+ */
+function extractAlbumParentId(outerMessage, innerMessage) {
+    const assoc = outerMessage?.messageContextInfo?.messageAssociation ||
+                  innerMessage?.messageContextInfo?.messageAssociation ||
+                  outerMessage?.associatedChildMessage?.message?.messageContextInfo?.messageAssociation ||
+                  null;
+    return assoc?.parentMessageKey?.id || null;
+}
+
+/**
+ * Normalizes single or multi-photo media inputs into an ordered array of non-empty URLs/data-URIs.
+ */
+function normalizeMediaList(mediaUrl, mediaUrls) {
+    const list = [];
+    const pushItem = (item) => {
+        if (!item) return;
+        if (Array.isArray(item)) {
+            item.forEach(pushItem);
+            return;
+        }
+        if (typeof item === 'string') {
+            const trimmed = item.trim();
+            if (!trimmed) return;
+            if (trimmed.startsWith('[')) {
+                try {
+                    const parsed = JSON.parse(trimmed);
+                    if (Array.isArray(parsed)) {
+                        parsed.forEach(pushItem);
+                        return;
+                    }
+                } catch (e) {}
+            }
+            list.push(trimmed);
+        }
+    };
+    pushItem(mediaUrls);
+    if (list.length === 0) pushItem(mediaUrl);
+    return list;
+}
+
 // Helper to determine destination JID (Resolves WhatsApp Privacy LIDs to Standard Phone JIDs for flawless delivery)
 function resolveDestinationJid(phoneOrJid) {
     if (!phoneOrJid) return null;
@@ -1843,27 +1920,14 @@ async function initAccountSession(accountId, label = 'WhatsApp Account') {
                             trackUnreadKey('91' + clean10 + '@s.whatsapp.net');
                         }
 
-                        // Unwrap nested WhatsApp message formats (Ephemeral, ViewOnce, Disappearing, Edited, Linked Device, etc.)
-                        let rawMsg = msg.message || {};
-                        let unwrapCycles = 10;
-                        while (unwrapCycles-- > 0) {
-                            if (rawMsg.ephemeralMessage?.message) {
-                                rawMsg = rawMsg.ephemeralMessage.message;
-                            } else if (rawMsg.viewOnceMessage?.message) {
-                                rawMsg = rawMsg.viewOnceMessage.message;
-                            } else if (rawMsg.viewOnceMessageV2?.message) {
-                                rawMsg = rawMsg.viewOnceMessageV2.message;
-                            } else if (rawMsg.viewOnceMessageV2Extension?.message) {
-                                rawMsg = rawMsg.viewOnceMessageV2Extension.message;
-                            } else if (rawMsg.documentWithCaptionMessage?.message) {
-                                rawMsg = rawMsg.documentWithCaptionMessage.message;
-                            } else if (rawMsg.deviceSentMessage?.message) {
-                                rawMsg = rawMsg.deviceSentMessage.message;
-                            } else if (rawMsg.editedMessage?.message?.protocolMessage?.editedMessage) {
-                                rawMsg = rawMsg.editedMessage.message.protocolMessage.editedMessage;
-                            } else {
-                                break;
-                            }
+                        // Unwrap nested WhatsApp message formats (Ephemeral, ViewOnce, AssociatedChild, Edited, Linked Device, etc.)
+                        const rawMsg = unwrapWhatsAppMessageContent(msg.message);
+                        const albumParentId = extractAlbumParentId(msg.message, rawMsg);
+
+                        // Skip empty WhatsApp album container headers (individual child images arrive separately)
+                        if (rawMsg.albumMessage && !rawMsg.imageMessage && !rawMsg.videoMessage && !rawMsg.documentMessage) {
+                            console.log(`🖼️ [Inbound Album Header] Expecting ${rawMsg.albumMessage.expectedImageCount || 0} photo(s) from ${senderName} (Parent ID: ${msgId})`);
+                            continue;
                         }
 
                         let messageText = '';
@@ -2276,6 +2340,7 @@ async function initAccountSession(accountId, label = 'WhatsApp Account') {
                             message_text: messageText,
                             type: msgType,
                             media_url: mediaUrl,
+                            album_parent_id: albumParentId || null,
                             duration: duration,
                             account_id: accountId,
                             received_on_number: accountObj.connectedNumber || 'Primary',
@@ -2472,17 +2537,13 @@ async function initAccountSession(accountId, label = 'WhatsApp Account') {
                                 }
                             }
 
-                            // Unwrap message content
-                            let rawMsg = msg.message || {};
-                            let unwrapCycles = 10;
-                            while (unwrapCycles-- > 0) {
-                                if (rawMsg.ephemeralMessage?.message) rawMsg = rawMsg.ephemeralMessage.message;
-                                else if (rawMsg.viewOnceMessage?.message) rawMsg = rawMsg.viewOnceMessage.message;
-                                else if (rawMsg.viewOnceMessageV2?.message) rawMsg = rawMsg.viewOnceMessageV2.message;
-                                else if (rawMsg.documentWithCaptionMessage?.message) rawMsg = rawMsg.documentWithCaptionMessage.message;
-                                else if (rawMsg.deviceSentMessage?.message) rawMsg = rawMsg.deviceSentMessage.message;
-                                else if (rawMsg.editedMessage?.message?.protocolMessage?.editedMessage) rawMsg = rawMsg.editedMessage.message.protocolMessage.editedMessage;
-                                else break;
+                            // Unwrap message content (including associatedChildMessage for albums)
+                            const rawMsg = unwrapWhatsAppMessageContent(msg.message);
+                            const outAlbumParentId = extractAlbumParentId(msg.message, rawMsg);
+
+                            if (rawMsg.albumMessage && !rawMsg.imageMessage && !rawMsg.videoMessage && !rawMsg.documentMessage) {
+                                console.log(`🖼️ [Admin Phone Outbound Album Header] Expecting ${rawMsg.albumMessage.expectedImageCount || 0} photo(s)`);
+                                continue;
                             }
 
                             let outText = '';
@@ -2593,6 +2654,7 @@ async function initAccountSession(accountId, label = 'WhatsApp Account') {
                                 type: outType,
                                 media_url: outMediaUrl,
                                 mediaUrl: outMediaUrl,
+                                album_parent_id: outAlbumParentId || null,
                                 account_id: accountId,
                                 received_on_number: accountObj.connectedNumber || 'Primary',
                                 direction: 'outbound',
@@ -2642,8 +2704,17 @@ async function initAccountSession(accountId, label = 'WhatsApp Account') {
     return accountObj;
 }
 
-// Core Function to Send WhatsApp Message (Supports Text & Product Images)
-async function sendWhatsAppMessage(target, text, accountId = null, mediaUrl = null) {
+// Helper: Detect MIME type from image buffer magic bytes
+function detectImageMime(imgBuf) {
+    if (!imgBuf || imgBuf.length < 4) return 'image/jpeg';
+    if (imgBuf[0] === 0x89 && imgBuf[1] === 0x50 && imgBuf[2] === 0x4E && imgBuf[3] === 0x47) return 'image/png';
+    if (imgBuf[0] === 0x52 && imgBuf[1] === 0x49 && imgBuf[2] === 0x46 && imgBuf[3] === 0x46) return 'image/webp';
+    if (imgBuf[0] === 0x47 && imgBuf[1] === 0x49 && imgBuf[2] === 0x46) return 'image/gif';
+    return 'image/jpeg';
+}
+
+// Core Function to Send WhatsApp Message (Supports Text, Audio, Single Image & Multi-Photo Albums)
+async function sendWhatsAppMessage(target, text, accountId = null, mediaUrl = null, mediaUrls = null) {
     let activeAcc = null;
 
     if (accountId && accounts.has(accountId) && accounts.get(accountId).status === 'CONNECTED') {
@@ -2669,12 +2740,15 @@ async function sendWhatsAppMessage(target, text, accountId = null, mediaUrl = nu
 
     // Send exact message from CRM without duplicate brand wrapping or bottom tagline
     let finalText = typeof text === 'string' ? text.trim() : String(text || '');
+    const isGenericPhotoText = !finalText || finalText === '[Photo Attachment]' || finalText === '[Photo]' || /^\[Photo Album/i.test(finalText);
+    const mediaList = normalizeMediaList(mediaUrl, mediaUrls);
+    const primaryMedia = mediaList[0] || (typeof mediaUrl === 'string' ? mediaUrl : null);
 
     let sent = null;
-    const isAudioMsg = (typeof mediaUrl === 'string' && (mediaUrl.includes('audio') || mediaUrl.includes('.mp3') || mediaUrl.includes('.ogg') || mediaUrl.includes('.webm') || mediaUrl.includes('.wav') || mediaUrl.includes('/voice/') || mediaUrl.startsWith('data:audio')));
-    if (mediaUrl && isAudioMsg) {
+    const isAudioMsg = (mediaList.length === 1 && typeof primaryMedia === 'string' && (primaryMedia.includes('audio') || primaryMedia.includes('.mp3') || primaryMedia.includes('.ogg') || primaryMedia.includes('.webm') || primaryMedia.includes('.wav') || primaryMedia.includes('/voice/') || primaryMedia.startsWith('data:audio')));
+    if (primaryMedia && isAudioMsg) {
         console.log(`[Outbound Voice Send via ${activeAcc.connectedNumber || activeAcc.id}] Dispatching voice note PTT to ${jid}`);
-        const rawAudioBuf = await getAudioBuffer(mediaUrl);
+        const rawAudioBuf = await getAudioBuffer(primaryMedia);
         if (rawAudioBuf) {
             try {
                 let actualExt = 'webm';
@@ -2719,27 +2793,86 @@ async function sendWhatsAppMessage(target, text, accountId = null, mediaUrl = nu
                 console.warn('[Voice Send Failed]:', aErr.message);
             }
         }
-    } else if (mediaUrl) {
-        console.log(`[Outbound Media Send via ${activeAcc.connectedNumber || activeAcc.id}] Dispatching image to ${jid} with caption: "${finalText.slice(0, 50)}..."`);
-        const imgBuf = await getImageBuffer(mediaUrl);
-        if (imgBuf) {
+    } else if (mediaList.length > 1) {
+        console.log(`[Outbound Album Send via ${activeAcc.connectedNumber || activeAcc.id}] Dispatching ${mediaList.length} photos to ${jid}`);
+        const bufferedImages = [];
+        for (const mItem of mediaList) {
+            const buf = await getImageBuffer(mItem);
+            if (buf && buf.length > 0) {
+                bufferedImages.push({ buf, mime: detectImageMime(buf) });
+            }
+        }
+
+        if (bufferedImages.length > 1) {
+            let albumParentKey = null;
             try {
-                let mime = 'image/jpeg';
-                if (imgBuf.length >= 4) {
-                    if (imgBuf[0] === 0x89 && imgBuf[1] === 0x50 && imgBuf[2] === 0x4E && imgBuf[3] === 0x47) {
-                        mime = 'image/png';
-                    } else if (imgBuf[0] === 0x52 && imgBuf[1] === 0x49 && imgBuf[2] === 0x46 && imgBuf[3] === 0x46) {
-                        mime = 'image/webp';
-                    } else if (imgBuf[0] === 0x47 && imgBuf[1] === 0x49 && imgBuf[2] === 0x46) {
-                        mime = 'image/gif';
+                const albumHeader = await activeAcc.sock.sendMessage(jid, {
+                    album: {
+                        expectedImageCount: bufferedImages.length,
+                        expectedVideoCount: 0
+                    }
+                });
+                albumParentKey = albumHeader?.key || null;
+                console.log(`[Outbound Album Header Created] ${bufferedImages.length} photos -> ${jid} (Parent: ${albumParentKey?.id})`);
+            } catch (albErr) {
+                console.warn('[Album Header Unsupported/Skipped, sending sequentially]:', albErr.message);
+            }
+
+            let firstSent = null;
+            for (let idx = 0; idx < bufferedImages.length; idx++) {
+                const item = bufferedImages[idx];
+                const sendOptions = {
+                    image: item.buf,
+                    mimetype: item.mime
+                };
+                if (idx === 0 && !isGenericPhotoText) {
+                    sendOptions.caption = finalText;
+                }
+                if (albumParentKey) {
+                    sendOptions.albumParentKey = albumParentKey;
+                }
+                try {
+                    const imgSent = await activeAcc.sock.sendMessage(jid, sendOptions);
+                    if (!firstSent) firstSent = imgSent;
+                } catch (imgErr) {
+                    // Retry once without albumParentKey if album association fails
+                    if (sendOptions.albumParentKey) {
+                        delete sendOptions.albumParentKey;
+                        try {
+                            const retrySent = await activeAcc.sock.sendMessage(jid, sendOptions);
+                            if (!firstSent) firstSent = retrySent;
+                        } catch (retryErr) {
+                            console.warn(`[Album Photo #${idx + 1} Failed]:`, retryErr.message);
+                        }
+                    } else {
+                        console.warn(`[Album Photo #${idx + 1} Failed]:`, imgErr.message);
                     }
                 }
-                const sendOptions = { 
+                if (idx < bufferedImages.length - 1) {
+                    await new Promise(r => setTimeout(r, 180));
+                }
+            }
+            sent = firstSent;
+            console.log(`[Outbound Album Delivered] Sent ${bufferedImages.length} photo(s) to ${jid}`);
+        } else if (bufferedImages.length === 1) {
+            const sendOptions = {
+                image: bufferedImages[0].buf,
+                mimetype: bufferedImages[0].mime
+            };
+            if (!isGenericPhotoText) sendOptions.caption = finalText;
+            sent = await activeAcc.sock.sendMessage(jid, sendOptions);
+        }
+    } else if (primaryMedia) {
+        console.log(`[Outbound Media Send via ${activeAcc.connectedNumber || activeAcc.id}] Dispatching image to ${jid} with caption: "${finalText.slice(0, 50)}..."`);
+        const imgBuf = await getImageBuffer(primaryMedia);
+        if (imgBuf) {
+            try {
+                const sendOptions = {
                     image: imgBuf,
-                    mimetype: mime
+                    mimetype: detectImageMime(imgBuf)
                 };
-                if (finalText && finalText.trim() && finalText !== '[Photo Attachment]') {
-                    sendOptions.caption = finalText.trim();
+                if (!isGenericPhotoText) {
+                    sendOptions.caption = finalText;
                 }
                 sent = await activeAcc.sock.sendMessage(jid, sendOptions);
                 console.log(`[Outbound Media Delivered] Image delivered to ${jid} (ID: ${sent?.key?.id})`);
@@ -2747,7 +2880,7 @@ async function sendWhatsAppMessage(target, text, accountId = null, mediaUrl = nu
                 console.warn('[Image Send Failed, Falling back to Text]:', err.message);
             }
         } else {
-            console.warn(`[Outbound Media] Could not buffer image ${mediaUrl.slice(0, 60)}, sending text fallback`);
+            console.warn(`[Outbound Media] Could not buffer image ${String(primaryMedia).slice(0, 60)}, sending text fallback`);
         }
     }
 
@@ -2763,7 +2896,8 @@ async function sendWhatsAppMessage(target, text, accountId = null, mediaUrl = nu
         sender_phone: activeAcc.connectedNumber,
         jid: jid,
         recipient: target,
-        media_url: mediaUrl || null,
+        media_url: mediaList.length > 1 ? JSON.stringify(mediaList) : (primaryMedia || null),
+        media_urls: mediaList.length > 1 ? mediaList : undefined,
         timestamp: new Date().toISOString()
     };
 }
@@ -2977,14 +3111,17 @@ io.on('connection', (socket) => {
     // Handle outbound message sending from CRM client over WebSocket
     socket.on('whatsapp:send', async (data, callback) => {
         try {
-            const { phone, text, jid, accountId, messageUid, message_uid, mediaUrl, media_url, mediaData, media_data, image, imageUrl } = data;
+            const { phone, text, jid, accountId, messageUid, message_uid, mediaUrl, media_url, mediaUrls, media_urls, mediaData, media_data, mediaDataList, image, imageUrl } = data;
             const cleanP = String(phone || '').replace(/[^0-9]/g, '');
             const directPhoneJid = (cleanP.length === 10 || (cleanP.length === 12 && cleanP.startsWith('91')))
                 ? `${cleanP.length === 10 ? ('91' + cleanP) : cleanP}@s.whatsapp.net`
                 : null;
             const target = directPhoneJid || (jid && !jid.includes('@lid') ? jid : (directPhoneJid || jid || phone));
-            const imageTarget = mediaData || media_data || mediaUrl || media_url || image || imageUrl || null;
-            const result = await sendWhatsAppMessage(target, text, accountId, imageTarget);
+            const sendMediaList = normalizeMediaList(mediaData || media_data || mediaUrl || media_url || image || imageUrl, mediaDataList || mediaUrls || media_urls);
+            const persistMediaList = normalizeMediaList(mediaUrl || media_url || mediaData || media_data || image || imageUrl, mediaUrls || media_urls || mediaDataList);
+            const imageTarget = sendMediaList.length > 1 ? JSON.stringify(sendMediaList) : (sendMediaList[0] || null);
+            const persistTarget = persistMediaList.length > 1 ? JSON.stringify(persistMediaList) : (persistMediaList[0] || imageTarget);
+            const result = await sendWhatsAppMessage(target, text, accountId, imageTarget, sendMediaList);
 
             if (typeof callback === 'function') {
                 callback({ status: 'success', result });
@@ -2998,7 +3135,8 @@ io.on('connection', (socket) => {
                 text: text || '',
                 jid: result?.jid || jid || null,
                 accountId: accountId || 'account_1',
-                media_url: imageTarget,
+                media_url: persistTarget,
+                media_urls: persistMediaList.length > 1 ? persistMediaList : undefined,
                 customer_id: data.customerId || null,
                 message_uid: outboundMsgUid
             }).catch(() => {});
@@ -3011,10 +3149,11 @@ io.on('connection', (socket) => {
                 sender_name: 'Super Admin',
                 sender_phone: phone,
                 sender_jid: result?.jid || jid || null,
-                message_text: text || (imageTarget ? '[Photo Attachment]' : ''),
-                text: text || (imageTarget ? '[Photo Attachment]' : ''),
-                type: imageTarget ? 'image' : 'text',
-                media_url: imageTarget,
+                message_text: text || (persistTarget ? '[Photo Attachment]' : ''),
+                text: text || (persistTarget ? '[Photo Attachment]' : ''),
+                type: persistTarget ? 'image' : 'text',
+                media_url: persistTarget,
+                media_urls: persistMediaList.length > 1 ? persistMediaList : undefined,
                 account_id: accountId || 'account_1',
                 direction: 'outbound',
                 is_outbound: true,
@@ -3033,7 +3172,8 @@ io.on('connection', (socket) => {
                 jid: result?.jid || jid,
                 account_id: result?.account_id || accountId,
                 text: text,
-                media_url: imageTarget,
+                media_url: persistTarget,
+                media_urls: persistMediaList.length > 1 ? persistMediaList : undefined,
                 status: 'DELIVERED',
                 timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
             });
@@ -3785,11 +3925,13 @@ app.post('/api/bulk_request/event', (req, res) => {
 
 app.post('/api/send', async (req, res) => {
     try {
-        const { phone, text, jid, accountId, mediaUrl, media_url, mediaData, media_data, image, imageUrl } = req.body;
+        const { phone, text, jid, accountId, mediaUrl, media_url, mediaUrls, media_urls, mediaData, media_data, mediaDataList, image, imageUrl } = req.body;
         if (!phone && !jid) {
             return res.status(400).json({ status: 'error', message: 'Phone or JID is required' });
         }
-        if (!text && !mediaUrl && !media_url && !mediaData && !media_data && !image && !imageUrl) {
+        const sendMediaList = normalizeMediaList(mediaData || media_data || mediaUrl || media_url || image || imageUrl, mediaDataList || mediaUrls || media_urls);
+        const persistMediaList = normalizeMediaList(mediaUrl || media_url || mediaData || media_data || image || imageUrl, mediaUrls || media_urls || mediaDataList);
+        if (!text && sendMediaList.length === 0) {
             return res.status(400).json({ status: 'error', message: 'Text or media is required' });
         }
 
@@ -3809,19 +3951,21 @@ app.post('/api/send', async (req, res) => {
                 finalTextToSend = finalTextToSend.replace(/https:\/\/wa\.me\/[0-9]+/g, `https://wa.me/${cleanCrmNum}`);
             }
         }
-        const imageTarget = mediaData || media_data || mediaUrl || media_url || image || imageUrl || null;
+        const imageTarget = sendMediaList.length > 1 ? JSON.stringify(sendMediaList) : (sendMediaList[0] || null);
+        const persistTarget = persistMediaList.length > 1 ? JSON.stringify(persistMediaList) : (persistMediaList[0] || imageTarget);
         const cleanP = String(phone || '').replace(/[^0-9]/g, '');
         const directPhoneJid = (cleanP.length === 10 || (cleanP.length === 12 && cleanP.startsWith('91')))
             ? `${cleanP.length === 10 ? ('91' + cleanP) : cleanP}@s.whatsapp.net`
             : null;
         const target = directPhoneJid || (jid && !jid.includes('@lid') ? jid : (directPhoneJid || jid || phone));
-        const result = await sendWhatsAppMessage(target, finalTextToSend, accountId, imageTarget);
+        const result = await sendWhatsAppMessage(target, finalTextToSend, accountId, imageTarget, sendMediaList);
         callCrmApi('record_outbound_message', {
             phone: phone || '',
             text: finalTextToSend || '',
             jid: result?.jid || jid || null,
             accountId: accountId || 'account_1',
-            media_url: imageTarget,
+            media_url: persistTarget,
+            media_urls: persistMediaList.length > 1 ? persistMediaList : undefined,
             customer_id: req.body?.customerId || null,
             message_uid: String(req.body?.message_uid || req.body?.messageUid || result?.id || ('msg_out_' + Date.now()))
         }).catch(() => {});

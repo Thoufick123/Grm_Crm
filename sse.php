@@ -97,6 +97,7 @@ while (true) {
     }
 
     $currentTime = time();
+    $maxEpoch = $since;
     $newMessages = [];
     $assignments = [];
     $incomingCalls = [];
@@ -116,8 +117,8 @@ while (true) {
                     if ($itemEpoch > $since && !isset($emittedMsgUids[$uid])) {
                         $newMessages[] = $item;
                         $emittedMsgUids[$uid] = true;
-                        if ($itemEpoch > $since) {
-                            $since = $itemEpoch;
+                        if ($itemEpoch > $maxEpoch) {
+                            $maxEpoch = $itemEpoch;
                         }
                     }
                 }
@@ -189,8 +190,8 @@ while (true) {
                         'is_bot' => (bool)$dm['is_bot'],
                         'status' => $dm['status'] ?: 'DELIVERED'
                     ];
-                    if ($epoch > $since) {
-                        $since = $epoch;
+                    if ($epoch > $maxEpoch) {
+                        $maxEpoch = $epoch;
                     }
                 }
             }
@@ -268,8 +269,8 @@ while (true) {
                     $itemEpoch = (int)($cItem['timestamp_epoch'] ?? 0);
                     if ($itemEpoch > $since) {
                         $updatedCustomers[] = $cItem;
-                        if ($itemEpoch > $since) {
-                            $since = $itemEpoch;
+                        if ($itemEpoch > $maxEpoch) {
+                            $maxEpoch = $itemEpoch;
                         }
                     }
                 }
@@ -294,10 +295,14 @@ while (true) {
                     $dcu['altAddress'] = $dcu['alt_address'] ?? '';
                     $updatedCustomers[] = $dcu;
                     $updEpoch = !empty($dcu['updated_at']) ? strtotime($dcu['updated_at']) : time();
-                    if ($updEpoch > $since) $since = $updEpoch;
+                    if ($updEpoch > $maxEpoch) $maxEpoch = $updEpoch;
                 }
             }
         } catch (\Throwable $e) {}
+    }
+
+    if ($maxEpoch > $since) {
+        $since = $maxEpoch;
     }
 
     // --- CHECK 4: Real-time Multi-WhatsApp Accounts & Connection State Sync ---

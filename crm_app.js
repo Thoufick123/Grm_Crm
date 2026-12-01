@@ -2260,6 +2260,15 @@ window.updateSocketConnectionStatusUI = updateSocketConnectionStatusUI;
 function resolveAppMediaUrl(url) {
   if (!url || typeof url !== 'string') return '';
   url = url.trim();
+  if (url.startsWith('[')) {
+    try {
+      const arr = JSON.parse(url);
+      if (Array.isArray(arr) && arr.length > 0 && typeof arr[0] === 'string') {
+        url = arr[0].trim();
+      }
+    } catch (e) {}
+  }
+  if (!url) return '';
   if (url.startsWith('http://') || url.startsWith('https://') || url.startsWith('data:') || url.startsWith('blob:')) {
     return url;
   }
@@ -2271,6 +2280,43 @@ function resolveAppMediaUrl(url) {
   return origin + baseDir + cleanRel;
 }
 window.resolveAppMediaUrl = resolveAppMediaUrl;
+
+function parseMessageMediaUrls(msgOrRaw) {
+  if (!msgOrRaw) return [];
+  const rawArr = [];
+  const pushVal = (v) => {
+    if (!v) return;
+    if (Array.isArray(v)) {
+      v.forEach(pushVal);
+      return;
+    }
+    if (typeof v === 'string') {
+      const t = v.trim();
+      if (!t) return;
+      if (t.startsWith('[')) {
+        try {
+          const parsed = JSON.parse(t);
+          if (Array.isArray(parsed)) {
+            parsed.forEach(pushVal);
+            return;
+          }
+        } catch (e) {}
+      }
+      rawArr.push(t);
+    }
+  };
+  if (typeof msgOrRaw === 'object' && !Array.isArray(msgOrRaw)) {
+    if (Array.isArray(msgOrRaw.media_urls) && msgOrRaw.media_urls.length > 0) {
+      pushVal(msgOrRaw.media_urls);
+    } else {
+      pushVal(msgOrRaw.media_url || msgOrRaw.mediaUrl || msgOrRaw.image || msgOrRaw.imageUrl || msgOrRaw.media_data);
+    }
+  } else {
+    pushVal(msgOrRaw);
+  }
+  return rawArr;
+}
+window.parseMessageMediaUrls = parseMessageMediaUrls;
 
 // Initialize Realtime WebSocket (Socket.IO) Connection
 // Dynamic Bridge URL Resolver (supports local and Hostinger production deployment)
@@ -2711,7 +2757,9 @@ function ingestInboundMessage(payload, suppressChime = false) {
   const messageText = payload.message_text || payload.text || 'Message';
   const timeStr = payload.received_at || new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   const msgType = payload.type || 'text';
-  const mediaUrl = payload.media_url || null;
+  const payloadMediaUrls = parseMessageMediaUrls(payload);
+  const mediaUrl = payload.media_url || (payloadMediaUrls.length > 1 ? JSON.stringify(payloadMediaUrls) : (payloadMediaUrls[0] || null));
+  const albumParentId = payload.album_parent_id || null;
   const duration = payload.duration || null;
   const msgTimestamp = payload.timestamp_epoch ? (payload.timestamp_epoch * 1000) : Date.now();
 
@@ -2828,11 +2876,18 @@ function ingestInboundMessage(payload, suppressChime = false) {
   }
 
   if (!matchingMessage && isOutboundMsg) {
-    matchingMessage = existingMsgs.find(m =>
-      m.sender === 'staff' &&
-      String(m.text || '') === String(messageText) &&
-      Math.abs(msgTimestamp - Number(m.timestamp || 0)) < 120000
-    );
+    const isMediaOutbound = Boolean(msgType === 'image' || msgType === 'audio' || mediaUrl || payloadMediaUrls.length > 0);
+    matchingMessage = existingMsgs.find(m => {
+      if (m.sender !== 'staff') return false;
+      if (isMediaOutbound) {
+        const mUrls = parseMessageMediaUrls(m);
+        if (mUrls.length > 0 && payloadMediaUrls.length > 0) {
+          return String(mUrls[0]).slice(-30) === String(payloadMediaUrls[0]).slice(-30) && mUrls.length === payloadMediaUrls.length;
+        }
+        return false;
+      }
+      return String(m.text || '') === String(messageText) && Math.abs(msgTimestamp - Number(m.timestamp || 0)) < 120000;
+    });
   }
 
   if (!matchingMessage && !isOutboundMsg) {
@@ -2857,6 +2912,8 @@ function ingestInboundMessage(payload, suppressChime = false) {
     matchingMessage.status = payload.status || 'DELIVERED';
     matchingMessage.timestamp = matchingMessage.timestamp || msgTimestamp;
     if (mediaUrl && !matchingMessage.media_url) matchingMessage.media_url = mediaUrl;
+    if (payloadMediaUrls.length > 1) matchingMessage.media_urls = payloadMediaUrls;
+    if (albumParentId && !matchingMessage.album_parent_id) matchingMessage.album_parent_id = albumParentId;
   } else if (!matchingMessage) {
     const newMsg = {
       id: payload.id || msgTimestamp,
@@ -2869,6 +2926,8 @@ function ingestInboundMessage(payload, suppressChime = false) {
       status: 'DELIVERED',
       type: msgType,
       media_url: mediaUrl,
+      media_urls: payloadMediaUrls.length > 1 ? payloadMediaUrls : undefined,
+      album_parent_id: albumParentId,
       duration: duration,
       timestamp: msgTimestamp
     };
@@ -5130,10 +5189,15 @@ function saveCRMState(immediate = false) {
           for (const [cid, msgs] of Object.entries(CRM_STATE.conversations)) {
             if (Array.isArray(msgs)) {
               trimmedConvs[cid] = msgs.slice(-500).map(m => {
-                if (m && m.media_url && typeof m.media_url === 'string' && m.media_url.startsWith('data:')) {
-                  return { ...m, media_url: '' };
+                if (!m) return m;
+                let cleaned = m;
+                if (m.media_url && typeof m.media_url === 'string' && (m.media_url.startsWith('data:') || m.media_url.includes('"data:'))) {
+                  cleaned = { ...cleaned, media_url: '' };
                 }
-                return m;
+                if (Array.isArray(m.media_urls) && m.media_urls.some(u => typeof u === 'string' && u.startsWith('data:'))) {
+                  cleaned = { ...cleaned, media_urls: m.media_urls.filter(u => typeof u === 'string' && !u.startsWith('data:')) };
+                }
+                return cleaned;
               });
             }
           }
@@ -9001,8 +9065,12 @@ function renderChatMessages() {
         const mId = m.id ? String(m.id) : null;
         const isVoice = m.media_type === 'audio' || m.type === 'audio' || (m.text && m.text.includes('Voice Note'));
         const voiceTimeKey = isVoice && m.sender === 'staff' ? `${m.sender}_voice_${m.time || ''}` : null;
+        const isImg = m.type === 'image' || m.media_type === 'image';
+        const rawMediaStr = Array.isArray(m.media_urls) ? m.media_urls.join('|') : (m.media_url || '');
 
-        const fp = `${m.sender}_${m.time || ''}_${(m.text || '').slice(0, 30)}_${(m.media_url || '').slice(-30)}`;
+        const fp = (isImg && !rawMediaStr && mId)
+          ? `${m.sender}_img_${mId}`
+          : `${m.sender}_${m.time || ''}_${(m.text || '').slice(0, 30)}_${String(rawMediaStr).slice(-35)}`;
         if (mId && mergedIds.has(mId)) continue;
         if (mergedFingerprints.has(fp)) continue;
         if (voiceTimeKey && mergedFingerprints.has(voiceTimeKey)) continue;
@@ -9072,7 +9140,8 @@ function renderChatMessages() {
 
   // Performance Guard: Skip rebuilding chat stream DOM if active customer, message count, latest message and filter haven't changed
   const lastMsg = messages[messages.length - 1];
-  const lastMsgKey = lastMsg ? `${lastMsg.id || lastMsg.message_uid}_${lastMsg.status}_${lastMsg.translated_audio_url ? 1 : 0}` : 'none';
+  const lastMsgMediaLen = lastMsg ? (Array.isArray(lastMsg.media_urls) ? lastMsg.media_urls.length : (lastMsg.media_url ? String(lastMsg.media_url).length : 0)) : 0;
+  const lastMsgKey = lastMsg ? `${lastMsg.id || lastMsg.message_uid}_${lastMsg.status}_${lastMsg.translated_audio_url ? 1 : 0}_${lastMsgMediaLen}` : 'none';
   const streamFingerprint = `${ACTIVE_CUSTOMER_ID}#${messages.length}#${lastMsgKey}#${selCat}#${selSub}#${selSubsub}#${selSearch}`;
 
   if (stream._lastRenderedFingerprint === streamFingerprint && !window._FORCE_CHAT_RE_RENDER) {
@@ -9185,6 +9254,43 @@ function renderChatMessages() {
     </div>
   ` : '';
 
+  window.CHAT_ALBUM_CACHE = {};
+  const isGenericPhotoLabel = (txt) => {
+    const tStr = String(txt || '').trim();
+    return !tStr || tStr === '[Photo Attachment]' || tStr === '[Photo]' || /^\[Photo Album/i.test(tStr) || /^\[Photo from /i.test(tStr);
+  };
+  const isPureImageGroupable = (m) => {
+    if (!m || m.isBot || m.source === 'AUTOREPLY_BOT' || m.rule_name) return false;
+    const rawM = String(m.media_url || m.mediaUrl || m.audio_url || '');
+    const isAud = m.type === 'audio' || m.media_type === 'audio' || m.mediaType === 'audio' || (rawM && (rawM.includes('audio') || rawM.startsWith('data:audio') || rawM.includes('.ogg') || rawM.includes('.mp3') || rawM.includes('/voice/')));
+    if (isAud) return false;
+    const urls = parseMessageMediaUrls(m);
+    if (urls.length === 0) return false;
+    return m.type === 'image' || m.media_type === 'image' || m.mediaType === 'image' || urls.some(u => u.startsWith('data:image') || u.includes('uploads/') || /\.(png|jpe?g|webp|gif)(\?|$)/i.test(u));
+  };
+  const groupedDisplayMessages = [];
+  for (let i = 0; i < displayMessages.length; i++) {
+    const cur = displayMessages[i];
+    const prevGroup = groupedDisplayMessages[groupedDisplayMessages.length - 1];
+    if (prevGroup && isPureImageGroupable(cur) && isPureImageGroupable(prevGroup.msg)) {
+      const firstM = prevGroup.msg;
+      const lastInGroup = prevGroup.albumMsgs[prevGroup.albumMsgs.length - 1];
+      const curOut = cur.sender === 'staff' || cur.direction === 'outbound';
+      const prevOut = firstM.sender === 'staff' || firstM.direction === 'outbound';
+      const sameSender = curOut === prevOut;
+      const sameParent = Boolean(firstM.album_parent_id && cur.album_parent_id && firstM.album_parent_id === cur.album_parent_id);
+      const tCur = Number(cur.timestamp || (cur.timestamp_epoch ? cur.timestamp_epoch * 1000 : 0));
+      const tPrev = Number(lastInGroup.timestamp || (lastInGroup.timestamp_epoch ? lastInGroup.timestamp_epoch * 1000 : 0));
+      const closeInTime = (tCur && tPrev && Math.abs(tCur - tPrev) <= 45000) || (!tCur && !tPrev && cur.time === lastInGroup.time);
+      const curHasCustomCaption = !isGenericPhotoLabel(cur.text);
+      if (sameSender && (sameParent || (closeInTime && !curHasCustomCaption))) {
+        prevGroup.albumMsgs.push(cur);
+        continue;
+      }
+    }
+    groupedDisplayMessages.push({ msg: cur, albumMsgs: [cur] });
+  }
+
   const messagesContent = `
     <!-- Encryption & Source of truth Notice -->
     <div class="flex justify-center my-2">
@@ -9195,8 +9301,11 @@ function renderChatMessages() {
     </div>
     ${filterBannerHtml}
     ${loadOlderHtml}
-  ` + displayMessages.map((msg, idx) => {
+  ` + groupedDisplayMessages.map((groupEntry, idx) => {
+    const msg = groupEntry.msg;
+    const albumMsgs = groupEntry.albumMsgs || [msg];
     const msgId = msg.id || ('msg-' + idx + '-' + (msg.timestamp || Date.now()));
+    const allGroupIds = albumMsgs.map(m => String(m.id || m.message_uid || msgId));
     const isOut = msg.sender === 'staff' || msg.direction === 'outbound' || msg.sender === 'bot' || Boolean(msg.isBot);
     const rawMedia = String(msg.media_url || msg.mediaUrl || msg.audio_url || '');
     const isAudio = msg.type === 'audio' ||
@@ -9204,14 +9313,14 @@ function renderChatMessages() {
       msg.mediaType === 'audio' ||
       (rawMedia && (rawMedia.includes('audio') || rawMedia.startsWith('data:audio') || rawMedia.includes('.ogg') || rawMedia.includes('.mp3') || rawMedia.includes('.m4a') || rawMedia.includes('.webm') || rawMedia.includes('/voice/'))) ||
       (msg.text && (msg.text.includes('Voice Note') || msg.text.includes('Voice Message') || msg.text.includes('Audio Message') || msg.text.includes('🎤')));
-    const isImage = !isAudio && (msg.type === 'image' || msg.media_type === 'image' || msg.mediaType === 'image' || (rawMedia && (rawMedia.startsWith('data:image') || rawMedia.includes('http') || rawMedia.includes('.png') || rawMedia.includes('.jpg') || rawMedia.includes('.jpeg') || rawMedia.includes('blob:'))));
+    const isImage = !isAudio && (msg.type === 'image' || msg.media_type === 'image' || msg.mediaType === 'image' || (rawMedia && (rawMedia.startsWith('data:image') || rawMedia.startsWith('[') || rawMedia.includes('http') || rawMedia.includes('.png') || rawMedia.includes('.jpg') || rawMedia.includes('.jpeg') || rawMedia.includes('blob:'))));
     const duration = parseFloat(msg.duration || msg.audioDuration || msg.audio_duration || 8);
 
     window.ACTIVE_CHAT_MESSAGES_MAP = window.ACTIVE_CHAT_MESSAGES_MAP || {};
     if (msg.text) {
       window.ACTIVE_CHAT_MESSAGES_MAP[msgId] = msg.text;
     }
-    const hasText = !isAudio && !!(msg.text && msg.text.trim().length > 0 && msg.text !== '[Photo Attachment]' && !msg.text.includes('Voice Message') && !msg.text.includes('Voice Note') && !msg.text.includes('🎤'));
+    const hasText = !isAudio && !!(msg.text && msg.text.trim().length > 0 && !isGenericPhotoLabel(msg.text) && !msg.text.includes('Voice Message') && !msg.text.includes('Voice Note') && !msg.text.includes('🎤'));
 
     // Check if this message bubble is a matching product in the live stream
     const msgTextLower = (msg.text || '').toLowerCase();
@@ -9306,15 +9415,30 @@ function renderChatMessages() {
         </div>
       `;
     } else if (isImage) {
-      const rawMedia = msg.media_url || msg.mediaUrl || msg.image || msg.imageUrl || msg.media_data || '';
-      const hasValidMediaUrl = Boolean(rawMedia && typeof rawMedia === 'string' && rawMedia.trim() !== '');
-      let imgSrc = hasValidMediaUrl ? resolveAppMediaUrl(rawMedia) : '';
-      const isBadTruncatedB64 = imgSrc && imgSrc.startsWith('data:image/') && imgSrc.length < 500;
-      const cleanCaption = (msg.text && msg.text !== '[Photo Attachment]' && msg.text !== '[Photo]')
-        ? msg.text.replace(/^\[Photo\]\s*/i, '').trim()
+      const rawUrlItems = [];
+      albumMsgs.forEach(am => {
+        parseMessageMediaUrls(am).forEach(u => {
+          if (u && typeof u === 'string' && u.trim() !== '') {
+            rawUrlItems.push(u.trim());
+          }
+        });
+      });
+
+      const validPhotos = [];
+      rawUrlItems.forEach(rawU => {
+        const resolvedU = resolveAppMediaUrl(rawU);
+        const isBadTrunc = resolvedU && resolvedU.startsWith('data:image/') && resolvedU.length < 500;
+        if (resolvedU && !isBadTrunc) {
+          validPhotos.push({ raw: rawU, src: resolvedU });
+        }
+      });
+
+      const captionMsg = albumMsgs.find(am => am.text && !isGenericPhotoLabel(am.text)) || msg;
+      const cleanCaption = (captionMsg.text && !isGenericPhotoLabel(captionMsg.text))
+        ? captionMsg.text.replace(/^\[Photo\]\s*/i, '').trim()
         : '';
 
-      if (isBadTruncatedB64 || !hasValidMediaUrl || !imgSrc) {
+      if (validPhotos.length === 0) {
         contentHtml = `
           <div class="space-y-1.5">
             <div class="p-3 bg-emerald-50 border border-emerald-200 rounded-2xl flex items-center gap-2 text-xs text-emerald-900">
@@ -9324,20 +9448,67 @@ function renderChatMessages() {
             ${cleanCaption ? `<p class="text-xs leading-relaxed font-normal">${(typeof escapeHtml === 'function' ? escapeHtml(cleanCaption) : cleanCaption).replace(/\n/g, '<br>')}</p>` : ''}
           </div>
         `;
-      } else {
+      } else if (validPhotos.length === 1) {
+        const single = validPhotos[0];
         const safeCaptionAttr = typeof escapeHtml === 'function' ? escapeHtml(cleanCaption || 'WhatsApp Photo') : (cleanCaption || 'WhatsApp Photo');
         contentHtml = `
           <div class="space-y-2 max-w-[340px]">
-            <div class="group relative rounded-2xl overflow-hidden border border-slate-200/90 bg-slate-900/5 shadow-sm hover:shadow-md transition cursor-pointer" onclick="openImageLightbox('${imgSrc.replace(/'/g, "\\'")}', '${safeCaptionAttr.replace(/'/g, "\\'")}')">
-              <img src="${imgSrc}" id="chat-img-${msgId}" alt="Customer Photo" class="w-full max-h-[380px] object-cover rounded-2xl block mx-auto transition duration-200 group-hover:brightness-95" loading="lazy" onerror="if(!this.dataset.retry){this.dataset.retry=1;const raw='${(rawMedia || '').replace(/'/g, "\\'")}';if(raw&&!raw.startsWith('http')&&!raw.startsWith('data:')){this.src=window.location.origin+'/'+raw.replace(/^\\/+/,'');}}">
+            <div class="group relative rounded-2xl overflow-hidden border border-slate-200/90 bg-slate-900/5 shadow-sm hover:shadow-md transition cursor-pointer" onclick="openImageLightbox('${single.src.replace(/'/g, "\\'")}', '${safeCaptionAttr.replace(/'/g, "\\'")}')">
+              <img src="${single.src}" id="chat-img-${msgId}" alt="Customer Photo" class="w-full max-h-[380px] object-cover rounded-2xl block mx-auto transition duration-200 group-hover:brightness-95" loading="lazy" onerror="if(!this.dataset.retry){this.dataset.retry=1;const raw='${single.raw.replace(/'/g, "\\'")}';if(raw&&!raw.startsWith('http')&&!raw.startsWith('data:')){this.src=window.location.origin+'/'+raw.replace(/^\\/+/,'');}}">
               <div class="absolute inset-0 bg-slate-900/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-2 backdrop-blur-[2px]">
                 <span class="px-3 py-1.5 rounded-full bg-slate-900/90 text-white text-xs font-bold flex items-center gap-1.5 shadow-lg border border-white/20">
                   <span class="material-symbols-outlined text-[16px] text-emerald-400">zoom_in</span> Click to Enlarge
                 </span>
-                <a href="${imgSrc}" download="whatsapp_photo_${msgId}.jpg" onclick="event.stopPropagation();" class="p-1.5 rounded-full bg-slate-900/90 text-white hover:text-emerald-400 transition shadow-lg border border-white/20" title="Download Photo">
+                <a href="${single.src}" download="whatsapp_photo_${msgId}.jpg" onclick="event.stopPropagation();" class="p-1.5 rounded-full bg-slate-900/90 text-white hover:text-emerald-400 transition shadow-lg border border-white/20" title="Download Photo">
                   <span class="material-symbols-outlined text-[16px]">download</span>
                 </a>
               </div>
+            </div>
+            ${cleanCaption ? `<p class="text-xs leading-relaxed font-normal px-0.5">${(typeof escapeHtml === 'function' ? escapeHtml(cleanCaption) : cleanCaption).replace(/\n/g, '<br>')}</p>` : ''}
+          </div>
+        `;
+      } else {
+        const safeAlbumKey = String(msgId).replace(/[^a-zA-Z0-9_-]/g, '_');
+        window.CHAT_ALBUM_CACHE[safeAlbumKey] = validPhotos.map(p => p.src);
+        const safeCaptionAttr = typeof escapeHtml === 'function' ? escapeHtml(cleanCaption || `Photo Album (${validPhotos.length} photos)`) : (cleanCaption || `Photo Album (${validPhotos.length} photos)`);
+        const shownPhotos = validPhotos.slice(0, 4);
+        const extraCount = validPhotos.length - 4;
+        const tilesHtml = shownPhotos.map((p, pIdx) => {
+          const isWideFirst = (validPhotos.length === 3 && pIdx === 0);
+          const heightCls = isWideFirst ? 'col-span-2 h-44' : (validPhotos.length === 2 ? 'h-40' : 'h-32');
+          const showMoreOverlay = (pIdx === 3 && extraCount > 0);
+          return `
+            <div class="relative ${heightCls} overflow-hidden bg-slate-200 cursor-pointer group/tile rounded-xl border border-slate-200/80"
+              onclick="openImageLightbox('${p.src.replace(/'/g, "\\'")}', '${safeCaptionAttr.replace(/'/g, "\\'")}', window.CHAT_ALBUM_CACHE['${safeAlbumKey}'], ${pIdx})">
+              <img src="${p.src}" alt="Photo ${pIdx + 1}" class="w-full h-full object-cover transition duration-200 group-hover/tile:scale-105" loading="lazy"
+                onerror="if(!this.dataset.retry){this.dataset.retry=1;const raw='${p.raw.replace(/'/g, "\\'")}';if(raw&&!raw.startsWith('http')&&!raw.startsWith('data:')){this.src=window.location.origin+'/'+raw.replace(/^\\/+/,'');}}">
+              ${showMoreOverlay ? `
+                <div class="absolute inset-0 bg-slate-900/65 backdrop-blur-[1px] flex flex-col items-center justify-center text-white">
+                  <span class="text-xl font-extrabold">+${extraCount}</span>
+                  <span class="text-[10px] font-semibold">View All</span>
+                </div>
+              ` : `
+                <div class="absolute inset-0 bg-slate-900/30 opacity-0 group-hover/tile:opacity-100 transition-opacity flex items-center justify-center">
+                  <span class="p-1.5 rounded-full bg-slate-900/85 text-white shadow">
+                    <span class="material-symbols-outlined text-[16px]">zoom_in</span>
+                  </span>
+                </div>
+              `}
+            </div>
+          `;
+        }).join('');
+
+        contentHtml = `
+          <div class="space-y-2 max-w-[340px]">
+            <div class="flex items-center justify-between text-[10px] font-bold text-emerald-800 bg-emerald-100/80 px-2 py-0.5 rounded-md border border-emerald-200">
+              <span class="flex items-center gap-1">
+                <span class="material-symbols-outlined text-[13px] text-emerald-700">photo_library</span>
+                <span>Photo Album (${validPhotos.length} photos)</span>
+              </span>
+              <span class="text-[9px] text-emerald-700">Click to view all</span>
+            </div>
+            <div class="grid grid-cols-2 gap-1.5">
+              ${tilesHtml}
             </div>
             ${cleanCaption ? `<p class="text-xs leading-relaxed font-normal px-0.5">${(typeof escapeHtml === 'function' ? escapeHtml(cleanCaption) : cleanCaption).replace(/\n/g, '<br>')}</p>` : ''}
           </div>
@@ -9363,7 +9534,7 @@ function renderChatMessages() {
     const isMsgSelected = Boolean(window.SELECTED_CHAT_MESSAGES && window.SELECTED_CHAT_MESSAGES.has(msgId));
 
     return `
-      <div id="chat-bubble-${msgId}" data-msg-id="${msgId}" data-product-matched="${isMatchingProductInMsg ? 'true' : 'false'}" class="chat-message-row flex items-center ${isOut ? 'justify-end' : 'justify-start'} gap-2 transition-all duration-200 group relative">
+      <div id="chat-bubble-${msgId}" data-msg-id="${msgId}" data-all-msg-ids="${allGroupIds.join(',')}" data-product-matched="${isMatchingProductInMsg ? 'true' : 'false'}" class="chat-message-row flex items-center ${isOut ? 'justify-end' : 'justify-start'} gap-2 transition-all duration-200 group relative">
         <!-- Message Selection Checkbox for Bulk Forward (Always Left: order-first, appears when Forward is touched) -->
         <div onclick="toggleSelectMessage('${msgId}', event)" class="msg-checkbox-container order-first self-center cursor-pointer select-none shrink-0 ${isBulkMode ? '' : 'hidden'}" title="Select message">
           <div class="msg-select-box w-5 h-5 rounded ${isMsgSelected ? 'bg-[#00a884] border-2 border-[#00a884] text-white shadow-2xs' : 'border-2 border-slate-300 bg-white hover:border-[#00a884] opacity-80 group-hover:opacity-100'} flex items-center justify-center text-xs font-bold transition">
@@ -9767,19 +9938,62 @@ window.triggerCategorySelection = function (categoryNum, customerId) {
 // =========================================================================
 let CURRENT_LIGHTBOX_ZOOM = 1.0;
 let CURRENT_LIGHTBOX_SRC = '';
+let CURRENT_LIGHTBOX_ALBUM = [];
+let CURRENT_LIGHTBOX_INDEX = 0;
 
-window.openImageLightbox = function (msgIdOrSrc, customTitle) {
+function updateLightboxAlbumControls() {
+  const prevBtn = document.getElementById('lightbox-prev-btn');
+  const nextBtn = document.getElementById('lightbox-next-btn');
+  const counterEl = document.getElementById('lightbox-album-counter');
+  const hasMultiple = Array.isArray(CURRENT_LIGHTBOX_ALBUM) && CURRENT_LIGHTBOX_ALBUM.length > 1;
+  if (prevBtn) prevBtn.classList.toggle('hidden', !hasMultiple);
+  if (nextBtn) nextBtn.classList.toggle('hidden', !hasMultiple);
+  if (counterEl) {
+    counterEl.classList.toggle('hidden', !hasMultiple);
+    if (hasMultiple) {
+      counterEl.innerText = `${CURRENT_LIGHTBOX_INDEX + 1} / ${CURRENT_LIGHTBOX_ALBUM.length}`;
+    }
+  }
+}
+
+window.navigateLightboxAlbum = function (delta) {
+  if (!Array.isArray(CURRENT_LIGHTBOX_ALBUM) || CURRENT_LIGHTBOX_ALBUM.length <= 1) return;
+  const len = CURRENT_LIGHTBOX_ALBUM.length;
+  CURRENT_LIGHTBOX_INDEX = (CURRENT_LIGHTBOX_INDEX + delta + len) % len;
+  const nextSrc = resolveAppMediaUrl(CURRENT_LIGHTBOX_ALBUM[CURRENT_LIGHTBOX_INDEX]);
+  CURRENT_LIGHTBOX_SRC = nextSrc;
+  CURRENT_LIGHTBOX_ZOOM = 1.0;
+  const imgEl = document.getElementById('lightbox-img');
+  const zoomPctEl = document.getElementById('lightbox-zoom-pct');
+  if (imgEl) {
+    imgEl.src = nextSrc;
+    imgEl.style.transform = 'scale(1.0)';
+  }
+  if (zoomPctEl) zoomPctEl.innerText = '100%';
+  updateLightboxAlbumControls();
+};
+
+window.openImageLightbox = function (msgIdOrSrc, customTitle, albumList = null, startIndex = 0) {
   let imgSrc = '';
   let title = customTitle || 'Customer WhatsApp Photo Attachment';
+  let resolvedAlbum = [];
+
+  if (Array.isArray(albumList) && albumList.length > 0) {
+    resolvedAlbum = albumList.map(u => resolveAppMediaUrl(u)).filter(Boolean);
+  }
 
   // Check active customer chat for message
   const customer = (CRM_STATE?.customers || []).find(c => c && (c.id === ACTIVE_CUSTOMER_ID || String(c.id) === String(ACTIVE_CUSTOMER_ID)));
   const conv = (CRM_STATE?.conversations && ACTIVE_CUSTOMER_ID && CRM_STATE.conversations[ACTIVE_CUSTOMER_ID]) || customer?.chat || [];
   if (Array.isArray(conv)) {
     const msg = conv.find(m => String(m.id) === String(msgIdOrSrc));
-    if (msg && (msg.media_url || msg.mediaUrl)) {
-      imgSrc = resolveAppMediaUrl(msg.media_url || msg.mediaUrl);
-      title = `${customer ? customer.name : 'Customer'} - Photo (${msg.time || 'Chat Attachment'})`;
+    if (msg) {
+      const mUrls = parseMessageMediaUrls(msg).map(u => resolveAppMediaUrl(u)).filter(Boolean);
+      if (mUrls.length > 0) {
+        if (resolvedAlbum.length === 0) resolvedAlbum = mUrls;
+        imgSrc = mUrls[startIndex] || mUrls[0];
+        title = `${customer ? customer.name : 'Customer'} - Photo (${msg.time || 'Chat Attachment'})`;
+      }
     }
   }
 
@@ -9795,14 +10009,22 @@ window.openImageLightbox = function (msgIdOrSrc, customTitle) {
     }
   }
 
+  if (!imgSrc && resolvedAlbum.length > 0) {
+    imgSrc = resolvedAlbum[startIndex] || resolvedAlbum[0];
+  }
+
   if (!imgSrc) {
     console.warn('[Lightbox] No valid image source found for:', msgIdOrSrc);
     return;
   }
 
   imgSrc = resolveAppMediaUrl(imgSrc);
+  if (resolvedAlbum.length === 0) resolvedAlbum = [imgSrc];
+  CURRENT_LIGHTBOX_ALBUM = resolvedAlbum;
+  const foundIdx = resolvedAlbum.indexOf(imgSrc);
+  CURRENT_LIGHTBOX_INDEX = (startIndex >= 0 && startIndex < resolvedAlbum.length) ? startIndex : (foundIdx !== -1 ? foundIdx : 0);
 
-  CURRENT_LIGHTBOX_SRC = imgSrc;
+  CURRENT_LIGHTBOX_SRC = resolvedAlbum[CURRENT_LIGHTBOX_INDEX] || imgSrc;
   CURRENT_LIGHTBOX_ZOOM = 1.0;
 
   const modal = document.getElementById('modal-image-lightbox');
@@ -9812,12 +10034,13 @@ window.openImageLightbox = function (msgIdOrSrc, customTitle) {
   const zoomPctEl = document.getElementById('lightbox-zoom-pct');
 
   if (imgEl) {
-    imgEl.src = imgSrc;
+    imgEl.src = CURRENT_LIGHTBOX_SRC;
     imgEl.style.transform = 'scale(1.0)';
   }
   if (titleEl) titleEl.innerText = title;
   if (subEl) subEl.innerText = customer ? `${customer.name} (${customer.phone || customer.id})` : 'High-Resolution WhatsApp Media';
   if (zoomPctEl) zoomPctEl.innerText = '100%';
+  updateLightboxAlbumControls();
 
   if (modal) {
     openModal('modal-image-lightbox');
@@ -9829,6 +10052,9 @@ window.closeImageLightbox = function () {
   closeModal('modal-image-lightbox');
   document.body.style.overflow = '';
   CURRENT_LIGHTBOX_ZOOM = 1.0;
+  CURRENT_LIGHTBOX_ALBUM = [];
+  CURRENT_LIGHTBOX_INDEX = 0;
+  updateLightboxAlbumControls();
 };
 
 window.zoomLightboxImage = function (delta) {
@@ -9901,17 +10127,21 @@ window.openLightboxImageInNewTab = function () {
   }
 };
 
-// Keyboard listener for Escape key to close topmost modal or lightbox
+// Keyboard listener for Escape / ArrowLeft / ArrowRight in Lightbox & Modals
 document.addEventListener('keydown', function (e) {
+  const lbModal = document.getElementById('modal-image-lightbox');
+  const isLightboxOpen = lbModal && !lbModal.classList.contains('hidden');
+  if (isLightboxOpen && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+    e.preventDefault();
+    navigateLightboxAlbum(e.key === 'ArrowRight' ? 1 : -1);
+    return;
+  }
   if (e.key === 'Escape') {
     if (typeof ACTIVE_MODAL_STACK !== 'undefined' && ACTIVE_MODAL_STACK.length > 0) {
       const topModalId = ACTIVE_MODAL_STACK[ACTIVE_MODAL_STACK.length - 1];
       closeModal(topModalId);
-    } else {
-      const modal = document.getElementById('modal-image-lightbox');
-      if (modal && !modal.classList.contains('hidden')) {
-        closeImageLightbox();
-      }
+    } else if (isLightboxOpen) {
+      closeImageLightbox();
     }
   }
 });
@@ -13977,18 +14207,32 @@ function persistOutboundMessageToBackend(params) {
 window.persistOutboundMessageToBackend = persistOutboundMessageToBackend;
 
 // Dispatches live message to customer's WhatsApp via Node Baileys QR Bridge (Method 3)
-async function dispatchWhatsAppOutbound(phone, text, msgRef, jid = null, accountId = null, silent = false, mediaUrl = null, customerId = null, mediaData = null) {
+async function dispatchWhatsAppOutbound(phone, text, msgRef, jid = null, accountId = null, silent = false, mediaUrl = null, customerId = null, mediaData = null, mediaUrls = null, mediaDataList = null) {
   let targetAccId = accountId || ACTIVE_SEND_ACCOUNT_ID || 'account_1';
   if (targetAccId === 'all' || !targetAccId) targetAccId = 'account_1';
-  const targetMedia = mediaUrl || (msgRef && msgRef.media_url ? msgRef.media_url : null);
+  const resolvedMediaList = Array.isArray(mediaUrls) && mediaUrls.length > 0
+    ? mediaUrls
+    : (msgRef && Array.isArray(msgRef.media_urls) && msgRef.media_urls.length > 0
+      ? msgRef.media_urls
+      : parseMessageMediaUrls(mediaUrl || (msgRef && msgRef.media_url ? msgRef.media_url : null)));
+  const isMultiPhoto = resolvedMediaList.length > 1;
+  const targetMedia = isMultiPhoto ? JSON.stringify(resolvedMediaList) : (mediaUrl || (msgRef && msgRef.media_url ? msgRef.media_url : (resolvedMediaList[0] || null)));
+  const resolvedBase64List = Array.isArray(mediaDataList) && mediaDataList.length > 0
+    ? mediaDataList
+    : (msgRef && Array.isArray(msgRef._mediaDataList) && msgRef._mediaDataList.length > 0 ? msgRef._mediaDataList : null);
   const targetBase64 = mediaData || (targetMedia && typeof targetMedia === 'string' && targetMedia.startsWith('data:') ? targetMedia : null);
 
-  // Convert relative mediaUrl to absolute URL for external bridge compatibility
-  let absoluteMediaUrl = targetMedia;
-  if (targetMedia && typeof targetMedia === 'string' && !targetMedia.startsWith('http://') && !targetMedia.startsWith('https://') && !targetMedia.startsWith('data:')) {
-    const origin = (typeof window !== 'undefined' && window.location && window.location.origin) ? window.location.origin : 'https://maroon-partridge-532881.hostingersite.com';
-    absoluteMediaUrl = origin.replace(/\/+$/, '') + '/' + targetMedia.replace(/^\/+/, '');
-  }
+  const origin = (typeof window !== 'undefined' && window.location && window.location.origin) ? window.location.origin : 'https://maroon-partridge-532881.hostingersite.com';
+  const toAbsUrl = (u) => {
+    if (!u || typeof u !== 'string') return u;
+    if (u.startsWith('http://') || u.startsWith('https://') || u.startsWith('data:')) return u;
+    return origin.replace(/\/+$/, '') + '/' + u.replace(/^\/+/, '');
+  };
+
+  // Convert relative mediaUrl(s) to absolute URL(s) for external bridge compatibility
+  let absoluteMediaUrl = isMultiPhoto ? JSON.stringify(resolvedMediaList.map(toAbsUrl)) : toAbsUrl(targetMedia);
+  const absoluteMediaUrls = isMultiPhoto ? resolvedMediaList.map(toAbsUrl) : undefined;
+  const bridgeSendMediaUrls = isMultiPhoto ? (resolvedBase64List || absoluteMediaUrls) : undefined;
 
   // Resiliently resolve target phone if missing or placeholder "-"
   let targetPhone = phone;
@@ -14036,6 +14280,7 @@ async function dispatchWhatsAppOutbound(phone, text, msgRef, jid = null, account
       jid: cleanJid,
       accountId: targetAccId,
       media_url: targetMedia,
+      media_urls: isMultiPhoto ? resolvedMediaList : undefined,
       customer_id: effectiveCustId,
       message_uid: msgUid,
       sender: 'staff',
@@ -14054,6 +14299,7 @@ async function dispatchWhatsAppOutbound(phone, text, msgRef, jid = null, account
         direction: 'outbound',
         text: text,
         media_url: targetMedia,
+        media_urls: isMultiPhoto ? resolvedMediaList : undefined,
         status: 'DELIVERED',
         time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
       }
@@ -14098,10 +14344,13 @@ async function dispatchWhatsAppOutbound(phone, text, msgRef, jid = null, account
           accountId: targetAccId,
           messageUid: msgUid,
           message_uid: msgUid,
-          mediaUrl: targetBase64 || absoluteMediaUrl,
-          media_url: targetBase64 || absoluteMediaUrl,
+          mediaUrl: isMultiPhoto ? absoluteMediaUrl : (targetBase64 || absoluteMediaUrl),
+          media_url: isMultiPhoto ? absoluteMediaUrl : (targetBase64 || absoluteMediaUrl),
+          mediaUrls: absoluteMediaUrls,
+          media_urls: absoluteMediaUrls,
           mediaData: targetBase64,
           media_data: targetBase64,
+          mediaDataList: bridgeSendMediaUrls,
           customerId: effectiveCustId
         }, (res) => {
           if (resolved) return;
@@ -14150,10 +14399,13 @@ async function dispatchWhatsAppOutbound(phone, text, msgRef, jid = null, account
         text,
         jid: cleanJid,
         accountId: targetAccId,
-        mediaUrl: targetBase64 || absoluteMediaUrl,
-        media_url: targetBase64 || absoluteMediaUrl,
+        mediaUrl: isMultiPhoto ? absoluteMediaUrl : (targetBase64 || absoluteMediaUrl),
+        media_url: isMultiPhoto ? absoluteMediaUrl : (targetBase64 || absoluteMediaUrl),
+        mediaUrls: absoluteMediaUrls,
+        media_urls: absoluteMediaUrls,
         mediaData: targetBase64,
         media_data: targetBase64,
+        mediaDataList: bridgeSendMediaUrls,
         customerId: effectiveCustId,
         message_uid: msgUid
       })
@@ -14191,10 +14443,14 @@ async function dispatchWhatsAppOutbound(phone, text, msgRef, jid = null, account
         text,
         jid: cleanJid,
         accountId: targetAccId,
-        media_url: targetBase64 || targetMedia,
-        mediaUrl: targetBase64 || targetMedia,
+        media_url: isMultiPhoto ? targetMedia : (targetBase64 || targetMedia),
+        mediaUrl: isMultiPhoto ? targetMedia : (targetBase64 || targetMedia),
+        media_urls: isMultiPhoto ? resolvedMediaList : undefined,
+        mediaUrls: isMultiPhoto ? resolvedMediaList : undefined,
         media_data: targetBase64,
         mediaData: targetBase64,
+        media_data_list: resolvedBase64List,
+        mediaDataList: resolvedBase64List,
         customer_id: effectiveCustId,
         message_uid: msgUid
       })
@@ -14232,8 +14488,128 @@ function formatOutboundBrandMessage(text) {
   return `🛍️ *${brandName}* • Order Desk\n━━━━━━━━━━━━━━━━━━━━\n${text}`;
 }
 
-// 1:1 Live Chat Photo Attachment Controller
+// 1:1 Live Chat Multi-Photo Attachment Controller
 let CHAT_ATTACHED_IMAGE_DATA = null;
+let CHAT_ATTACHED_IMAGES = [];
+
+function renderChatAttachedImagesPreview() {
+  const strip = document.getElementById('chat-attached-image-preview');
+  const thumbsList = document.getElementById('chat-attached-thumbs-list');
+  const nameEl = document.getElementById('chat-attached-filename');
+  const countBadge = document.getElementById('chat-attached-count-badge');
+
+  CHAT_ATTACHED_IMAGE_DATA = CHAT_ATTACHED_IMAGES[0] || null;
+
+  if (!strip) return;
+  if (CHAT_ATTACHED_IMAGES.length === 0) {
+    strip.classList.add('hidden');
+    if (thumbsList) thumbsList.innerHTML = '';
+    return;
+  }
+
+  strip.classList.remove('hidden');
+  if (countBadge) countBadge.innerText = String(CHAT_ATTACHED_IMAGES.length);
+  if (nameEl) {
+    nameEl.innerText = CHAT_ATTACHED_IMAGES.length === 1
+      ? `${CHAT_ATTACHED_IMAGES[0].name || 'photo.jpg'} — Ready to send`
+      : `${CHAT_ATTACHED_IMAGES.length} photos selected — Will send as album`;
+  }
+
+  if (thumbsList) {
+    thumbsList.innerHTML = CHAT_ATTACHED_IMAGES.map((item, idx) => `
+      <div class="relative w-14 h-14 rounded-lg overflow-hidden bg-slate-200 shrink-0 border border-emerald-300 shadow-2xs group">
+        <img src="${item.dataUrl}" alt="Photo ${idx + 1}" class="w-full h-full object-cover">
+        <span class="absolute bottom-0.5 left-0.5 px-1 rounded bg-slate-900/75 text-white text-[9px] font-bold leading-tight">${idx + 1}</span>
+        <button type="button" onclick="removeChatAttachedImage('${item.id}')"
+          class="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-rose-600/90 hover:bg-rose-700 text-white flex items-center justify-center shadow transition cursor-pointer"
+          title="Remove photo">
+          <span class="material-symbols-outlined text-[12px]">close</span>
+        </button>
+      </div>
+    `).join('');
+  }
+}
+
+window.removeChatAttachedImage = function (itemId) {
+  CHAT_ATTACHED_IMAGES = CHAT_ATTACHED_IMAGES.filter(item => String(item.id) !== String(itemId));
+  renderChatAttachedImagesPreview();
+};
+
+function compressAndAttachChatImage(file) {
+  return new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onload = function (e) {
+      const originalDataUrl = e.target.result;
+      const img = new Image();
+      img.onload = function () {
+        const maxDim = 1280;
+        let w = img.width;
+        let h = img.height;
+        if (w > maxDim || h > maxDim) {
+          if (w > h) {
+            h = Math.round((h * maxDim) / w);
+            w = maxDim;
+          } else {
+            w = Math.round((w * maxDim) / h);
+            h = maxDim;
+          }
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, w, h);
+        const compressedDataUrl = canvas.toDataURL('image/jpeg', 0.85);
+
+        const itemId = 'att_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
+        const entry = {
+          id: itemId,
+          dataUrl: compressedDataUrl,
+          serverUrl: null,
+          name: file.name,
+          file: file,
+          uploadPromise: null
+        };
+
+        entry.uploadPromise = new Promise((resUpload) => {
+          try {
+            canvas.toBlob((blob) => {
+              const uploadFile = blob || file;
+              const formData = new FormData();
+              formData.append('image', uploadFile, (file.name || 'image').replace(/\.[^.]+$/, '') + '.jpg');
+              fetch('api.php?action=upload_chat_attachment', {
+                method: 'POST',
+                body: formData
+              })
+                .then(res => res.json())
+                .then(json => {
+                  const u = json?.url || json?.media_url;
+                  if (json && json.status === 'success' && u) {
+                    entry.serverUrl = u;
+                  }
+                  resUpload(entry.serverUrl);
+                })
+                .catch(err => {
+                  console.warn('[Chat Image Upload Note]:', err);
+                  resUpload(null);
+                });
+            }, 'image/jpeg', 0.85);
+          } catch (err) {
+            resUpload(null);
+          }
+        });
+
+        CHAT_ATTACHED_IMAGES.push(entry);
+        renderChatAttachedImagesPreview();
+        resolve(entry);
+      };
+      img.onerror = () => resolve(null);
+      img.src = originalDataUrl;
+    };
+    reader.onerror = () => resolve(null);
+    reader.readAsDataURL(file);
+  });
+}
 
 function handleChatImageFileSelected(event) {
   // RBAC Guard: Only users with inbox.create permission can upload images
@@ -14245,89 +14621,44 @@ function handleChatImageFileSelected(event) {
       return;
     }
   }
-  const file = event.target.files && event.target.files[0];
-  if (!file) return;
+  const files = Array.from(event.target.files || []);
+  if (files.length === 0) return;
 
-  if (!file.type.startsWith('image/')) {
-    alert('Please select an image file (JPG, PNG, WebP).');
+  const validImages = files.filter(f => f && f.type && f.type.startsWith('image/'));
+  if (validImages.length === 0) {
+    alert('Please select image files (JPG, PNG, WebP).');
+    event.target.value = '';
     return;
   }
+  if (validImages.length < files.length && typeof showToast === 'function') {
+    showToast('Skipped Non-Images', 'Only image files (JPG, PNG, WebP) were attached.', 'warning', 'amber');
+  }
 
-  const reader = new FileReader();
-  reader.onload = function (e) {
-    const originalDataUrl = e.target.result;
-    const img = new Image();
-    img.onload = function () {
-      const maxDim = 1280;
-      let w = img.width;
-      let h = img.height;
-      if (w > maxDim || h > maxDim) {
-        if (w > h) {
-          h = Math.round((h * maxDim) / w);
-          w = maxDim;
-        } else {
-          w = Math.round((w * maxDim) / h);
-          h = maxDim;
-        }
-      }
-      const canvas = document.createElement('canvas');
-      canvas.width = w;
-      canvas.height = h;
-      const ctx = canvas.getContext('2d');
-      ctx.drawImage(img, 0, 0, w, h);
-      const compressedDataUrl = canvas.toDataURL('image/jpeg', 0.85);
+  // Cap single batch to 30 photos for browser/WhatsApp stability
+  const MAX_PHOTOS_BATCH = 30;
+  const remainingSlots = Math.max(0, MAX_PHOTOS_BATCH - CHAT_ATTACHED_IMAGES.length);
+  const toAttach = validImages.slice(0, remainingSlots);
+  if (validImages.length > remainingSlots && typeof showToast === 'function') {
+    showToast('Photo Limit', `Maximum ${MAX_PHOTOS_BATCH} photos per album.`, 'warning', 'amber');
+  }
 
-      CHAT_ATTACHED_IMAGE_DATA = {
-        dataUrl: compressedDataUrl,
-        serverUrl: null,
-        name: file.name,
-        file: file
-      };
-
-      const strip = document.getElementById('chat-attached-image-preview');
-      const thumb = document.getElementById('chat-attached-thumb');
-      const nameEl = document.getElementById('chat-attached-filename');
-      if (strip && thumb && nameEl) {
-        thumb.src = compressedDataUrl;
-        nameEl.innerText = file.name;
-        strip.classList.remove('hidden');
-      }
-      const input = document.getElementById('chat-input-text');
-      if (input) input.focus();
-
-      // High-speed compressed upload for instant serverUrl resolution
-      try {
-        canvas.toBlob((blob) => {
-          const uploadFile = blob || file;
-          const formData = new FormData();
-          formData.append('image', uploadFile, (file.name || 'image').replace(/\.[^.]+$/, '') + '.jpg');
-          fetch('api.php?action=upload_chat_attachment', {
-            method: 'POST',
-            body: formData
-          })
-            .then(res => res.json())
-            .then(json => {
-              const u = json?.url || json?.media_url;
-              if (json && json.status === 'success' && u && CHAT_ATTACHED_IMAGE_DATA) {
-                CHAT_ATTACHED_IMAGE_DATA.serverUrl = u;
-              }
-            })
-            .catch(err => console.warn('[Chat Image Upload Note]:', err));
-        }, 'image/jpeg', 0.85);
-      } catch (e) { }
-    };
-    img.src = originalDataUrl;
-  };
-  reader.readAsDataURL(file);
+  event.target.value = '';
+  Promise.all(toAttach.map(f => compressAndAttachChatImage(f))).then(() => {
+    const input = document.getElementById('chat-input-text');
+    if (input) input.focus();
+  });
 }
 
 function clearChatAttachedImage() {
+  CHAT_ATTACHED_IMAGES = [];
   CHAT_ATTACHED_IMAGE_DATA = null;
   const fileInput = document.getElementById('chat-image-file-input');
   if (fileInput) fileInput.value = '';
 
   const strip = document.getElementById('chat-attached-image-preview');
   if (strip) strip.classList.add('hidden');
+  const thumbsList = document.getElementById('chat-attached-thumbs-list');
+  if (thumbsList) thumbsList.innerHTML = '';
 }
 
 // =========================================================================
@@ -14439,14 +14770,15 @@ async function handleSendMessage(event) {
   const input = document.getElementById('chat-input-text');
   const rawText = input.value.trim();
 
-  // Allow sending if there is text OR an attached image OR an active voice recording
+  // Allow sending if there is text OR attached image(s) OR an active voice recording
   const hasVoiceRecording = Boolean(typeof _voiceCurrentBlob !== 'undefined' && _voiceCurrentBlob) ||
     Boolean(typeof _voiceUploadedAudioUrl !== 'undefined' && _voiceUploadedAudioUrl) ||
     Boolean(document.getElementById('voice-recording-preview') && !document.getElementById('voice-recording-preview').classList.contains('hidden'));
+  const hasAttachedImages = CHAT_ATTACHED_IMAGES.length > 0 || Boolean(CHAT_ATTACHED_IMAGE_DATA);
 
-  if (!rawText && !CHAT_ATTACHED_IMAGE_DATA && !hasVoiceRecording) return;
+  if (!rawText && !hasAttachedImages && !hasVoiceRecording) return;
 
-  if (!rawText && !CHAT_ATTACHED_IMAGE_DATA && hasVoiceRecording) {
+  if (!rawText && !hasAttachedImages && hasVoiceRecording) {
     if (typeof _isVoiceSending !== 'undefined' && _isVoiceSending) return;
     if (typeof window.dispatchTranslatedVoice === 'function') {
       window.dispatchTranslatedVoice('original');
@@ -14461,8 +14793,21 @@ async function handleSendMessage(event) {
     CRM_STATE.conversations[ACTIVE_CUSTOMER_ID] = [];
   }
 
-  const attachedMedia = CHAT_ATTACHED_IMAGE_DATA ? (CHAT_ATTACHED_IMAGE_DATA.serverUrl || CHAT_ATTACHED_IMAGE_DATA.dataUrl) : null;
-  const attachedBase64 = CHAT_ATTACHED_IMAGE_DATA ? CHAT_ATTACHED_IMAGE_DATA.dataUrl : null;
+  // Snapshot attached photos and wait briefly for background uploads to finish so serverUrls are ready
+  const pendingPhotos = CHAT_ATTACHED_IMAGES.length > 0
+    ? [...CHAT_ATTACHED_IMAGES]
+    : (CHAT_ATTACHED_IMAGE_DATA ? [CHAT_ATTACHED_IMAGE_DATA] : []);
+
+  if (pendingPhotos.length > 0) {
+    const uploadPromises = pendingPhotos.map(p => p && p.uploadPromise ? Promise.race([p.uploadPromise, new Promise(r => setTimeout(r, 2500))]) : Promise.resolve());
+    await Promise.allSettled(uploadPromises);
+  }
+
+  const attachedMediaList = pendingPhotos.map(p => p.serverUrl || p.dataUrl).filter(Boolean);
+  const attachedBase64List = pendingPhotos.map(p => p.dataUrl).filter(Boolean);
+  const isMultiPhoto = attachedMediaList.length > 1;
+  const attachedMedia = isMultiPhoto ? JSON.stringify(attachedMediaList) : (attachedMediaList[0] || null);
+  const attachedBase64 = attachedBase64List[0] || null;
 
   // Translate text if outbound Send As language is selected
   let textToSend = rawText;
@@ -14480,7 +14825,9 @@ async function handleSendMessage(event) {
   if (prev) { prev.style.display = 'none'; prev.textContent = ''; }
 
   // Format outbound text with company Brand Name header
-  const formattedText = textToSend ? formatOutboundBrandMessage(textToSend) : `[Photo from ${getBrandName()}]`;
+  const formattedText = textToSend
+    ? formatOutboundBrandMessage(textToSend)
+    : (isMultiPhoto ? `[Photo Album (${attachedMediaList.length} photos)]` : `[Photo from ${getBrandName()}]`);
 
   const nowMs = Date.now();
   const timeStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -14495,7 +14842,9 @@ async function handleSendMessage(event) {
     timestamp_epoch: Math.floor(nowMs / 1000),
     status: 'SENDING',
     media_type: attachedMedia ? 'image' : null,
-    media_url: attachedMedia
+    media_url: attachedMedia,
+    media_urls: isMultiPhoto ? attachedMediaList : undefined,
+    _mediaDataList: isMultiPhoto ? attachedBase64List : undefined
   };
 
   CRM_STATE.conversations[ACTIVE_CUSTOMER_ID].push(newMsg);
@@ -14510,7 +14859,9 @@ async function handleSendMessage(event) {
   // Update query last message & status to REPLIED (skip status mutation if sharing payment request so status remains still same)
   const query = CRM_STATE.queries.find(q => q.customerId === ACTIVE_CUSTOMER_ID);
   if (query) {
-    query.lastMessage = attachedMedia ? `Staff: [Photo] "${rawText.substring(0, 30)}"` : `Staff: "${rawText.substring(0, 40)}..."`;
+    query.lastMessage = attachedMedia
+      ? (isMultiPhoto ? `Staff: [${attachedMediaList.length} Photos] "${rawText.substring(0, 25)}"` : `Staff: [Photo] "${rawText.substring(0, 30)}"`)
+      : `Staff: "${rawText.substring(0, 40)}..."`;
     query.lastTimeEpoch = nowMs;
     query.createdAt = timeStr;
     if (!window.__IS_SHARING_PAYMENT) {
@@ -14595,7 +14946,9 @@ async function handleSendMessage(event) {
     false,
     attachedMedia,
     customer.id,
-    attachedBase64
+    attachedBase64,
+    isMultiPhoto ? attachedMediaList : null,
+    isMultiPhoto ? attachedBase64List : null
   );
 }
 
@@ -41724,8 +42077,11 @@ async function syncCustomerMessagesFromDB(customerId) {
       existing.forEach(m => {
         if (!m) return;
         if (m.id) msgMap.set(String(m.id), m);
-        const timeKey = `${m.sender}_${m.time}_${(m.text || '').slice(0, 25)}`;
-        msgMap.set(timeKey, m);
+        const isMediaItem = Boolean(m.type === 'image' || m.media_type === 'image' || m.type === 'audio' || m.media_type === 'audio' || m.media_url);
+        if (!isMediaItem) {
+          const timeKey = `${m.sender}_${m.time}_${(m.text || '').slice(0, 25)}`;
+          msgMap.set(timeKey, m);
+        }
         if (m.media_url && typeof m.media_url === 'string' && m.media_url.length > 15) {
           msgMap.set('med_' + m.media_url.slice(-35), m);
         }
@@ -41734,11 +42090,12 @@ async function syncCustomerMessagesFromDB(customerId) {
       let changed = false;
       data.messages.forEach(dbMsg => {
         const keyById = String(dbMsg.id);
-        const keyByTime = `${dbMsg.sender}_${dbMsg.time}_${(dbMsg.text || '').slice(0, 25)}`;
+        const isDbMedia = Boolean(dbMsg.type === 'image' || dbMsg.media_type === 'image' || dbMsg.type === 'audio' || dbMsg.media_type === 'audio' || dbMsg.media_url);
+        const keyByTime = !isDbMedia ? `${dbMsg.sender}_${dbMsg.time}_${(dbMsg.text || '').slice(0, 25)}` : null;
         const medKey = (dbMsg.media_url && typeof dbMsg.media_url === 'string' && dbMsg.media_url.length > 15) ? ('med_' + dbMsg.media_url.slice(-35)) : null;
 
-        let target = msgMap.get(keyById) || msgMap.get(keyByTime) || (medKey ? msgMap.get(medKey) : null);
-        if (!target) {
+        let target = msgMap.get(keyById) || (keyByTime ? msgMap.get(keyByTime) : null) || (medKey ? msgMap.get(medKey) : null);
+        if (!target && !isDbMedia) {
           target = existing.find(m =>
             m.sender === dbMsg.sender &&
             m.time === dbMsg.time &&
@@ -41753,6 +42110,12 @@ async function syncCustomerMessagesFromDB(customerId) {
           if (typeof dbMsg.isBot !== 'undefined') target.isBot = dbMsg.isBot;
           if (dbMsg.account_id && !target.account_id) target.account_id = dbMsg.account_id;
           if (dbMsg.timestamp_epoch && !target.timestamp) target.timestamp = dbMsg.timestamp_epoch * 1000;
+          if (Array.isArray(dbMsg.media_urls) && dbMsg.media_urls.length > 1) {
+            target.media_urls = dbMsg.media_urls;
+            target.media_url = dbMsg.media_url || JSON.stringify(dbMsg.media_urls);
+          } else if (dbMsg.media_url && (!target.media_url || String(target.media_url).startsWith('data:'))) {
+            target.media_url = dbMsg.media_url;
+          }
           if (dbMsg.type === 'audio' || dbMsg.media_type === 'audio') {
             target.type = 'audio';
             target.media_type = 'audio';
@@ -41763,7 +42126,8 @@ async function syncCustomerMessagesFromDB(customerId) {
         } else {
           existing.push(dbMsg);
           msgMap.set(keyById, dbMsg);
-          msgMap.set(keyByTime, dbMsg);
+          if (keyByTime) msgMap.set(keyByTime, dbMsg);
+          if (medKey) msgMap.set(medKey, dbMsg);
           changed = true;
         }
       });
@@ -41775,7 +42139,10 @@ async function syncCustomerMessagesFromDB(customerId) {
       existing.forEach(m => {
         if (!m) return;
         const mId = m.id ? String(m.id) : null;
-        const fp = `${m.sender}_${m.time}_${(m.text || '').slice(0, 25)}_${(m.media_url || '').slice(-25)}`;
+        const isImgItem = m.type === 'image' || m.media_type === 'image';
+        const fp = (isImgItem && !m.media_url && mId)
+          ? `${m.sender}_img_${mId}`
+          : `${m.sender}_${m.time}_${(m.text || '').slice(0, 25)}_${(m.media_url || '').slice(-30)}`;
         if (mId && seenIds.has(mId)) return;
         if (seenFp.has(fp)) return;
         if (mId) seenIds.add(mId);
@@ -44377,12 +44744,16 @@ window.openBulkForwardModal = function () {
   const allMessages = (CRM_STATE && CRM_STATE.messages) ? CRM_STATE.messages : [];
   const activeConv = (CRM_STATE && CRM_STATE.conversations && typeof ACTIVE_CUSTOMER_ID !== 'undefined' && ACTIVE_CUSTOMER_ID && CRM_STATE.conversations[ACTIVE_CUSTOMER_ID]) || [];
 
-  // Preserve natural top-to-bottom chat order for multiple forwarded messages
+  // Preserve natural top-to-bottom chat order for multiple forwarded messages (expanding grouped album IDs)
   const orderedMsgIds = [];
   document.querySelectorAll('.chat-message-row').forEach(row => {
     const mId = row.getAttribute('data-msg-id');
     if (mId && (window.SELECTED_CHAT_MESSAGES.has(mId) || window.SELECTED_CHAT_MESSAGES.has(String(mId)))) {
-      orderedMsgIds.push(mId);
+      const allIdsAttr = row.getAttribute('data-all-msg-ids');
+      const idsToAdd = allIdsAttr ? allIdsAttr.split(',').map(s => s.trim()).filter(Boolean) : [mId];
+      idsToAdd.forEach(gid => {
+        if (!orderedMsgIds.includes(gid)) orderedMsgIds.push(gid);
+      });
     }
   });
   window.SELECTED_CHAT_MESSAGES.forEach(mId => {
@@ -44447,13 +44818,26 @@ window.openBulkForwardModal = function () {
       t = '[Forwarded Message]';
     }
 
-    items.push({
-      id: sId,
-      text: t,
-      media_url: mediaUrl,
-      type: msgType || (mediaUrl ? 'image' : 'text')
-    });
-    texts.push(t || (mediaUrl ? '[Photo Attachment]' : ''));
+    const albumUrls = parseMessageMediaUrls(found || mediaUrl);
+    if (albumUrls.length > 1) {
+      albumUrls.forEach((u, uIdx) => {
+        items.push({
+          id: `${sId}_${uIdx}`,
+          text: uIdx === 0 ? t : '',
+          media_url: u,
+          type: 'image'
+        });
+      });
+      texts.push(t || `[Photo Album (${albumUrls.length} photos)]`);
+    } else {
+      items.push({
+        id: sId,
+        text: t,
+        media_url: mediaUrl,
+        type: msgType || (mediaUrl ? 'image' : 'text')
+      });
+      texts.push(t || (mediaUrl ? '[Photo Attachment]' : ''));
+    }
   });
 
   if (items.length === 0) {

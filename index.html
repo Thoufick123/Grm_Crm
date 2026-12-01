@@ -1944,24 +1944,34 @@
 
             <!-- Message Input Bar with Photo Upload Support -->
             <div id="chat-input-bar-container" class="p-2 sm:p-3 bg-white border-t border-slate-200 shrink-0 min-w-0 sticky bottom-0 z-30">
-              <!-- Attached Image Preview Strip in 1:1 Chat -->
+              <!-- Attached Image(s) Preview Strip in 1:1 Chat (Supports Single & Multi-Photo Album) -->
               <div id="chat-attached-image-preview"
-                class="hidden mb-2 p-2 bg-emerald-50 border border-emerald-200 rounded-xl flex items-center justify-between gap-2 shadow-2xs">
-                <div class="flex items-center gap-2 min-w-0">
-                  <div
-                    class="w-10 h-10 rounded-lg overflow-hidden bg-slate-200 shrink-0 border border-emerald-300 shadow-2xs">
-                    <img id="chat-attached-thumb" src="" alt="Attached Image" class="w-full h-full object-cover">
+                class="hidden mb-2 p-2 bg-emerald-50 border border-emerald-200 rounded-xl shadow-2xs space-y-2">
+                <div class="flex items-center justify-between gap-2">
+                  <div class="flex items-center gap-2 min-w-0">
+                    <span class="material-symbols-outlined text-[16px] text-emerald-700 shrink-0">photo_library</span>
+                    <p id="chat-attached-filename" class="text-xs font-bold text-slate-800 truncate">1 photo ready to send</p>
+                    <span id="chat-attached-count-badge" class="px-1.5 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-extrabold shrink-0">1</span>
                   </div>
-                  <div class="min-w-0">
-                    <p id="chat-attached-filename" class="text-xs font-bold text-slate-800 truncate">photo.jpg</p>
-                    <p class="text-[10px] text-emerald-700 font-medium">Ready to send with message</p>
+                  <div class="flex items-center gap-1.5 shrink-0">
+                    <button type="button" onclick="document.getElementById('chat-image-file-input').click()"
+                      class="px-2 py-1 text-[11px] font-bold text-emerald-800 bg-white hover:bg-emerald-100 border border-emerald-300 rounded-lg transition flex items-center gap-1 cursor-pointer"
+                      title="Add more photos">
+                      <span class="material-symbols-outlined text-[14px]">add</span>
+                      <span>Add More</span>
+                    </button>
+                    <button type="button" onclick="clearChatAttachedImage()"
+                      class="px-2 py-1 text-[11px] font-bold text-slate-500 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition cursor-pointer"
+                      title="Remove all attachments">
+                      Clear
+                    </button>
                   </div>
                 </div>
-                <button type="button" onclick="clearChatAttachedImage()"
-                  class="p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition"
-                  title="Remove attachment">
-                  <span class="material-symbols-outlined text-[18px]">close</span>
-                </button>
+                <div id="chat-attached-thumbs-list" class="flex items-center gap-2 overflow-x-auto pb-1">
+                  <div class="w-12 h-12 rounded-lg overflow-hidden bg-slate-200 shrink-0 border border-emerald-300 shadow-2xs">
+                    <img id="chat-attached-thumb" src="" alt="Attached Image" class="w-full h-full object-cover">
+                  </div>
+                </div>
               </div>
 
               <!-- Voice Record Panel -->
@@ -2139,13 +2149,13 @@
                   <span class="text-[11px] font-bold whitespace-nowrap">Request</span>
                 </button>
 
-                <!-- Hidden file input for 1:1 chat photo upload -->
-                <input type="file" id="chat-image-file-input" accept="image/*" class="hidden"
+                <!-- Hidden file input for 1:1 chat multi-photo upload -->
+                <input type="file" id="chat-image-file-input" accept="image/*" multiple class="hidden"
                   onchange="handleChatImageFileSelected(event)">
                 <button type="button" id="btn-chat-photo-upload"
                   onclick="document.getElementById('chat-image-file-input').click()"
                   class="p-1.5 sm:p-2 bg-slate-100 hover:bg-emerald-50 text-slate-600 hover:text-emerald-700 border border-slate-200 hover:border-emerald-300 rounded-xl transition shrink-0 flex items-center justify-center shadow-2xs cursor-pointer"
-                  title="Upload &amp; Send Photo">
+                  title="Upload &amp; Send Photo(s) — Select multiple photos">
                   <span class="material-symbols-outlined text-[18px] sm:text-[19px]">add_photo_alternate</span>
                 </button>
 
@@ -10479,10 +10489,22 @@
 
     <!-- Center Interactive Image Canvas -->
     <div
-      class="flex-1 w-full flex items-center justify-center overflow-auto p-2 my-2 cursor-grab active:cursor-grabbing"
+      class="relative flex-1 w-full flex items-center justify-center overflow-auto p-2 my-2 cursor-grab active:cursor-grabbing"
       onclick="if(event.target === this) closeImageLightbox()">
+      <button type="button" id="lightbox-prev-btn" onclick="event.stopPropagation(); navigateLightboxAlbum(-1)"
+        class="hidden absolute left-3 sm:left-6 z-20 w-10 h-10 rounded-full bg-slate-900/80 hover:bg-emerald-600 text-white border border-white/20 flex items-center justify-center shadow-xl transition cursor-pointer"
+        title="Previous Photo (Left Arrow)">
+        <span class="material-symbols-outlined text-[24px]">chevron_left</span>
+      </button>
       <img id="lightbox-img" src="" alt="Customer Image"
         class="max-h-[82vh] max-w-[94vw] object-contain rounded-2xl shadow-2xl transition-transform duration-150 border border-slate-700/50">
+      <button type="button" id="lightbox-next-btn" onclick="event.stopPropagation(); navigateLightboxAlbum(1)"
+        class="hidden absolute right-3 sm:right-6 z-20 w-10 h-10 rounded-full bg-slate-900/80 hover:bg-emerald-600 text-white border border-white/20 flex items-center justify-center shadow-xl transition cursor-pointer"
+        title="Next Photo (Right Arrow)">
+        <span class="material-symbols-outlined text-[24px]">chevron_right</span>
+      </button>
+      <span id="lightbox-album-counter"
+        class="hidden absolute bottom-3 left-1/2 -translate-x-1/2 px-3 py-1 rounded-full bg-slate-900/85 text-white text-xs font-bold border border-white/20 shadow-lg">1 / 1</span>
     </div>
 
     <!-- Bottom Hint -->
