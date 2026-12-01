@@ -9366,7 +9366,7 @@ function renderChatMessages() {
     const qMsgId = msg.quoted_message_id || (msg.quoted_message_data && msg.quoted_message_data.stanzaId) || null;
     const qData = msg.quoted_message_data || null;
     if (qMsgId || qData) {
-      const origMsg = qMsgId ? mergedList.find(m => m && (String(m.id) === String(qMsgId) || String(m.message_uid) === String(qMsgId))) : null;
+      const origMsg = qMsgId ? rawMessages.find(m => m && (String(m.id) === String(qMsgId) || String(m.message_uid) === String(qMsgId))) : null;
       const origUrls = origMsg ? parseMessageMediaUrls(origMsg) : [];
       const origImgUrl = origUrls.length > 0 ? resolveAppMediaUrl(origUrls[0]) : null;
       const qType = (qData && qData.type) || (origMsg && (origMsg.type || origMsg.media_type)) || 'text';
