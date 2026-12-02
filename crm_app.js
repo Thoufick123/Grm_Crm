@@ -8659,9 +8659,14 @@ function toggleRightPanel(forceState = null, isUserAction = false) {
       panel.style.display = '';
       panel.classList.remove('hidden');
       panel.classList.add('flex');
-      const savedWidth = localStorage.getItem('GRM_INBOX_RIGHT_WIDTH') || '320';
-      panel.style.width = Math.min(340, parseInt(savedWidth)) + 'px';
-      panel.style.minWidth = Math.min(340, parseInt(savedWidth)) + 'px';
+      if (typeof window !== 'undefined' && window.innerWidth < 768) {
+        panel.style.width = '100%';
+        panel.style.minWidth = '100%';
+      } else {
+        const savedWidth = localStorage.getItem('GRM_INBOX_RIGHT_WIDTH') || '320';
+        panel.style.width = Math.min(340, parseInt(savedWidth)) + 'px';
+        panel.style.minWidth = Math.min(340, parseInt(savedWidth)) + 'px';
+      }
       if (resizer) resizer.style.display = '';
     } else {
       panel.style.display = 'none';
