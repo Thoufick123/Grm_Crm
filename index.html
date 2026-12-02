@@ -1054,20 +1054,23 @@
         flex: 1 1 0% !important;
         min-height: 0 !important;
         overflow-y: auto !important;
+        padding-bottom: 140px !important;
         -webkit-overflow-scrolling: touch;
       }
 
       #chat-input-bar-container {
-        position: relative !important;
+        position: fixed !important;
         bottom: 0 !important;
-        z-index: 45 !important;
+        left: 0 !important;
+        right: 0 !important;
+        z-index: 60 !important;
         background-color: #ffffff !important;
         border-top: 1px solid #e2e8f0 !important;
         padding-top: 6px !important;
         padding-bottom: max(6px, env(safe-area-inset-bottom)) !important;
         padding-left: 6px !important;
         padding-right: 6px !important;
-        box-shadow: 0 -2px 10px rgba(0, 0, 0, 0.05) !important;
+        box-shadow: 0 -2px 10px rgba(0, 0, 0, 0.08) !important;
         flex-shrink: 0 !important;
       }
 
