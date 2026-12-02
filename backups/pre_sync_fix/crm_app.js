@@ -26382,7 +26382,7 @@ function openAddProductModal() {
     return;
   }
   const title = document.getElementById('modal-product-title');
-  if (title) title.innerText = 'Add New Garment Product (Catalog Flow)';
+  if (title) title.innerText = 'Add New Garment Product';
 
   const icon = document.getElementById('modal-product-icon');
   if (icon) icon.innerText = 'shopping_bag';
@@ -46675,7 +46675,7 @@ async function renderBulkAssignList() {
           <div class="flex flex-col items-center justify-center gap-2">
             <span class="material-symbols-outlined text-[36px] text-slate-300">layers_clear</span>
             <p class="font-bold text-sm text-slate-600">No bulk assignment batches found</p>
-            <p class="text-xs text-slate-400">Click "+ Add Bulk Assignment" to distribute incoming leads to your staff.</p>
+            <p class="text-xs text-slate-400">Click " Add Bulk Assignment" to distribute incoming leads to your staff.</p>
           </div>
         </td>
       </tr>

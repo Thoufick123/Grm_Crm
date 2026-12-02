@@ -2371,7 +2371,7 @@ function initSocketIO() {
 
   try {
     const bridgeUrl = getBridgeBaseUrl();
-    if (SOCKET_IO && SOCKET_IO_BRIDGE_URL === bridgeUrl && SOCKET_IO.connected) return;
+    if (SOCKET_IO && SOCKET_IO_BRIDGE_URL === bridgeUrl && (SOCKET_IO.connected || SOCKET_IO.active)) return;
 
     if (SOCKET_IO) {
       SOCKET_IO.removeAllListeners();
@@ -3591,6 +3591,9 @@ function initSSEStream() {
   const currentStream = window.CRM_SSE_INSTANCE;
   if (currentStream && currentStream.readyState !== EventSource.CLOSED) {
     return true;
+  }
+  if (currentStream && currentStream.readyState !== EventSource.CLOSED) {
+    return;
   }
   if (currentStream) {
     try {
@@ -6384,7 +6387,7 @@ function updatePageHeaderTitle() {
     },
     'bulk-assign': {
       title: t('header.title.bulk_assign', 'Bulk WhatsApp Inquiry Assignment Hub'),
-      sub: t('header.sub.bulk_assign', 'Mass lead distribution & real-time conversion-to-order tracking')
+      sub: ''
     },
     enquiries: {
       title: t('header.title.enquiries', 'Customer Enquiries & Staff Assignment Hub'),
@@ -14620,7 +14623,7 @@ function formatOutboundBrandMessage(text) {
   // Don't format if already formatted with brand header
   if (text.includes('Order Desk') || text.includes(brandName)) return text;
 
-  return `🛍️ *${brandName}* • Order Desk\n━━━━━━━━━━━━━━━━━━━━\n${text}`;
+  return text;
 }
 
 // 1:1 Live Chat Multi-Photo Attachment Controller
@@ -16863,6 +16866,8 @@ function getModalStockSharingOptions() {
 }
 
 function onModalShareOptionChange() {
+  clearModalShareAttributeFilters(false);
+  renderModalShareAttributeFilters();
   renderModalProductList();
   const previewBox = document.getElementById('modal-catalog-preview-box');
   if (previewBox && !previewBox.classList.contains('hidden')) {
@@ -16915,7 +16920,9 @@ function openProductSearchModal() {
             CRM_STATE.products = res.products;
           }
           populateModalShareCategoryFilters();
-          renderModalProductList();
+          clearModalShareAttributeFilters(false);
+  renderModalShareAttributeFilters();
+  renderModalProductList();
         }
       })
       .catch(() => {});
@@ -16931,13 +16938,17 @@ function openProductSearchModal() {
     }
   }
 
-  // Clear any previous multi-selection
+  // Clear any previous multi-selection & attribute filters
   MODAL_SHARE_SELECTED_PRODUCT_IDS.clear();
+  if (typeof clearModalShareAttributeFilters === 'function') clearModalShareAttributeFilters(false);
 
   // 2. Populate Categories and Subcategories
   populateModalShareCategoryFilters();
+  if (typeof renderModalShareAttributeFilters === 'function') renderModalShareAttributeFilters();
 
   // 3. Render Product List
+  clearModalShareAttributeFilters(false);
+  renderModalShareAttributeFilters();
   renderModalProductList();
 
   // 4. Reset catalog format preview
@@ -17053,6 +17064,8 @@ function onModalShareCategoryChange() {
     subcatSelect.value = 'ALL';
   }
 
+  clearModalShareAttributeFilters(false);
+  renderModalShareAttributeFilters();
   renderModalProductList();
 
   // Automatically refresh preview message content if preview box is currently visible
@@ -17063,20 +17076,113 @@ function onModalShareCategoryChange() {
 }
 
 function onModalShareSubcategoryChange() {
+  clearModalShareAttributeFilters(false);
+  renderModalShareAttributeFilters();
   renderModalProductList();
+}
 
-  // Automatically refresh preview message content if preview box is currently visible
-  const previewBox = document.getElementById('modal-catalog-preview-box');
-  if (previewBox && !previewBox.classList.contains('hidden')) {
-    setCatalogPreviewFormat('auto');
+const MODAL_SHARE_ATTR_FILTERS = {
+  size: new Set(),
+  color: new Set(),
+  fabric: new Set()
+};
+
+function clearModalShareAttributeFilters(shouldRender = true) {
+  MODAL_SHARE_ATTR_FILTERS.size.clear();
+  MODAL_SHARE_ATTR_FILTERS.color.clear();
+  MODAL_SHARE_ATTR_FILTERS.fabric.clear();
+  if (shouldRender) {
+    renderModalShareAttributeFilters();
+    renderModalProductList();
   }
 }
+window.clearModalShareAttributeFilters = clearModalShareAttributeFilters;
+
+function toggleModalShareAttrFilter(attrType, value) {
+  const set = MODAL_SHARE_ATTR_FILTERS[attrType];
+  if (!set) return;
+  if (set.has(value)) set.delete(value);
+  else set.add(value);
+  renderModalShareAttributeFilters();
+  renderModalProductList();
+}
+window.toggleModalShareAttrFilter = toggleModalShareAttrFilter;
+
+function renderModalShareAttributeFilters() {
+  const box = document.getElementById('modal-share-attributes-box');
+  const listEl = document.getElementById('modal-share-attributes-list');
+  if (!box || !listEl) return;
+
+  const catSelect = document.getElementById('modal-share-category-filter');
+  const subcatSelect = document.getElementById('modal-share-subcategory-filter');
+  const selectedCat = catSelect ? catSelect.value : 'ALL';
+  const selectedSub = subcatSelect ? subcatSelect.value : 'ALL';
+
+  if (selectedCat === 'ALL' && selectedSub === 'ALL') {
+    box.classList.add('hidden');
+    listEl.innerHTML = '';
+    return;
+  }
+
+  const prods = (Array.isArray(CRM_STATE.products) && CRM_STATE.products.length > 0)
+    ? CRM_STATE.products
+    : (typeof getDefaultCatalogProducts === 'function' ? getDefaultCatalogProducts() : []);
+
+  const catLower = selectedCat.trim().toLowerCase();
+  const subLower = selectedSub.trim().toLowerCase();
+
+  const sizes = new Set();
+  const colors = new Set();
+  const fabrics = new Set();
+
+  prods.forEach(p => {
+    if (!p) return;
+    const pCat = (p.category || '').toString().trim().toLowerCase();
+    const pSub = (p.subcategory || '').toString().trim().toLowerCase();
+    if (selectedCat !== 'ALL' && pCat !== catLower) return;
+    if (selectedSub !== 'ALL' && pSub !== subLower) return;
+
+    if (p.size && String(p.size).trim()) sizes.add(String(p.size).trim());
+    if (p.color && String(p.color).trim()) colors.add(String(p.color).trim());
+    if (p.fabric && String(p.fabric).trim()) fabrics.add(String(p.fabric).trim());
+  });
+
+  const groups = [
+    { key: 'size', label: 'Size', values: Array.from(sizes) },
+    { key: 'color', label: 'Color', values: Array.from(colors) },
+    { key: 'fabric', label: 'Fabric', values: Array.from(fabrics) }
+  ].filter(g => g.values.length > 0);
+
+  if (groups.length === 0) {
+    box.classList.add('hidden');
+    listEl.innerHTML = '';
+    return;
+  }
+
+  box.classList.remove('hidden');
+  listEl.innerHTML = groups.map(g => `
+    <div class="flex flex-wrap items-center gap-1.5">
+      <span class="text-[10px] font-bold text-slate-500 min-w-[44px]">${g.label}:</span>
+      ${g.values.map(val => {
+        const isActive = MODAL_SHARE_ATTR_FILTERS[g.key].has(val);
+        const safeVal = val.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+        return `<button type="button" onclick="toggleModalShareAttrFilter('${g.key}', '${safeVal}')"
+          class="px-2 py-0.5 rounded-full text-[10px] font-bold border transition cursor-pointer ${isActive
+            ? 'bg-teal-600 text-white border-teal-700 shadow-2xs'
+            : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-teal-50 hover:border-teal-300'}">${escapeHtml(val)}</button>`;
+      }).join('')}
+    </div>
+  `).join('');
+}
+window.renderModalShareAttributeFilters = renderModalShareAttributeFilters;
 
 function clearModalShareSearch() {
   const searchInput = document.getElementById('modal-catalog-search');
   if (searchInput) searchInput.value = '';
   const clearBtn = document.getElementById('btn-clear-modal-search');
   if (clearBtn) clearBtn.classList.add('hidden');
+  clearModalShareAttributeFilters(false);
+  renderModalShareAttributeFilters();
   renderModalProductList();
 }
 
@@ -17243,12 +17349,16 @@ function toggleSelectAllModalProducts(isChecked) {
     }
   });
 
+  clearModalShareAttributeFilters(false);
+  renderModalShareAttributeFilters();
   renderModalProductList();
   updateModalShareSelectionUI();
 }
 
 function clearModalProductSelection() {
   MODAL_SHARE_SELECTED_PRODUCT_IDS.clear();
+  clearModalShareAttributeFilters(false);
+  renderModalShareAttributeFilters();
   renderModalProductList();
   updateModalShareSelectionUI();
 }
@@ -17356,6 +17466,12 @@ function renderModalProductList(query) {
     // 3. Sub Category Filter
     const pSubLower = (p.subcategory || '').toString().trim().toLowerCase();
     const matchSub = selectedSub === 'ALL' || pSubLower === subLower;
+
+    // 4. Multi-Select Attribute Filters
+    const matchSize = MODAL_SHARE_ATTR_FILTERS.size.size === 0 || MODAL_SHARE_ATTR_FILTERS.size.has(String(p.size || '').trim());
+    const matchColor = MODAL_SHARE_ATTR_FILTERS.color.size === 0 || MODAL_SHARE_ATTR_FILTERS.color.has(String(p.color || '').trim());
+    const matchFabric = MODAL_SHARE_ATTR_FILTERS.fabric.size === 0 || MODAL_SHARE_ATTR_FILTERS.fabric.has(String(p.fabric || '').trim());
+    if (!matchSize || !matchColor || !matchFabric) return false;
 
     // 4. Stock Availability Filter
     const physical = parseInt(p.physicalStock ?? p.physical_stock) || 0;
@@ -23697,8 +23813,8 @@ function openProductVariantsModal(groupKey) {
   const footerEl = document.getElementById('modal-variants-footer-info');
 
   if (titleEl) titleEl.innerText = `${group.name} (${group.variants.length} Variants)`;
-  if (subEl) subEl.innerText = `${group.category || 'Garments'}${group.subcategory ? ' › ' + group.subcategory : ''} • Parent SKU: ${group.sku} • Total Stock: ${group.physicalStock} units`;
-  if (footerEl) footerEl.innerHTML = `Showing <b>${group.variants.length}</b> individual variant combinations &bull; <b>${group.physicalStock}</b> total physical stock in warehouse`;
+  if (subEl) subEl.innerText = '';
+  if (footerEl) footerEl.innerHTML = '';
 
   if (container) {
     container.innerHTML = group.variants.map((v, i) => {
@@ -26517,7 +26633,7 @@ function openAddProductModal() {
     return;
   }
   const title = document.getElementById('modal-product-title');
-  if (title) title.innerText = 'Add New Garment Product (Catalog Flow)';
+  if (title) title.innerText = 'Add New Garment Product';
 
   const icon = document.getElementById('modal-product-icon');
   if (icon) icon.innerText = 'shopping_bag';
@@ -46810,7 +46926,7 @@ async function renderBulkAssignList() {
           <div class="flex flex-col items-center justify-center gap-2">
             <span class="material-symbols-outlined text-[36px] text-slate-300">layers_clear</span>
             <p class="font-bold text-sm text-slate-600">No bulk assignment batches found</p>
-            <p class="text-xs text-slate-400">Click "+ Add Bulk Assignment" to distribute incoming leads to your staff.</p>
+            <p class="text-xs text-slate-400">Click " Add Bulk Assignment" to distribute incoming leads to your staff.</p>
           </div>
         </td>
       </tr>

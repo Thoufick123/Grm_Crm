@@ -3541,6 +3541,13 @@ if ($action === 'get_bulk_price_requests') {
     $codeFilter = trim($_GET['code'] ?? ($_GET['request_code'] ?? ''));
     $limit = (int)($_GET['limit'] ?? 100);
 
+    try {
+        $pdo->query("SELECT 1 FROM `bulk_price_requests` LIMIT 1");
+    } catch (Exception $e) {
+        echo json_encode(["status" => "success", "requests" => []]);
+        exit;
+    }
+
     $sql = "SELECT * FROM `bulk_price_requests` WHERE 1=1";
     $params = [];
 
@@ -10472,6 +10479,20 @@ if ($action === 'get_masking_settings') {
     header('Content-Type: application/json');
     try {
         if (!$pdo) throw new Exception("Database connection unavailable");
+        $pdo->exec("CREATE TABLE IF NOT EXISTS `masking_settings` (
+            `id` INT PRIMARY KEY DEFAULT 1,
+            `call_module_enabled` TINYINT(1) DEFAULT 1,
+            `call_masking_enabled` TINYINT(1) DEFAULT 1,
+            `chat_masking_enabled` TINYINT(1) DEFAULT 1,
+            `call_timeout_seconds` INT DEFAULT 30,
+            `fallback_strategy` VARCHAR(50) DEFAULT 'RETURN_TO_POOL',
+            `virtual_company_number` VARCHAR(30) DEFAULT '+91 97896 60115',
+            `eligible_staff_ids` TEXT,
+            `recording_enabled` TINYINT(1) DEFAULT 1,
+            `simultaneous_ring_limit` INT DEFAULT 5,
+            `updated_by` VARCHAR(100) DEFAULT 'Super Admin',
+            `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
         try {
             $colCheck = $pdo->query("SHOW COLUMNS FROM `masking_settings` LIKE 'call_module_enabled'")->fetch();
             if (!$colCheck) {
@@ -10485,15 +10506,25 @@ if ($action === 'get_masking_settings') {
             $settings = $pdo->query("SELECT * FROM `masking_settings` WHERE `id` = 1")->fetch(PDO::FETCH_ASSOC);
         }
 
-        // Live Call Metrics
+        // Live Call Metrics (safe fallback if call_sessions table is not yet initialized)
         $metrics = [
-            "incoming_calls" => (int)$pdo->query("SELECT COUNT(*) FROM `call_sessions` WHERE `status` = 'RINGING' AND `started_at` >= DATE_SUB(NOW(), INTERVAL 35 SECOND)")->fetchColumn(),
-            "active_calls" => (int)$pdo->query("SELECT COUNT(*) FROM `call_sessions` WHERE `status` IN ('CONNECTED', 'CLAIMED', 'ASSIGNED')")->fetchColumn(),
-            "answered_calls" => (int)$pdo->query("SELECT COUNT(*) FROM `call_sessions` WHERE `status` IN ('CLAIMED', 'CONNECTED', 'COMPLETED')")->fetchColumn(),
-            "completed_calls" => (int)$pdo->query("SELECT COUNT(*) FROM `call_sessions` WHERE `status` = 'COMPLETED'")->fetchColumn(),
-            "missed_calls" => (int)$pdo->query("SELECT COUNT(*) FROM `call_sessions` WHERE `status` IN ('MISSED', 'TIMEOUT', 'REJECTED')")->fetchColumn(),
-            "total_calls" => (int)$pdo->query("SELECT COUNT(*) FROM `call_sessions`")->fetchColumn()
+            "incoming_calls" => 0,
+            "active_calls" => 0,
+            "answered_calls" => 0,
+            "completed_calls" => 0,
+            "missed_calls" => 0,
+            "total_calls" => 0
         ];
+        try {
+            $metrics = [
+                "incoming_calls" => (int)$pdo->query("SELECT COUNT(*) FROM `call_sessions` WHERE `status` = 'RINGING' AND `started_at` >= DATE_SUB(NOW(), INTERVAL 35 SECOND)")->fetchColumn(),
+                "active_calls" => (int)$pdo->query("SELECT COUNT(*) FROM `call_sessions` WHERE `status` IN ('CONNECTED', 'CLAIMED', 'ASSIGNED')")->fetchColumn(),
+                "answered_calls" => (int)$pdo->query("SELECT COUNT(*) FROM `call_sessions` WHERE `status` IN ('CLAIMED', 'CONNECTED', 'COMPLETED')")->fetchColumn(),
+                "completed_calls" => (int)$pdo->query("SELECT COUNT(*) FROM `call_sessions` WHERE `status` = 'COMPLETED'")->fetchColumn(),
+                "missed_calls" => (int)$pdo->query("SELECT COUNT(*) FROM `call_sessions` WHERE `status` IN ('MISSED', 'TIMEOUT', 'REJECTED')")->fetchColumn(),
+                "total_calls" => (int)$pdo->query("SELECT COUNT(*) FROM `call_sessions`")->fetchColumn()
+            ];
+        } catch (Exception $me) {}
 
         // Fetch staff members with availability and eligibility
         $staffStmt = $pdo->query("SELECT `id`, `name`, `role`, `avatar`, `status` FROM `users` WHERE `status` = 'active'");
@@ -10550,6 +10581,20 @@ if ($action === 'save_masking_settings' && $_SERVER['REQUEST_METHOD'] === 'POST'
     $data = json_decode($input, true) ?? [];
     try {
         if (!$pdo) throw new Exception("Database connection unavailable");
+        $pdo->exec("CREATE TABLE IF NOT EXISTS `masking_settings` (
+            `id` INT PRIMARY KEY DEFAULT 1,
+            `call_module_enabled` TINYINT(1) DEFAULT 1,
+            `call_masking_enabled` TINYINT(1) DEFAULT 1,
+            `chat_masking_enabled` TINYINT(1) DEFAULT 1,
+            `call_timeout_seconds` INT DEFAULT 30,
+            `fallback_strategy` VARCHAR(50) DEFAULT 'RETURN_TO_POOL',
+            `virtual_company_number` VARCHAR(30) DEFAULT '+91 97896 60115',
+            `eligible_staff_ids` TEXT,
+            `recording_enabled` TINYINT(1) DEFAULT 1,
+            `simultaneous_ring_limit` INT DEFAULT 5,
+            `updated_by` VARCHAR(100) DEFAULT 'Super Admin',
+            `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
         try {
             $colCheck = $pdo->query("SHOW COLUMNS FROM `masking_settings` LIKE 'call_module_enabled'")->fetch();
             if (!$colCheck) {
@@ -10710,6 +10755,20 @@ if ($action === 'accept_call' && $_SERVER['REQUEST_METHOD'] === 'POST') {
 
     try {
         if (!$pdo) throw new Exception("Database connection unavailable");
+        $pdo->exec("CREATE TABLE IF NOT EXISTS `masking_settings` (
+            `id` INT PRIMARY KEY DEFAULT 1,
+            `call_module_enabled` TINYINT(1) DEFAULT 1,
+            `call_masking_enabled` TINYINT(1) DEFAULT 1,
+            `chat_masking_enabled` TINYINT(1) DEFAULT 1,
+            `call_timeout_seconds` INT DEFAULT 30,
+            `fallback_strategy` VARCHAR(50) DEFAULT 'RETURN_TO_POOL',
+            `virtual_company_number` VARCHAR(30) DEFAULT '+91 97896 60115',
+            `eligible_staff_ids` TEXT,
+            `recording_enabled` TINYINT(1) DEFAULT 1,
+            `simultaneous_ring_limit` INT DEFAULT 5,
+            `updated_by` VARCHAR(100) DEFAULT 'Super Admin',
+            `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
         $pdo->beginTransaction();
 
         // ROW-LEVEL LOCKING: Exclusively lock the call row for this transaction
@@ -10812,6 +10871,20 @@ if ($action === 'release_call' && $_SERVER['REQUEST_METHOD'] === 'POST') {
 
     try {
         if (!$pdo) throw new Exception("Database connection unavailable");
+        $pdo->exec("CREATE TABLE IF NOT EXISTS `masking_settings` (
+            `id` INT PRIMARY KEY DEFAULT 1,
+            `call_module_enabled` TINYINT(1) DEFAULT 1,
+            `call_masking_enabled` TINYINT(1) DEFAULT 1,
+            `chat_masking_enabled` TINYINT(1) DEFAULT 1,
+            `call_timeout_seconds` INT DEFAULT 30,
+            `fallback_strategy` VARCHAR(50) DEFAULT 'RETURN_TO_POOL',
+            `virtual_company_number` VARCHAR(30) DEFAULT '+91 97896 60115',
+            `eligible_staff_ids` TEXT,
+            `recording_enabled` TINYINT(1) DEFAULT 1,
+            `simultaneous_ring_limit` INT DEFAULT 5,
+            `updated_by` VARCHAR(100) DEFAULT 'Super Admin',
+            `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
         $pdo->beginTransaction();
 
         if (!empty($targetStaffId)) {
@@ -10865,6 +10938,20 @@ if ($action === 'end_call' && $_SERVER['REQUEST_METHOD'] === 'POST') {
 
     try {
         if (!$pdo) throw new Exception("Database connection unavailable");
+        $pdo->exec("CREATE TABLE IF NOT EXISTS `masking_settings` (
+            `id` INT PRIMARY KEY DEFAULT 1,
+            `call_module_enabled` TINYINT(1) DEFAULT 1,
+            `call_masking_enabled` TINYINT(1) DEFAULT 1,
+            `chat_masking_enabled` TINYINT(1) DEFAULT 1,
+            `call_timeout_seconds` INT DEFAULT 30,
+            `fallback_strategy` VARCHAR(50) DEFAULT 'RETURN_TO_POOL',
+            `virtual_company_number` VARCHAR(30) DEFAULT '+91 97896 60115',
+            `eligible_staff_ids` TEXT,
+            `recording_enabled` TINYINT(1) DEFAULT 1,
+            `simultaneous_ring_limit` INT DEFAULT 5,
+            `updated_by` VARCHAR(100) DEFAULT 'Super Admin',
+            `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
         if ($duration <= 0 && !empty($callId)) {
             $startStmt = $pdo->prepare("SELECT `started_at` FROM `call_sessions` WHERE `id` = ?");
             $startStmt->execute([$callId]);
@@ -10958,6 +11045,20 @@ if ($action === 'initiate_outbound_call' && $_SERVER['REQUEST_METHOD'] === 'POST
     
     try {
         if (!$pdo) throw new Exception("Database connection unavailable");
+        $pdo->exec("CREATE TABLE IF NOT EXISTS `masking_settings` (
+            `id` INT PRIMARY KEY DEFAULT 1,
+            `call_module_enabled` TINYINT(1) DEFAULT 1,
+            `call_masking_enabled` TINYINT(1) DEFAULT 1,
+            `chat_masking_enabled` TINYINT(1) DEFAULT 1,
+            `call_timeout_seconds` INT DEFAULT 30,
+            `fallback_strategy` VARCHAR(50) DEFAULT 'RETURN_TO_POOL',
+            `virtual_company_number` VARCHAR(30) DEFAULT '+91 97896 60115',
+            `eligible_staff_ids` TEXT,
+            `recording_enabled` TINYINT(1) DEFAULT 1,
+            `simultaneous_ring_limit` INT DEFAULT 5,
+            `updated_by` VARCHAR(100) DEFAULT 'Super Admin',
+            `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
         $callId = 'CALL-' . rand(1000, 9999);
         $custName = trim($data['customer_name'] ?? 'Customer');
         $rawPhone = trim($data['customer_phone'] ?? '');
@@ -11024,6 +11125,20 @@ if ($action === 'simulate_incoming_call' && $_SERVER['REQUEST_METHOD'] === 'POST
     
     try {
         if (!$pdo) throw new Exception("Database connection unavailable");
+        $pdo->exec("CREATE TABLE IF NOT EXISTS `masking_settings` (
+            `id` INT PRIMARY KEY DEFAULT 1,
+            `call_module_enabled` TINYINT(1) DEFAULT 1,
+            `call_masking_enabled` TINYINT(1) DEFAULT 1,
+            `chat_masking_enabled` TINYINT(1) DEFAULT 1,
+            `call_timeout_seconds` INT DEFAULT 30,
+            `fallback_strategy` VARCHAR(50) DEFAULT 'RETURN_TO_POOL',
+            `virtual_company_number` VARCHAR(30) DEFAULT '+91 97896 60115',
+            `eligible_staff_ids` TEXT,
+            `recording_enabled` TINYINT(1) DEFAULT 1,
+            `simultaneous_ring_limit` INT DEFAULT 5,
+            `updated_by` VARCHAR(100) DEFAULT 'Super Admin',
+            `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
         $callId = !empty($data['call_id']) ? trim($data['call_id']) : ('CALL-' . rand(1000, 9999));
         $custName = trim($data['customer_name'] ?? '');
         $rawPhone = trim($data['customer_phone'] ?? '+91 97896 60115');
@@ -11127,6 +11242,20 @@ if ($action === 'get_call_sessions') {
     header('Content-Type: application/json');
     try {
         if (!$pdo) throw new Exception("Database connection unavailable");
+        $pdo->exec("CREATE TABLE IF NOT EXISTS `masking_settings` (
+            `id` INT PRIMARY KEY DEFAULT 1,
+            `call_module_enabled` TINYINT(1) DEFAULT 1,
+            `call_masking_enabled` TINYINT(1) DEFAULT 1,
+            `chat_masking_enabled` TINYINT(1) DEFAULT 1,
+            `call_timeout_seconds` INT DEFAULT 30,
+            `fallback_strategy` VARCHAR(50) DEFAULT 'RETURN_TO_POOL',
+            `virtual_company_number` VARCHAR(30) DEFAULT '+91 97896 60115',
+            `eligible_staff_ids` TEXT,
+            `recording_enabled` TINYINT(1) DEFAULT 1,
+            `simultaneous_ring_limit` INT DEFAULT 5,
+            `updated_by` VARCHAR(100) DEFAULT 'Super Admin',
+            `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
         $limit = min(100, max(1, intval($_GET['limit'] ?? 50)));
         $stmt = $pdo->prepare("SELECT * FROM `call_sessions` ORDER BY `created_at` DESC LIMIT ?");
         $stmt->bindValue(1, $limit, PDO::PARAM_INT);
@@ -11167,6 +11296,20 @@ if ($action === 'get_call_details') {
     }
     try {
         if (!$pdo) throw new Exception("Database connection unavailable");
+        $pdo->exec("CREATE TABLE IF NOT EXISTS `masking_settings` (
+            `id` INT PRIMARY KEY DEFAULT 1,
+            `call_module_enabled` TINYINT(1) DEFAULT 1,
+            `call_masking_enabled` TINYINT(1) DEFAULT 1,
+            `chat_masking_enabled` TINYINT(1) DEFAULT 1,
+            `call_timeout_seconds` INT DEFAULT 30,
+            `fallback_strategy` VARCHAR(50) DEFAULT 'RETURN_TO_POOL',
+            `virtual_company_number` VARCHAR(30) DEFAULT '+91 97896 60115',
+            `eligible_staff_ids` TEXT,
+            `recording_enabled` TINYINT(1) DEFAULT 1,
+            `simultaneous_ring_limit` INT DEFAULT 5,
+            `updated_by` VARCHAR(100) DEFAULT 'Super Admin',
+            `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
         $stmt = $pdo->prepare("SELECT * FROM `call_sessions` WHERE `id` = ?");
         $stmt->execute([$callId]);
         $session = $stmt->fetch(PDO::FETCH_ASSOC);
@@ -11610,6 +11753,20 @@ if ($action === 'log_call_session' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     $data = json_decode($input, true) ?? [];
     try {
         if (!$pdo) throw new Exception("Database connection unavailable");
+        $pdo->exec("CREATE TABLE IF NOT EXISTS `masking_settings` (
+            `id` INT PRIMARY KEY DEFAULT 1,
+            `call_module_enabled` TINYINT(1) DEFAULT 1,
+            `call_masking_enabled` TINYINT(1) DEFAULT 1,
+            `chat_masking_enabled` TINYINT(1) DEFAULT 1,
+            `call_timeout_seconds` INT DEFAULT 30,
+            `fallback_strategy` VARCHAR(50) DEFAULT 'RETURN_TO_POOL',
+            `virtual_company_number` VARCHAR(30) DEFAULT '+91 97896 60115',
+            `eligible_staff_ids` TEXT,
+            `recording_enabled` TINYINT(1) DEFAULT 1,
+            `simultaneous_ring_limit` INT DEFAULT 5,
+            `updated_by` VARCHAR(100) DEFAULT 'Super Admin',
+            `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
         $id = $data['id'] ?? ('call_' . uniqid());
         $providerCallId = $data['provider_call_id'] ?? null;
         $customerId = $data['customer_id'] ?? null;
