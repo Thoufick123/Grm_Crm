@@ -1379,6 +1379,44 @@
       #chat-center-panel.mobile-chat-screen #btn-send-chat {
         min-height: 34px;
       }
+
+      /* ======================================================================
+         MOBILE CUSTOMER INBOX (< 768px) — Compact WhatsApp-Style Rows
+         ====================================================================== */
+      #inbox-left-panel {
+        width: 100%;
+        max-width: 100vw;
+        overflow-x: hidden;
+      }
+
+      #inbox-left-panel > div:first-of-type {
+        padding: 8px 10px;
+        gap: 6px;
+      }
+
+      #conversation-list-container > div {
+        padding: 8px 10px;
+        gap: 10px;
+      }
+
+      #conversation-list-container > div > div:first-child > div:first-child {
+        width: 38px;
+        height: 38px;
+        font-size: 11px;
+      }
+
+      #conversation-list-container p.line-clamp-2 {
+        display: block;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        margin-top: 2px;
+      }
+
+      #conversation-list-container .mt-2.pt-1 {
+        margin-top: 6px;
+        padding-top: 4px;
+      }
     }
   </style>
 </head>

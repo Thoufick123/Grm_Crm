@@ -9077,9 +9077,6 @@ function renderChatHeader() {
           <span class="font-mono text-emerald-700 font-bold text-[11px] whitespace-nowrap">${displayPhone}</span>
         </div>
       </div>
-      <button type="button" onclick="mobileOpenCustomerProfile()" class="md:hidden p-1.5 text-slate-600 hover:text-emerald-700 hover:bg-emerald-50 rounded-xl transition flex items-center justify-center shrink-0 cursor-pointer" title="Customer Profile">
-        <span class="material-symbols-outlined text-[20px]">person</span>
-      </button>
     </div>
 
     <!-- Call and Slide-Hide Toggle Button in Header -->
