@@ -8411,6 +8411,62 @@ function mobileBackToConversations() {
 }
 window.mobileBackToConversations = mobileBackToConversations;
 
+function mobileOpenCustomerProfile() {
+  if (typeof window === 'undefined' || window.innerWidth >= 768) return;
+  const rightPanel = document.getElementById('chat-right-panel');
+  const centerPanel = document.getElementById('chat-center-panel');
+  if (rightPanel) {
+    rightPanel.classList.remove('hidden');
+    rightPanel.classList.add('flex');
+    rightPanel.style.position = 'fixed';
+    rightPanel.style.inset = '0';
+    rightPanel.style.zIndex = '70';
+    rightPanel.style.width = '100%';
+    rightPanel.style.maxWidth = '100vw';
+    rightPanel.style.backgroundColor = '#ffffff';
+    rightPanel.style.overflowY = 'auto';
+  }
+  if (centerPanel) {
+    centerPanel.classList.add('hidden');
+  }
+  try { history.pushState({ mobileView: 'customer_profile', customerId: ACTIVE_CUSTOMER_ID }, ''); } catch (e) {}
+}
+window.mobileOpenCustomerProfile = mobileOpenCustomerProfile;
+
+function mobileCloseCustomerProfile() {
+  if (typeof window === 'undefined' || window.innerWidth >= 768) return;
+  const rightPanel = document.getElementById('chat-right-panel');
+  const centerPanel = document.getElementById('chat-center-panel');
+  if (rightPanel) {
+    rightPanel.classList.add('hidden');
+    rightPanel.classList.remove('flex');
+    rightPanel.style.position = '';
+    rightPanel.style.inset = '';
+    rightPanel.style.zIndex = '';
+    rightPanel.style.width = '';
+    rightPanel.style.maxWidth = '';
+    rightPanel.style.backgroundColor = '';
+  }
+  if (centerPanel && ACTIVE_CUSTOMER_ID) {
+    centerPanel.classList.remove('hidden');
+    centerPanel.classList.add('flex');
+  }
+}
+window.mobileCloseCustomerProfile = mobileCloseCustomerProfile;
+
+if (typeof window !== 'undefined' && !window._grmMobilePopstateBound) {
+  window._grmMobilePopstateBound = true;
+  window.addEventListener('popstate', () => {
+    if (window.innerWidth >= 768) return;
+    const rightPanel = document.getElementById('chat-right-panel');
+    if (rightPanel && !rightPanel.classList.contains('hidden')) {
+      mobileCloseCustomerProfile();
+    } else if (ACTIVE_CUSTOMER_ID) {
+      mobileBackToConversations();
+    }
+  });
+}
+
 function selectCustomerChat(customerId, markAsRead = true) {
   if (!customerId) return;
   ACTIVE_CUSTOMER_ID = customerId;
@@ -9021,6 +9077,9 @@ function renderChatHeader() {
           <span class="font-mono text-emerald-700 font-bold text-[11px] whitespace-nowrap">${displayPhone}</span>
         </div>
       </div>
+      <button type="button" onclick="mobileOpenCustomerProfile()" class="md:hidden p-1.5 text-slate-600 hover:text-emerald-700 hover:bg-emerald-50 rounded-xl transition flex items-center justify-center shrink-0 cursor-pointer" title="Customer Profile">
+        <span class="material-symbols-outlined text-[20px]">person</span>
+      </button>
     </div>
 
     <!-- Call and Slide-Hide Toggle Button in Header -->
