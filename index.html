@@ -1043,8 +1043,8 @@
       #chat-center-panel {
         display: flex !important;
         flex-direction: column !important;
-        height: 100% !important;
-        max-height: 100% !important;
+        height: calc(100dvh - 56px) !important;
+        max-height: calc(100dvh - 56px) !important;
         min-height: 0 !important;
         position: relative !important;
         overflow: hidden !important;
@@ -1085,8 +1085,17 @@
         flex: 0 0 auto !important;
       }
 
-      #inbox-preset-templates-bar,
+      #inbox-preset-templates-bar {
+        flex: 0 0 auto !important;
+        margin-top: auto !important;
+        padding-top: 2px !important;
+        padding-bottom: 2px !important;
+        min-height: 28px !important;
+        max-height: 30px !important;
+      }
+
       #reply-lang-bar {
+        flex: 0 0 auto !important;
         padding-top: 2px !important;
         padding-bottom: 2px !important;
         min-height: 28px !important;
