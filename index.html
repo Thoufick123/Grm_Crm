@@ -3,7 +3,7 @@
 
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
   <meta http-equiv="Pragma" content="no-cache">
   <meta http-equiv="Expires" content="0">
@@ -1035,6 +1035,7 @@
       /* Mobile Chat Panel Layout: Ensure Chat Stream & Input are 100% visible */
       #view-inbox,
       #submodule-inbox-chats {
+        height: calc(100svh - 56px) !important;
         height: calc(100dvh - 56px) !important;
         max-height: calc(100dvh - 56px) !important;
         min-height: 0 !important;
@@ -1043,6 +1044,7 @@
       #chat-center-panel {
         display: flex !important;
         flex-direction: column !important;
+        height: calc(100svh - 56px) !important;
         height: calc(100dvh - 56px) !important;
         max-height: calc(100dvh - 56px) !important;
         min-height: 0 !important;
@@ -1142,6 +1144,21 @@
         height: 34px !important;
         min-width: 34px !important;
         min-height: 34px !important;
+      }
+    }
+
+    @media (max-width: 380px) {
+      #chat-input-bar-container form button {
+        padding-left: 4px !important;
+        padding-right: 4px !important;
+        font-size: 11px !important;
+      }
+      #btn-voice-record,
+      #btn-send-chat {
+        width: 30px !important;
+        height: 30px !important;
+        min-width: 30px !important;
+        min-height: 30px !important;
       }
     }
 

@@ -8353,7 +8353,7 @@ function renderInboxConversationList() {
 
           <p class="text-xs ${unreadNum > 0 ? 'text-slate-900 font-semibold' : 'text-slate-600 font-medium'} line-clamp-2 mt-1 leading-snug" title="${escapeHtml(item.lastMessage || '')}">${escapeHtml(item.lastMessage || '')}</p>
 
-          <div class="flex items-center justify-between mt-2 pt-1 border-t border-slate-100">
+          <div class="flex items-center justify-between flex-wrap gap-1.5 mt-2 pt-1 border-t border-slate-100">
             <div class="flex items-center gap-1.5 flex-wrap">
               ${statusBadge}
             </div>
