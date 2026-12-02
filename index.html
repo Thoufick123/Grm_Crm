@@ -1080,19 +1080,36 @@
       }
 
       /* Single-row compact styling for input bar on small mobile screens */
+      #chat-input-bar-container {
+        width: 100% !important;
+        max-width: 100vw !important;
+        box-sizing: border-box !important;
+        overflow-x: hidden !important;
+      }
+
       #chat-input-bar-container form {
         display: flex !important;
         flex-direction: row !important;
+        flex-wrap: nowrap !important;
         align-items: center !important;
         gap: 4px !important;
         width: 100% !important;
+        max-width: 100% !important;
+        box-sizing: border-box !important;
+      }
+
+      #chat-input-bar-container form button {
+        flex-shrink: 0 !important;
+        padding-left: 6px !important;
+        padding-right: 6px !important;
       }
 
       #chat-input-text {
         font-size: 13px !important;
         padding-left: 8px !important;
         padding-right: 8px !important;
-        min-width: 48px !important;
+        min-width: 0 !important;
+        width: 0 !important;
         flex: 1 1 0% !important;
       }
 
