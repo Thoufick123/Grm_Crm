@@ -9071,7 +9071,7 @@ function renderChatHeader() {
       <div class="min-w-0 flex-1">
         <div class="flex items-center gap-1.5 min-w-0">
           <h3 class="font-bold text-xs sm:text-sm text-slate-900 truncate" title="${escapeHtml(customer.name)}">${escapeHtml(customer.name)}</h3>
-          <span class="text-[9px] bg-emerald-100 text-emerald-800 font-bold px-1.5 py-0.2 rounded-full shrink-0 hidden md:inline-block">${customer.customerType || t('common.customer', 'Customer')}</span>
+          <span class="text-[9px] bg-emerald-100 text-emerald-800 font-bold px-1.5 py-0.2 rounded-full shrink-0 inline-block max-w-[110px] sm:max-w-none truncate">${customer.customerType || t('common.customer', 'Customer')}</span>
         </div>
         <div class="flex items-center gap-1.5 text-[11px] text-slate-500 font-medium mt-0.5">
           <span class="font-mono text-emerald-700 font-bold text-[11px] whitespace-nowrap">${displayPhone}</span>
@@ -9383,8 +9383,8 @@ function renderChatMessages() {
 
   const messagesContent = `
     <!-- Encryption & Source of truth Notice -->
-    <div class="flex justify-center my-2">
-      <div class="bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-medium px-3 py-1 rounded-lg flex items-center gap-1.5 shadow-sm">
+    <div class="connection-banner flex justify-center my-2 px-1">
+      <div class="bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-medium px-2.5 sm:px-3 py-1 rounded-lg flex flex-wrap items-center justify-center text-center gap-1.5 shadow-sm max-w-full leading-snug">
         <span class="material-symbols-outlined text-[14px]">lock</span>
         <span>${t('inbox.connected_business', 'Connected to Business Number:')} <strong>${(CRM_STATE?.whatsappAccount?.phoneNumber && (typeof isStaffMobile !== 'function' || !isStaffMobile(CRM_STATE.whatsappAccount.phoneNumber))) ? CRM_STATE.whatsappAccount.phoneNumber : 'Business Line'}</strong> &bull; ${t('inbox.central_record', 'GRM Central Record')}</span>
       </div>
