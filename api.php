@@ -4864,7 +4864,7 @@ if ($action === 'send_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
             }
             if (!empty($effectiveCustId)) {
                 $accSlot = $sendAccSlot;
-                $deliveryStatus = $isBridgeSuccess ? 'DELIVERED' : 'FAILED';
+                $deliveryStatus = $isBridgeSuccess ? 'DELIVERED' : (($httpCode === 0) ? 'UNKNOWN' : 'FAILED');
                 $staffSenderName = !empty($_SESSION['user']['name']) ? $_SESSION['user']['name'] : (!empty($postData['sender_name']) ? $postData['sender_name'] : 'Staff');
 
                 // Check if already persisted by record_outbound_message to PREVENT duplicate rows!
@@ -4877,13 +4877,13 @@ if ($action === 'send_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
 
                 if ($existingMsgId) {
                     $pdo->prepare("UPDATE `messages` SET `status` = ?, `media_url` = COALESCE(?, `media_url`), `media_type` = COALESCE(?, `media_type`) WHERE `id` = ?")->execute([$deliveryStatus, $mediaUrl, $mediaType, $existingMsgId]);
-                } elseif ($isBridgeSuccess) {
+                } else {
                     $stmt = $pdo->prepare("
                         INSERT INTO `messages` (
                             `message_uid`, `customer_id`, `sender`, `sender_name`, `sender_phone`, `sender_jid`,
                             `direction`, `text`, `message_text`, `media_type`, `media_url`,
                             `account_id`, `is_bot`, `source`, `time_str`, `timestamp_epoch`, `status`
-                        ) VALUES (?, ?, 'staff', ?, ?, ?, 'outbound', ?, ?, ?, ?, ?, 0, 'CRM_OUTBOUND', ?, ?, 'DELIVERED')
+                        ) VALUES (?, ?, 'staff', ?, ?, ?, 'outbound', ?, ?, ?, ?, ?, 0, 'CRM_OUTBOUND', ?, ?, ?)
                     ");
                     $stmt->execute([
                         $msgUid ?: ('msg_out_' . time()),
@@ -4897,7 +4897,8 @@ if ($action === 'send_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
                         $mediaUrl,
                         $accSlot,
                         date("h:i A"),
-                        time()
+                        time(),
+                        $deliveryStatus
                     ]);
                 }
 
