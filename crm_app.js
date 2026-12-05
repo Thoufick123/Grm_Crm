@@ -2499,8 +2499,7 @@ function initSocketIO() {
             window.renderBulkRequestBanner(reqObj);
           }
         }
-      }
-      if (typeof checkActiveCustomerBulkRequests === 'function') {
+      } else if (typeof checkActiveCustomerBulkRequests === 'function') {
         checkActiveCustomerBulkRequests();
       }
       if (typeof updateHeaderBulkRequestsBadge === 'function') {
@@ -9600,7 +9599,7 @@ function renderChatMessages() {
                     <span class="material-symbols-outlined text-[13px]">error</span>
                     <span class="text-[9px]">Failed</span>
                   </span>
-                ` : (msg.status === 'SENDING' ? `
+                ` : ((msg.status === 'SENDING' && (Date.now() - (Number(msg.id) || 0)) < 15000) ? `
                   <span class="inline-flex items-center text-slate-400 font-bold animate-spin" title="Sending to WhatsApp...">
                     <span class="material-symbols-outlined text-[13px]">progress_activity</span>
                   </span>
@@ -22456,10 +22455,6 @@ function startFollowupReminderTicker() {
         const shouldAlert = isAdmin || (fu.assignedTo === currentUser.id || fu.assignedTo === currentUser.staffId);
         if (shouldAlert && !NOTIFIED_FOLLOWUP_IDS.has(fu.id)) {
           NOTIFIED_FOLLOWUP_IDS.add(fu.id);
-          try {
-            if (typeof playChime === 'function') playChime('message');
-          } catch (e) { }
-          showToast('⏰ Follow-up Due!', `Callback due for ${fu.customerName} (${fu.time}). Context: ${fu.reason}`, 'alarm', 'rose');
           updateFollowupsKPICounters();
         }
       }
@@ -35597,23 +35592,29 @@ async function handleImportBackupJSON(event) {
       let restoredTableList = [];
 
       // 1. Send backup payload to MySQL backend restore endpoint
+      const resp = await fetch('api.php?action=restore_db', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: rawText
+      });
+
+      let res = null;
       try {
-        const resp = await fetch('api.php?action=restore_db', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: rawText
-        });
-        const res = await resp.json();
-        if (res.status === 'success') {
-          backendSuccess = true;
-          restoredTableList = res.restored_tables || [];
-          console.log('MySQL Database Restored successfully:', res);
-        } else {
-          console.warn('Backend restore returned non-success:', res);
-        }
-      } catch (backendErr) {
-        console.warn('Backend restore request failed, continuing with local state recovery:', backendErr);
+        res = await resp.json();
+      } catch (jsonErr) {
+        throw new Error(`Server returned invalid JSON (HTTP ${resp.status}).`);
       }
+
+      if (!resp.ok || !res || res.status !== 'success') {
+        const errMsg = (res && res.message) ? res.message : `Backend restore failed (HTTP ${resp.status}).`;
+        showToast('Database Restore Failed', errMsg, 'error', 'rose');
+        alert(`Database Restore Failed:\n\n${errMsg}`);
+        return;
+      }
+
+      backendSuccess = true;
+      restoredTableList = res.restored_tables || [];
+      console.log('MySQL Database Restored successfully:', res);
 
       // 2. Restore in-memory CRM_STATE
       if (parsed.crm_state) {
@@ -35719,7 +35720,7 @@ function switchStaffSubmodule(submodule) {
   switchStaffTab(submodule);
 
   // Update sidebar sub-item active classes
-  ['list', 'create', 'roles'].forEach(tab => {
+  ['list', 'create', 'roles', 'report'].forEach(tab => {
     const el = document.getElementById('nav-sub-staff-' + tab);
     if (el) {
       if (tab === submodule) {
@@ -35755,8 +35756,20 @@ function switchStaffTab(tab) {
     localStorage.setItem('GRM_CRM_ACTIVE_STAFF_TAB', tab);
   } catch (e) { }
 
+  const reportSection = document.getElementById('staff-performance-report-section');
+  if (reportSection) {
+    if (tab === 'report') {
+      reportSection.classList.remove('hidden');
+      if (typeof window.renderStaffPerformanceReport === 'function') {
+        window.renderStaffPerformanceReport();
+      }
+    } else {
+      reportSection.classList.add('hidden');
+    }
+  }
+
   // Toggle Header tab buttons
-  ['list', 'create', 'roles'].forEach(t => {
+  ['list', 'create', 'roles', 'report'].forEach(t => {
     const btn = document.getElementById(`tab-btn-staff-${t}`);
     const subview = document.getElementById(`subview-staff-${t}`);
     if (btn) {
@@ -47180,3 +47193,444 @@ async function deleteBulkBatch(batchId, batchCode, assignedCount) {
 }
 window.deleteBulkBatch = deleteBulkBatch;
 
+
+// =========================================================================
+// STAFF PERFORMANCE & DATE-WISE CUSTOMER REPORT ENGINE
+// =========================================================================
+(function () {
+  let LAST_REPORT_ROWS = [];
+
+  function toYMD(val) {
+    if (!val) return '';
+    const d = new Date(val);
+    if (isNaN(d.getTime())) {
+      const m = String(val).match(/^(\d{4}-\d{2}-\d{2})/);
+      return m ? m[1] : '';
+    }
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  }
+
+  function getPresetRange(preset) {
+    const now = new Date();
+    const today = toYMD(now);
+    if (preset === 'today') return { from: today, to: today };
+    if (preset === 'yesterday') {
+      const y = new Date(now);
+      y.setDate(y.getDate() - 1);
+      const yd = toYMD(y);
+      return { from: yd, to: yd };
+    }
+    if (preset === 'last7') {
+      const s = new Date(now);
+      s.setDate(s.getDate() - 6);
+      return { from: toYMD(s), to: today };
+    }
+    if (preset === 'last30') {
+      const s = new Date(now);
+      s.setDate(s.getDate() - 29);
+      return { from: toYMD(s), to: today };
+    }
+    if (preset === 'this_month') {
+      const s = new Date(now.getFullYear(), now.getMonth(), 1);
+      return { from: toYMD(s), to: today };
+    }
+    if (preset === 'prev_month') {
+      const s = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+      const e = new Date(now.getFullYear(), now.getMonth(), 0);
+      return { from: toYMD(s), to: toYMD(e) };
+    }
+    if (preset === 'all') {
+      return { from: '2020-01-01', to: today };
+    }
+    return { from: today, to: today };
+  }
+
+  function populateStaffReportFilter() {
+    const sel = document.getElementById('sr-staff-filter');
+    if (!sel) return;
+    const currentUser = typeof getCurrentUser === 'function' ? getCurrentUser() : null;
+    const isAdmin = !currentUser || ['Super Admin', 'admin', 'Admin'].includes(currentUser.role) || currentUser.id === 'admin';
+    const staffList = (window.CRM_STATE && (CRM_STATE.staffList || CRM_STATE.users || CRM_STATE.staff)) || [];
+    const prev = sel.value || 'ALL';
+
+    if (!isAdmin && currentUser) {
+      sel.innerHTML = `<option value="${currentUser.id}">${currentUser.name || currentUser.id}</option>`;
+      sel.value = currentUser.id;
+      sel.disabled = true;
+      return;
+    }
+
+    sel.disabled = false;
+    let opts = '<option value="ALL">All Staff</option>';
+    staffList.forEach(u => {
+      const uid = u.id || u.staffId || u.email;
+      const uname = u.name || u.username || uid;
+      if (uid) opts += `<option value="${String(uid).replace(/"/g, '&quot;')}">${uname}</option>`;
+    });
+    sel.innerHTML = opts;
+    if ([...sel.options].some(o => o.value === prev)) sel.value = prev;
+  }
+
+  window.onStaffReportPresetChange = function () {
+    const presetEl = document.getElementById('sr-date-preset');
+    const fromEl = document.getElementById('sr-from-date');
+    const toEl = document.getElementById('sr-to-date');
+    if (!presetEl || !fromEl || !toEl) return;
+    if (presetEl.value !== 'custom') {
+      const r = getPresetRange(presetEl.value);
+      fromEl.value = r.from;
+      toEl.value = r.to;
+    }
+    window.renderStaffPerformanceReport();
+  };
+
+  window.onStaffReportCustomDateChange = function () {
+    const presetEl = document.getElementById('sr-date-preset');
+    if (presetEl) presetEl.value = 'custom';
+    window.renderStaffPerformanceReport();
+  };
+
+  window.renderStaffPerformanceReport = function () {
+    const kpiGrid = document.getElementById('sr-kpi-grid');
+    const tbody = document.getElementById('sr-table-tbody');
+    if (!kpiGrid || !tbody || typeof CRM_STATE === 'undefined') return;
+
+    populateStaffReportFilter();
+
+    const fromEl = document.getElementById('sr-from-date');
+    const toEl = document.getElementById('sr-to-date');
+    if (fromEl && !fromEl.value && toEl && !toEl.value) {
+      const r = getPresetRange('last7');
+      fromEl.value = r.from;
+      toEl.value = r.to;
+    }
+
+    const fromDate = fromEl ? fromEl.value : '1970-01-01';
+    const toDate = toEl ? toEl.value : '2999-12-31';
+    const selectedStaff = (document.getElementById('sr-staff-filter') || {}).value || 'ALL';
+
+    const staffMap = {};
+    ((CRM_STATE.staffList || CRM_STATE.users || CRM_STATE.staff) || []).forEach(u => {
+      const displayName = u.name || u.fullName || u.username || u.email || u.staffId || u.id;
+      [u.id, u.staffId, u.staff_id, u.email, u.username].forEach(k => {
+        if (k !== undefined && k !== null && k !== '') {
+          staffMap[String(k)] = displayName;
+        }
+      });
+    });
+
+    const customersById = {};
+    (CRM_STATE.customers || []).forEach(c => {
+      if (c.id) customersById[c.id] = c;
+    });
+
+    // Index non-cancelled orders by customerId + staffId + date
+    const validOrders = (CRM_STATE.orders || []).filter(o => {
+      const st = String(o.orderStatus || o.order_status || '').toUpperCase();
+      return st !== 'CANCELLED' && st !== 'CANCELED';
+    });
+
+    const ordersByCust = {};
+    validOrders.forEach(o => {
+      const cid = o.customerId || o.customer_id;
+      if (!cid) return;
+      if (!ordersByCust[cid]) ordersByCust[cid] = [];
+      ordersByCust[cid].push(o);
+    });
+
+    const queries = CRM_STATE.queries || [];
+    const grouped = {};
+    const uniqueCustIds = new Set();
+    const uniqueUnreadIds = new Set();
+    const statusTotals = { OPEN: 0, FOLLOW_UP: 0, RESOLVED: 0 };
+    let totalOrders = 0;
+    let totalRevenue = 0;
+
+    queries.forEach(q => {
+      const staffId = q.assignedTo || q.assigned_to || q.staffId || 'UNASSIGNED';
+      if (selectedStaff !== 'ALL' && staffId !== selectedStaff) return;
+
+      const assignDate = toYMD(q.assignedAt || q.assigned_at || q.createdAt || q.created_at || q.updatedAt);
+      if (!assignDate || assignDate < fromDate || assignDate > toDate) return;
+
+      const cust = customersById[q.customerId || q.customer_id] || {};
+      const cid = q.customerId || q.customer_id || q.id;
+      const unread = Number(q.unreadCount ?? cust.unreadCount ?? 0);
+      const st = String(q.status || 'OPEN').toUpperCase();
+
+      if (cid) {
+        uniqueCustIds.add(cid);
+        if (unread > 0) uniqueUnreadIds.add(cid);
+      }
+      if (st === 'OPEN' || st === 'NEW' || st === 'PENDING' || st === 'IN_PROGRESS') statusTotals.OPEN++;
+      if (st === 'FOLLOW_UP' || st === 'FOLLOWUP') statusTotals.FOLLOW_UP++;
+      if (st === 'RESOLVED' || st === 'CONVERTED') statusTotals.RESOLVED++;
+
+      const key = `${assignDate}__${staffId}`;
+      if (!grouped[key]) {
+        grouped[key] = {
+          date: assignDate,
+          staffId,
+          staffName: staffMap[staffId] || (staffId === 'UNASSIGNED' ? 'Unassigned' : staffId),
+          customers: [],
+          assigned: 0,
+          unread: 0,
+          newCnt: 0,
+          openCnt: 0,
+          pendingCnt: 0,
+          inProgCnt: 0,
+          followUpCnt: 0,
+          resolvedCnt: 0,
+          closedCnt: 0,
+          dndCnt: 0,
+          ordersCnt: 0,
+          revenue: 0
+        };
+      }
+
+      const row = grouped[key];
+      const custOrders = (ordersByCust[cid] || []).filter(o => {
+        const oStaff = o.staffId || o.staff_id || staffId;
+        return selectedStaff === 'ALL' || oStaff === staffId;
+      });
+      const ordAmt = custOrders.reduce((s, o) => s + Number(o.grandTotal ?? o.grand_total ?? 0), 0);
+
+      row.assigned++;
+      if (unread > 0) row.unread++;
+      if (st === 'NEW') row.newCnt++;
+      else if (st === 'OPEN') row.openCnt++;
+      else if (st === 'PENDING') row.pendingCnt++;
+      else if (st === 'IN_PROGRESS') row.inProgCnt++;
+      else if (st === 'FOLLOW_UP' || st === 'FOLLOWUP') row.followUpCnt++;
+      else if (st === 'RESOLVED' || st === 'CONVERTED') row.resolvedCnt++;
+      else if (st === 'CLOSED') row.closedCnt++;
+
+      row.ordersCnt += custOrders.length;
+      row.revenue += ordAmt;
+      totalOrders += custOrders.length;
+      totalRevenue += ordAmt;
+
+      const isDnd = !!(cust.isDND || cust.is_dnd);
+      if (isDnd) row.dndCnt++;
+      const hasPayPending = custOrders.some(o => String(o.paymentStatus || o.payment_status || '').toUpperCase() === 'PENDING');
+      const effectiveStatus = isDnd ? 'DND' : (hasPayPending ? 'PAYMENT_PENDING' : (custOrders.length > 0 ? 'ORDER_CONVERTED' : st));
+
+      row.customers.push({
+        customerId: cid,
+        name: cust.name || q.customerName || 'Customer',
+        phone: cust.phone || cust.whatsapp || q.customerPhone || '-',
+        staffName: row.staffName,
+        date: assignDate,
+        status: effectiveStatus,
+        unread,
+        orderCount: custOrders.length,
+        orderAmount: ordAmt
+      });
+    });
+
+    const rows = Object.values(grouped).sort((a, b) => b.date.localeCompare(a.date));
+    LAST_REPORT_ROWS = rows;
+
+    const convRate = uniqueCustIds.size > 0 ? ((totalOrders / uniqueCustIds.size) * 100).toFixed(1) : '0.0';
+
+    const kpis = [
+      { label: 'Assigned Customers', val: uniqueCustIds.size, cls: 'text-slate-900' },
+      { label: 'Unread Customers', val: uniqueUnreadIds.size, cls: 'text-rose-600' },
+      { label: 'Open / Active', val: statusTotals.OPEN, cls: 'text-blue-600' },
+      { label: 'Follow-up', val: statusTotals.FOLLOW_UP, cls: 'text-amber-600' },
+      { label: 'Resolved', val: statusTotals.RESOLVED, cls: 'text-emerald-600' },
+      { label: 'Converted Orders', val: totalOrders, cls: 'text-purple-600' },
+      { label: 'Total Revenue', val: `₹${totalRevenue.toLocaleString('en-IN')}`, cls: 'text-emerald-700' },
+      { label: 'Conversion Rate', val: `${convRate}%`, cls: 'text-indigo-600' }
+    ];
+
+    kpiGrid.innerHTML = kpis.map(k => `
+      <div class="bg-white rounded-xl border border-slate-200 p-3 shadow-2xs">
+        <div class="text-[10px] font-bold uppercase text-slate-400">${k.label}</div>
+        <div class="text-lg font-extrabold ${k.cls} mt-1">${k.val}</div>
+      </div>
+    `).join('');
+
+    if (rows.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="14" class="py-8 text-center text-slate-400 font-medium">No staff assignment records found for the selected filters.</td></tr>`;
+      return;
+    }
+
+    tbody.innerHTML = rows.map((r, idx) => `
+      <tr class="hover:bg-slate-50/80 transition">
+        <td class="py-2.5 px-3 font-mono font-semibold text-slate-700">${r.date}</td>
+        <td class="py-2.5 px-3 font-bold text-slate-900">${r.staffName}</td>
+        <td class="py-2.5 px-3 text-center font-bold">${r.assigned}</td>
+        <td class="py-2.5 px-3 text-center font-bold ${r.unread > 0 ? 'text-rose-600' : 'text-slate-400'}">${r.unread}</td>
+        <td class="py-2.5 px-3 text-center">${r.newCnt}</td>
+        <td class="py-2.5 px-3 text-center">${r.openCnt}</td>
+        <td class="py-2.5 px-3 text-center">${r.pendingCnt}</td>
+        <td class="py-2.5 px-3 text-center">${r.inProgCnt}</td>
+        <td class="py-2.5 px-3 text-center">${r.followUpCnt}</td>
+        <td class="py-2.5 px-3 text-center text-emerald-700 font-semibold">${r.resolvedCnt}</td>
+        <td class="py-2.5 px-3 text-center">${r.closedCnt}</td>
+        <td class="py-2.5 px-3 text-center font-bold ${r.dndCnt > 0 ? 'text-rose-600' : 'text-slate-400'}">${r.dndCnt}</td>
+        <td class="py-2.5 px-3 text-center font-bold text-purple-700">${r.ordersCnt}</td>
+        <td class="py-2.5 px-3 text-right font-bold text-emerald-700">₹${r.revenue.toLocaleString('en-IN')}</td>
+        <td class="py-2.5 px-3 text-center">
+          <button type="button" onclick="openStaffReportCustomersModal(${idx})" class="px-2.5 py-1 bg-slate-100 hover:bg-emerald-50 hover:text-emerald-700 text-slate-700 rounded-lg text-[11px] font-bold transition cursor-pointer">
+            View Customers
+          </button>
+        </td>
+      </tr>
+    `).join('');
+  };
+
+  window.openStaffReportCustomersModal = function (rowIdx) {
+    const row = LAST_REPORT_ROWS[rowIdx];
+    const modal = document.getElementById('staff-report-customers-modal');
+    const title = document.getElementById('sr-modal-title');
+    const sub = document.getElementById('sr-modal-subtitle');
+    const tbody = document.getElementById('sr-modal-tbody');
+    if (!row || !modal || !tbody) return;
+
+    title.textContent = `${row.staffName} — ${row.date}`;
+    sub.textContent = `${row.assigned} assigned customer(s) • ${row.ordersCnt} order(s) • ₹${row.revenue.toLocaleString('en-IN')}`;
+
+    tbody.innerHTML = row.customers.map(c => `
+      <tr class="hover:bg-slate-50">
+        <td class="py-2.5 px-3 font-bold text-slate-900">${c.name}</td>
+        <td class="py-2.5 px-3 font-mono text-slate-600">${c.phone}</td>
+        <td class="py-2.5 px-3">${c.staffName}</td>
+        <td class="py-2.5 px-3 font-mono">${c.date}</td>
+        <td class="py-2.5 px-3"><span class="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 font-bold text-[10px]">${c.status}</span></td>
+        <td class="py-2.5 px-3 text-center font-bold ${c.unread > 0 ? 'text-rose-600' : 'text-slate-400'}">${c.unread}</td>
+        <td class="py-2.5 px-3 text-center font-bold">${c.orderCount}</td>
+        <td class="py-2.5 px-3 text-right font-bold text-emerald-700">₹${c.orderAmount.toLocaleString('en-IN')}</td>
+        <td class="py-2.5 px-3 text-center">
+          <button type="button" onclick="closeStaffReportCustomersModal(); if(typeof selectCustomer==='function') selectCustomer('${c.customerId}'); if(typeof switchView==='function') switchView('inbox');" class="px-2 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 rounded-lg text-[11px] font-bold cursor-pointer">
+            Open Chat
+          </button>
+        </td>
+      </tr>
+    `).join('');
+
+    modal.classList.remove('hidden');
+  };
+
+  window.closeStaffReportCustomersModal = function () {
+    const modal = document.getElementById('staff-report-customers-modal');
+    if (modal) modal.classList.add('hidden');
+  };
+
+  window.exportStaffReportCSV = function () {
+    if (!LAST_REPORT_ROWS.length) {
+      alert('No report rows to export for the selected filters.');
+      return;
+    }
+    const headers = ['Date', 'Staff Name', 'Assigned', 'Unread', 'New', 'Open', 'Pending', 'In Progress', 'Follow-up', 'Resolved', 'Closed', 'DND', 'Converted Orders', 'Revenue'];
+    const esc = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const lines = [headers.map(esc).join(',')];
+    LAST_REPORT_ROWS.forEach(r => {
+      lines.push([r.date, r.staffName, r.assigned, r.unread, r.newCnt, r.openCnt, r.pendingCnt, r.inProgCnt, r.followUpCnt, r.resolvedCnt, r.closedCnt, r.dndCnt, r.ordersCnt, r.revenue].map(esc).join(','));
+    });
+    const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `staff_performance_report_${toYMD(new Date())}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  window.exportStaffCustomerDetailsCSV = function () {
+    if (!LAST_REPORT_ROWS.length) {
+      alert('No customer records to export for the selected filters.');
+      return;
+    }
+    const headers = [
+      'Date', 'Staff Name', 'Customer Name', 'Phone', 'Status',
+      'Unread Count', 'Pending', 'In Progress', 'Follow-up', 'Payment Pending',
+      'Resolved', 'DND', 'Orders', 'Order Amount'
+    ];
+    const esc = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const lines = [headers.map(esc).join(',')];
+    LAST_REPORT_ROWS.forEach(r => {
+      (r.customers || []).forEach(c => {
+        const st = String(c.status || '').toUpperCase();
+        lines.push([
+          c.date, c.staffName, c.name, c.phone, c.status,
+          c.unread,
+          st === 'PENDING' ? 1 : 0,
+          st === 'IN_PROGRESS' ? 1 : 0,
+          (st === 'FOLLOW_UP' || st === 'FOLLOWUP') ? 1 : 0,
+          st === 'PAYMENT_PENDING' ? 1 : 0,
+          (st === 'RESOLVED' || st === 'CONVERTED') ? 1 : 0,
+          st === 'DND' ? 1 : 0,
+          c.orderCount, c.orderAmount
+        ].map(esc).join(','));
+      });
+    });
+    const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `staff_customer_details_${toYMD(new Date())}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  window.printStaffPerformanceReport = function () {
+    const section = document.getElementById('staff-performance-report-section');
+    if (!section) return;
+    const w = window.open('', '_blank', 'width=1100,height=750');
+    if (!w) return;
+    w.document.write(`<html><head><title>Staff Performance Report</title><style>body{font-family:sans-serif;padding:20px;}table{width:100%;border-collapse:collapse;font-size:12px;}th,td{border:1px solid #cbd5e1;padding:6px 8px;text-align:left;}th{background:#f1f5f9;}</style></head><body>${section.innerHTML}</body></html>`);
+    w.document.close();
+    w.focus();
+    w.print();
+  };
+
+  document.addEventListener('DOMContentLoaded', () => {
+    setTimeout(() => {
+      if (typeof window.renderStaffPerformanceReport === 'function') {
+        window.renderStaffPerformanceReport();
+      }
+    }, 1500);
+  });
+
+  // Re-render whenever #view-staff becomes visible
+  if (typeof MutationObserver !== 'undefined') {
+    document.addEventListener('DOMContentLoaded', () => {
+      const staffView = document.getElementById('view-staff');
+      if (staffView) {
+        new MutationObserver(() => {
+          if (!staffView.classList.contains('hidden') && typeof window.renderStaffPerformanceReport === 'function') {
+            window.renderStaffPerformanceReport();
+          }
+        }).observe(staffView, { attributes: true, attributeFilter: ['class'] });
+      }
+    });
+  }
+})();
+
+// Restore active customer & bulk request banner after page refresh
+(function () {
+  const origSelect = window.selectCustomer;
+  if (typeof origSelect === 'function') {
+    window.selectCustomer = function (custId) {
+      try { localStorage.setItem('GRM_CRM_ACTIVE_CUSTOMER_ID', String(custId || '')); } catch (e) {}
+      return origSelect.apply(this, arguments);
+    };
+  }
+  document.addEventListener('DOMContentLoaded', () => {
+    setTimeout(() => {
+      try {
+        const savedId = localStorage.getItem('GRM_CRM_ACTIVE_CUSTOMER_ID');
+        if (savedId && !window.ACTIVE_CUSTOMER_ID && typeof window.selectCustomer === 'function') {
+          window.selectCustomer(savedId);
+        } else if (window.ACTIVE_CUSTOMER_ID && typeof window.checkActiveCustomerBulkRequests === 'function') {
+          window.checkActiveCustomerBulkRequests();
+        }
+      } catch (e) {}
+    }, 1200);
+  });
+})();

@@ -3651,6 +3651,21 @@ if ($action === 'create_bulk_price_request' && $_SERVER['REQUEST_METHOD'] === 'P
     try {
         $linkToken = bin2hex(random_bytes(16));
         try {
+            $bCols = $pdo->query("SHOW COLUMNS FROM `bulk_price_requests`")->fetchAll(PDO::FETCH_COLUMN);
+            if (!in_array('link_token', $bCols, true)) {
+                $pdo->exec("ALTER TABLE `bulk_price_requests` ADD COLUMN `link_token` VARCHAR(64) NULL");
+            }
+            if (!in_array('send_count', $bCols, true)) {
+                $pdo->exec("ALTER TABLE `bulk_price_requests` ADD COLUMN `send_count` INT NOT NULL DEFAULT 1");
+            }
+            if (!in_array('link_click_count', $bCols, true)) {
+                $pdo->exec("ALTER TABLE `bulk_price_requests` ADD COLUMN `link_click_count` INT NOT NULL DEFAULT 0");
+            }
+            if (!in_array('max_sends', $bCols, true)) {
+                $pdo->exec("ALTER TABLE `bulk_price_requests` ADD COLUMN `max_sends` INT NOT NULL DEFAULT 3");
+            }
+        } catch (Exception $colEx) {}
+        try {
             $stmt = $pdo->prepare("
                 INSERT INTO `bulk_price_requests`
                 (`request_code`, `customer_name`, `customer_phone`, `product_name`, `size`, `quantity`, `selling_price`, `requested_price`, `total_requested_amount`, `staff_id`, `staff_name`, `staff_phone`, `admin_phone`, `link_token`, `send_count`, `link_click_count`, `max_sends`, `status`, `created_at`)
@@ -3714,7 +3729,7 @@ if ($action === 'create_bulk_price_request' && $_SERVER['REQUEST_METHOD'] === 'P
                 $cleanAdminPhone = '91' . $cleanAdminPhone;
             }
             // Determine public base URL for mobile WhatsApp links
-            $publicBaseUrl = 'https://mediumturquoise-dugong-987946.hostingersite.com';
+            $publicBaseUrl = 'https://maroon-partridge-532881.hostingersite.com';
             if (!empty($_SERVER['HTTP_HOST']) && strpos($_SERVER['HTTP_HOST'], 'localhost') === false && strpos($_SERVER['HTTP_HOST'], '127.0.0.1') === false) {
                 $proto = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
                 $publicBaseUrl = $proto . '://' . $_SERVER['HTTP_HOST'];
@@ -6001,21 +6016,26 @@ if ($action === 'save_product' && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 $reserved = (int)($p['reserved_stock'] ?? ($p['reservedStock'] ?? 0));
                 $image = $p['image'] ?? '';
 
-                // If base64 data URL, automatically save as a file on disk to optimize storage
+                // If base64 data URL, try Cloudinary first (if configured in .env), otherwise save locally
                 if (!empty($image) && str_starts_with($image, 'data:image/')) {
-                    $uploadDir = __DIR__ . '/uploads/products/';
-                    if (!is_dir($uploadDir)) {
-                        @mkdir($uploadDir, 0777, true);
-                    }
-                    if (preg_match('/^data:image\/(\w+);base64,/', $image, $typeMatch)) {
-                        $rawBase64 = substr($image, strpos($image, ',') + 1);
-                        $ext = strtolower($typeMatch[1]);
-                        if ($ext === 'jpeg') $ext = 'jpg';
-                        $decoded = base64_decode($rawBase64);
-                        if ($decoded !== false) {
-                            $imgName = 'prod_' . time() . '_' . rand(1000, 9999) . '.' . $ext;
-                            if (@file_put_contents($uploadDir . $imgName, $decoded)) {
-                                $image = 'uploads/products/' . $imgName;
+                    $cldRes = uploadImageToCloudinary($image, 'grm_crm/products');
+                    if (!empty($cldRes['success']) && !empty($cldRes['secure_url'])) {
+                        $image = $cldRes['secure_url'];
+                    } else {
+                        $uploadDir = __DIR__ . '/uploads/products/';
+                        if (!is_dir($uploadDir)) {
+                            @mkdir($uploadDir, 0777, true);
+                        }
+                        if (preg_match('/^data:image\/(\w+);base64,/', $image, $typeMatch)) {
+                            $rawBase64 = substr($image, strpos($image, ',') + 1);
+                            $ext = strtolower($typeMatch[1]);
+                            if ($ext === 'jpeg') $ext = 'jpg';
+                            $decoded = base64_decode($rawBase64);
+                            if ($decoded !== false) {
+                                $imgName = 'prod_' . time() . '_' . rand(1000, 9999) . '.' . $ext;
+                                if (@file_put_contents($uploadDir . $imgName, $decoded)) {
+                                    $image = 'uploads/products/' . $imgName;
+                                }
                             }
                         }
                     }
@@ -9385,6 +9405,72 @@ if ($action === 'delete_broadcast_template' && $_SERVER['REQUEST_METHOD'] === 'P
  * Bypasses unauthenticated shared host mail() and delivers directly to Primary Gmail Inbox
  * Supports SSL on port 465 (Hostinger / Gmail / Brevo / Sendgrid) and TLS on port 587
  */
+/**
+ * Upload a base64 data URL or local image file to Cloudinary using .env credentials.
+ * Returns ['success' => bool, 'secure_url' => string, 'public_id' => string, 'error' => string].
+ */
+function uploadImageToCloudinary($fileDataUrl, $folder = 'grm_crm/products') {
+    $cloudName = getenv('CLOUDINARY_CLOUD_NAME') ?: ($_ENV['CLOUDINARY_CLOUD_NAME'] ?? '');
+    $apiKey = getenv('CLOUDINARY_API_KEY') ?: ($_ENV['CLOUDINARY_API_KEY'] ?? '');
+    $apiSecret = getenv('CLOUDINARY_API_SECRET') ?: ($_ENV['CLOUDINARY_API_SECRET'] ?? '');
+
+    if ((empty($cloudName) || empty($apiKey) || empty($apiSecret)) && file_exists(__DIR__ . '/.env')) {
+        foreach (file(__DIR__ . '/.env', FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $line) {
+            $line = trim($line);
+            if ($line === '' || str_starts_with($line, '#') || strpos($line, '=') === false) continue;
+            list($k, $v) = explode('=', $line, 2);
+            $k = trim($k);
+            $v = trim($v, " \t\n\r\0\x0B\"'");
+            if ($k === 'CLOUDINARY_CLOUD_NAME' && empty($cloudName)) $cloudName = $v;
+            if ($k === 'CLOUDINARY_API_KEY' && empty($apiKey)) $apiKey = $v;
+            if ($k === 'CLOUDINARY_API_SECRET' && empty($apiSecret)) $apiSecret = $v;
+        }
+    }
+
+    if (empty($cloudName) || empty($apiKey) || empty($apiSecret)) {
+        return ['success' => false, 'configured' => false, 'error' => 'Cloudinary credentials not configured'];
+    }
+
+    if (!function_exists('curl_init')) {
+        return ['success' => false, 'configured' => true, 'error' => 'PHP cURL extension is not enabled'];
+    }
+
+    $timestamp = time();
+    $signature = sha1("folder={$folder}&timestamp={$timestamp}" . $apiSecret);
+    $endpoint = "https://api.cloudinary.com/v1_1/" . rawurlencode($cloudName) . "/image/upload";
+
+    $ch = curl_init($endpoint);
+    curl_setopt_array($ch, [
+        CURLOPT_POST => true,
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_TIMEOUT => 20,
+        CURLOPT_POSTFIELDS => [
+            'file' => $fileDataUrl,
+            'folder' => $folder,
+            'timestamp' => $timestamp,
+            'api_key' => $apiKey,
+            'signature' => $signature
+        ]
+    ]);
+    $resp = curl_exec($ch);
+    $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    $curlErr = curl_error($ch);
+    curl_close($ch);
+
+    if ($resp === false || $httpCode >= 400) {
+        return ['success' => false, 'configured' => true, 'error' => $curlErr ?: "Cloudinary HTTP {$httpCode}"];
+    }
+    $json = json_decode($resp, true);
+    if (!empty($json['secure_url'])) {
+        return [
+            'success' => true,
+            'secure_url' => $json['secure_url'],
+            'public_id' => $json['public_id'] ?? ''
+        ];
+    }
+    return ['success' => false, 'configured' => true, 'error' => $json['error']['message'] ?? 'Cloudinary upload failed'];
+}
+
 function sendDirectSmtpMail($to, $subject, $htmlBody, $plainBody = '', $smtpConfig = []) {
     $cfg = [
         'enabled' => false,
@@ -9670,12 +9756,11 @@ if ($action === 'request_backup_download') {
             $requestCode, $requesterId, $requesterName, $requesterRole, $ip, $adminEmail, $tokenApprove, $tokenReject, $expiresAtStr, $nowStr
         ]);
 
-        $publicBaseUrl = 'https://mediumturquoise-dugong-987946.hostingersite.com';
+        $publicBaseUrl = 'https://maroon-partridge-532881.hostingersite.com';
         if (!empty($_SERVER['HTTP_HOST']) && strpos($_SERVER['HTTP_HOST'], 'localhost') === false && strpos($_SERVER['HTTP_HOST'], '127.0.0.1') === false) {
-            $proto = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
-            $publicBaseUrl = $proto . '://' . $_SERVER['HTTP_HOST'];
-        } elseif (defined('APP_URL') && !empty(APP_URL)) {
-            $publicBaseUrl = rtrim(APP_URL, '/');
+            $publicBaseUrl = 'https://' . $_SERVER['HTTP_HOST'];
+        } elseif (defined('APP_URL') && !empty(APP_URL) && strpos(APP_URL, 'localhost') === false && strpos(APP_URL, '127.0.0.1') === false) {
+            $publicBaseUrl = preg_replace('/^http:\/\//i', 'https://', rtrim(APP_URL, '/'));
         }
 
         $approveUrl = $publicBaseUrl . '/api.php?action=verify_backup_request&token=' . $tokenApprove;
@@ -9782,43 +9867,15 @@ if ($action === 'request_backup_download') {
         $mailMethod = 'NONE';
         $mailError = null;
 
-        // 1. Try Authenticated Socket SMTP first (Guaranteed direct-to-inbox, SPF & DKIM verified)
+        // 1. Try Authenticated Socket SMTP (SPF & DKIM verified; no unauthenticated mail() fallback)
         $smtpRes = sendDirectSmtpMail($adminEmail, $cleanSubject, $htmlMessage, $plainText);
         if (!empty($smtpRes['success'])) {
             $mailSent = true;
             $mailMethod = 'SMTP';
         } else {
-            $mailError = $smtpRes['error'] ?? null;
-
-            // 2. Fallback to PHP mail() with strict Anti-Spam headers
-            // CRITICAL ANTI-SPAM FIX: REMOVED "Precedence: bulk", REMOVED "X-Priority: 1", REMOVED "Importance: High"
-            $headers = "MIME-Version: 1.0\r\n";
-            $headers .= "From: GRM CRM Security Shield <{$fromEmail}>\r\n";
-            $headers .= "Reply-To: {$fromEmail}\r\n";
-            $headers .= "Return-Path: <{$fromEmail}>\r\n";
-            $headers .= "Date: " . date('r') . "\r\n";
-            $headers .= "Message-ID: <" . time() . "." . bin2hex(random_bytes(8)) . "@" . $hostDomain . ">\r\n";
-            $headers .= "X-Mailer: GRM-CRM-Mailer/3.0\r\n";
-            $headers .= "Auto-Submitted: auto-generated\r\n";
-            $headers .= "X-Auto-Response-Suppress: All\r\n";
-            $headers .= "Content-Type: multipart/alternative; boundary=\"{$boundary}\"\r\n";
-
-            // RFC 2045 Base64 encoded parts ensure zero line-length violations and zero spam penalties
-            $fullBody = "--{$boundary}\r\n"
-                . "Content-Type: text/plain; charset=UTF-8\r\n"
-                . "Content-Transfer-Encoding: base64\r\n\r\n"
-                . chunk_split(base64_encode($plainText)) . "\r\n"
-                . "--{$boundary}\r\n"
-                . "Content-Type: text/html; charset=UTF-8\r\n"
-                . "Content-Transfer-Encoding: base64\r\n\r\n"
-                . chunk_split(base64_encode($htmlMessage)) . "\r\n"
-                . "--{$boundary}--\r\n";
-
-            $rawMailSuccess = @mail($adminEmail, $cleanSubject, $fullBody, $headers, "-f" . $fromEmail);
-            if ($rawMailSuccess) {
-                $mailSent = true;
-                $mailMethod = 'PHP_MAIL';
-            }
+            $mailError = $smtpRes['error'] ?? 'SMTP delivery failed.';
+            $mailMethod = 'SMTP_FAILED';
+            error_log("[GRM CRM Backup Email] SMTP delivery failed for {$adminEmail}: {$mailError}");
         }
 
         // 2. Dispatch Instant WhatsApp Security Authorization Link to Super Admin Phone
@@ -9975,7 +10032,8 @@ if ($action === 'check_backup_request_status') {
 if ($action === 'verify_backup_request') {
     // Explicitly set text/html so browser never renders raw source code with Pretty-print
     header('Content-Type: text/html; charset=UTF-8');
-    $token = trim($_GET['token'] ?? '');
+    $isPost = ($_SERVER['REQUEST_METHOD'] === 'POST');
+    $token = trim($isPost ? ($_POST['token'] ?? '') : ($_GET['token'] ?? ''));
 
     function renderVerifyHtmlPage($title, $icon, $themeColor, $message, $meta = []) {
         $metaHtml = '';
@@ -10069,6 +10127,43 @@ HTML;
             if ($isExpired) {
                 $pdo->prepare("UPDATE `backup_download_requests` SET `status` = 'EXPIRED' WHERE `id` = ?")->execute([$req['id']]);
                 $req['status'] = 'EXPIRED';
+            } elseif (!$isPost) {
+                $actionLabel = $isApprove ? 'Confirm Approve Backup' : 'Confirm Decline Request';
+                $themeColor = $isApprove ? '#059669' : '#dc2626';
+                $safeToken = htmlspecialchars($token, ENT_QUOTES, 'UTF-8');
+                $safeCode = htmlspecialchars($req['request_code'], ENT_QUOTES, 'UTF-8');
+                $safeRequester = htmlspecialchars($req['requester_name'] . ' (' . $req['requester_role'] . ')', ENT_QUOTES, 'UTF-8');
+                echo <<<HTML
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{$actionLabel} — GRM CRM</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; background: #0f172a; color: #0f172a; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 16px; margin: 0; }
+    .card { width: 100%; max-width: 440px; background: #fff; border-radius: 20px; padding: 28px; box-shadow: 0 20px 45px rgba(0,0,0,0.45); text-align: center; }
+    .btn { width: 100%; padding: 14px; border: 0; border-radius: 12px; background: {$themeColor}; color: #fff; font-size: 15px; font-weight: 700; cursor: pointer; margin-top: 16px; }
+    .meta { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 12px; margin: 16px 0; text-align: left; font-size: 13px; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h2 style="margin-top:0;">{$actionLabel}</h2>
+    <p style="color:#475569;font-size:14px;">Please confirm this database backup action:</p>
+    <div class="meta">
+      <div><strong>Request Code:</strong> {$safeCode}</div>
+      <div><strong>Requested By:</strong> {$safeRequester}</div>
+    </div>
+    <form method="POST" action="api.php?action=verify_backup_request">
+      <input type="hidden" name="token" value="{$safeToken}">
+      <button type="submit" class="btn">{$actionLabel}</button>
+    </form>
+  </div>
+</body>
+</html>
+HTML;
+                exit;
             } elseif ($isApprove) {
                 $downloadToken = bin2hex(random_bytes(24));
                 $newExpiresAt = date('Y-m-d H:i:s', time() + 3600); // Fresh 60-minute download validity
@@ -10215,13 +10310,31 @@ if ($action === 'backup_db') {
             }
         }
 
+        // Bundle uploaded product/media images into backup JSON
+        $mediaFiles = [];
+        $uploadsDir = __DIR__ . '/uploads';
+        if (is_dir($uploadsDir)) {
+            $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($uploadsDir, RecursiveDirectoryIterator::SKIP_DOTS));
+            foreach ($it as $fileInfo) {
+                if (!$fileInfo->isFile()) continue;
+                $ext = strtolower($fileInfo->getExtension());
+                if (!in_array($ext, ['jpg', 'jpeg', 'png', 'gif', 'webp', 'svg'], true)) continue;
+                $relPath = 'uploads/' . str_replace('\\', '/', substr($fileInfo->getPathname(), strlen($uploadsDir) + 1));
+                $rawBytes = @file_get_contents($fileInfo->getPathname());
+                if ($rawBytes !== false) {
+                    $mediaFiles[$relPath] = base64_encode($rawBytes);
+                }
+            }
+        }
+
         $backupData = [
             "version" => "2.5.0",
             "backup_date" => date("Y-m-d H:i:s"),
             "generator" => "GRM_CRM_MYSQL_BACKUP_ENGINE",
             "database" => DB_NAME,
             "total_records" => $totalRecordCount,
-            "tables" => $stateResponse
+            "tables" => $stateResponse,
+            "media_files" => $mediaFiles
         ];
 
         // Audit log the backup event
@@ -10242,21 +10355,272 @@ if ($action === 'backup_db') {
     }
 }
 
-if ($action === 'restore_db') {
-    header('Content-Type: application/json');
-    
-    // Read raw JSON body or uploaded file
-    $rawInput = file_get_contents('php://input');
-    $payload = json_decode($rawInput, true);
+if ($action === 'backup_zip') {
+    if (!class_exists('ZipArchive')) {
+        http_response_code(500);
+        header('Content-Type: application/json');
+        echo json_encode(["status" => "error", "message" => "PHP ZipArchive extension is not enabled on this server."]);
+        exit;
+    }
+    try {
+        $tables = [
+            'users', 'whatsapp_accounts', 'customers', 'queries',
+            'messages', 'products', 'orders', 'followups',
+            'categories', 'subcategories', 'attributes', 'dnd_records', 'audit_logs'
+        ];
+        $stateResponse = [];
+        $totalRecordCount = 0;
+        $cloudinaryRefCount = 0;
 
-    if (!$payload && isset($_FILES['backup_file']['tmp_name'])) {
-        $fileContent = file_get_contents($_FILES['backup_file']['tmp_name']);
-        $payload = json_decode($fileContent, true);
+        foreach ($tables as $t) {
+            $check = $pdo->query("SHOW TABLES LIKE " . $pdo->quote($t))->fetch();
+            if ($check) {
+                $rows = $pdo->query("SELECT * FROM `$t`")->fetchAll(PDO::FETCH_ASSOC);
+                $stateResponse[$t] = $rows;
+                $totalRecordCount += count($rows);
+                if ($t === 'products') {
+                    foreach ($rows as $r) {
+                        if (!empty($r['image']) && str_contains($r['image'], 'res.cloudinary.com')) {
+                            $cloudinaryRefCount++;
+                        }
+                    }
+                }
+            }
+        }
+
+        $dbPayload = [
+            "version" => "2.6.0",
+            "backup_date" => date("Y-m-d H:i:s"),
+            "generator" => "GRM_CRM_ZIP_BACKUP_ENGINE",
+            "database" => DB_NAME,
+            "total_records" => $totalRecordCount,
+            "tables" => $stateResponse
+        ];
+
+        $tmpZip = tempnam(sys_get_temp_dir(), 'grm_bk_') . '.zip';
+        $zip = new ZipArchive();
+        if ($zip->open($tmpZip, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true) {
+            throw new Exception("Failed to create temporary ZIP archive.");
+        }
+
+        $zip->addFromString('CRM_BACKUP/database.json', json_encode($dbPayload, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
+
+        $manifestFiles = [];
+        $allowedDirs = ['products', 'profiles', 'documents'];
+        foreach ($allowedDirs as $subDir) {
+            $dirPath = __DIR__ . '/uploads/' . $subDir;
+            if (!is_dir($dirPath)) continue;
+            $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($dirPath, RecursiveDirectoryIterator::SKIP_DOTS));
+            foreach ($it as $fileInfo) {
+                if (!$fileInfo->isFile()) continue;
+                $ext = strtolower($fileInfo->getExtension());
+                if (!in_array($ext, ['jpg', 'jpeg', 'png', 'gif', 'webp', 'svg', 'pdf'], true)) continue;
+                $relPath = 'uploads/' . $subDir . '/' . str_replace('\\', '/', substr($fileInfo->getPathname(), strlen($dirPath) + 1));
+                $zip->addFile($fileInfo->getPathname(), 'CRM_BACKUP/' . $relPath);
+                $manifestFiles[] = [
+                    'path' => $relPath,
+                    'size' => $fileInfo->getSize(),
+                    'sha256' => hash_file('sha256', $fileInfo->getPathname())
+                ];
+            }
+        }
+
+        $manifest = [
+            'version' => '2.6.0',
+            'backup_date' => date('Y-m-d H:i:s'),
+            'database' => DB_NAME,
+            'total_records' => $totalRecordCount,
+            'cloudinary_references' => $cloudinaryRefCount,
+            'local_media_count' => count($manifestFiles),
+            'files' => $manifestFiles
+        ];
+        $zip->addFromString('CRM_BACKUP/backup_manifest.json', json_encode($manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+        $zip->close();
+
+        header('Content-Type: application/zip');
+        header('Content-Disposition: attachment; filename="grm_crm_backup_' . date("Ymd_His") . '.zip"');
+        header('Content-Length: ' . filesize($tmpZip));
+        readfile($tmpZip);
+        @unlink($tmpZip);
+        exit;
+    } catch (Exception $e) {
+        http_response_code(500);
+        header('Content-Type: application/json');
+        echo json_encode(["status" => "error", "message" => "ZIP backup failed: " . $e->getMessage()]);
+        exit;
+    }
+}
+
+if ($action === 'restore_zip') {
+    header('Content-Type: application/json');
+    if (!class_exists('ZipArchive')) {
+        http_response_code(500);
+        echo json_encode(["status" => "error", "message" => "PHP ZipArchive extension is not enabled."]);
+        exit;
+    }
+    if (empty($_FILES['backup_file']['tmp_name']) || !is_uploaded_file($_FILES['backup_file']['tmp_name'])) {
+        http_response_code(400);
+        echo json_encode(["status" => "error", "message" => "No ZIP backup file uploaded."]);
+        exit;
     }
 
-    if (!$payload) {
+    $zip = new ZipArchive();
+    if ($zip->open($_FILES['backup_file']['tmp_name']) !== true) {
         http_response_code(400);
-        echo json_encode(["status" => "error", "message" => "Invalid or unreadable backup JSON payload."]);
+        echo json_encode(["status" => "error", "message" => "Corrupted or invalid ZIP archive."]);
+        exit;
+    }
+
+    $dbJson = $zip->getFromName('CRM_BACKUP/database.json');
+    if ($dbJson === false) {
+        $zip->close();
+        http_response_code(400);
+        echo json_encode(["status" => "error", "message" => "Invalid CRM ZIP backup: CRM_BACKUP/database.json not found."]);
+        exit;
+    }
+
+    if (strncmp($dbJson, "\xEF\xBB\xBF", 3) === 0) {
+        $dbJson = substr($dbJson, 3);
+    }
+    $payload = json_decode($dbJson, true);
+    if (json_last_error() !== JSON_ERROR_NONE || !is_array($payload) || empty($payload['tables'])) {
+        $zip->close();
+        http_response_code(400);
+        echo json_encode(["status" => "error", "message" => "Invalid database.json inside ZIP: " . json_last_error_msg()]);
+        exit;
+    }
+
+    try {
+        $pdo->beginTransaction();
+        $pdo->exec("SET FOREIGN_KEY_CHECKS = 0;");
+        $restoredTables = [];
+        $totalRestoredRows = 0;
+
+        foreach ($payload['tables'] as $tableName => $rows) {
+            if (!is_array($rows)) continue;
+            $check = $pdo->query("SHOW TABLES LIKE " . $pdo->quote($tableName))->fetch();
+            if (!$check) continue;
+            $pdo->exec("DELETE FROM `$tableName`;");
+            if (!empty($rows)) {
+                $tableColsStmt = $pdo->query("SHOW COLUMNS FROM `$tableName`");
+                $existingCols = $tableColsStmt ? $tableColsStmt->fetchAll(PDO::FETCH_COLUMN) : [];
+                $cols = array_values(array_intersect(array_keys($rows[0]), $existingCols));
+                if (!empty($cols)) {
+                    $colList = implode("`, `", array_map(function($c) { return str_replace('`', '', $c); }, $cols));
+                    $placeholders = implode(", ", array_fill(0, count($cols), "?"));
+                    $insertStmt = $pdo->prepare("INSERT INTO `$tableName` (`$colList`) VALUES ($placeholders)");
+                    foreach ($rows as $row) {
+                        $values = [];
+                        foreach ($cols as $col) {
+                            $values[] = $row[$col] ?? null;
+                        }
+                        $insertStmt->execute($values);
+                        $totalRestoredRows++;
+                    }
+                }
+            }
+            $restoredTables[] = $tableName;
+        }
+
+        $pdo->exec("SET FOREIGN_KEY_CHECKS = 1;");
+        $pdo->commit();
+
+        $restoredMediaCount = 0;
+        for ($i = 0; $i < $zip->numFiles; $i++) {
+            $entryName = $zip->getNameIndex($i);
+            if (strpos($entryName, 'CRM_BACKUP/uploads/') !== 0 || str_ends_with($entryName, '/')) continue;
+            if (strpos($entryName, '..') !== false) continue;
+            $relPath = substr($entryName, strlen('CRM_BACKUP/'));
+            $ext = strtolower(pathinfo($relPath, PATHINFO_EXTENSION));
+            if (!in_array($ext, ['jpg', 'jpeg', 'png', 'gif', 'webp', 'svg', 'pdf'], true)) continue;
+            $contents = $zip->getFromIndex($i);
+            if ($contents === false) continue;
+            $destPath = __DIR__ . '/' . $relPath;
+            if (!is_dir(dirname($destPath))) {
+                @mkdir(dirname($destPath), 0755, true);
+            }
+            if (@file_put_contents($destPath, $contents) !== false) {
+                $restoredMediaCount++;
+            }
+        }
+        $zip->close();
+
+        echo json_encode([
+            "status" => "success",
+            "message" => "ZIP backup restored successfully!",
+            "restored_tables" => $restoredTables,
+            "total_rows" => $totalRestoredRows,
+            "restored_media_files" => $restoredMediaCount
+        ]);
+        exit;
+    } catch (Exception $e) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        $pdo->exec("SET FOREIGN_KEY_CHECKS = 1;");
+        $zip->close();
+        http_response_code(500);
+        echo json_encode(["status" => "error", "message" => "ZIP restore failed: " . $e->getMessage()]);
+        exit;
+    }
+}
+
+if ($action === 'restore_db') {
+    header('Content-Type: application/json');
+
+    // Read raw JSON body or uploaded file
+    $rawInput = file_get_contents('php://input');
+    if (($rawInput === false || $rawInput === '') && isset($_FILES['backup_file']['tmp_name']) && is_uploaded_file($_FILES['backup_file']['tmp_name'])) {
+        $rawInput = file_get_contents($_FILES['backup_file']['tmp_name']);
+    }
+
+    if ($rawInput === false || trim($rawInput) === '') {
+        $contentLength = isset($_SERVER['CONTENT_LENGTH']) ? (int)$_SERVER['CONTENT_LENGTH'] : 0;
+        $postMax = ini_get('post_max_size');
+        http_response_code(400);
+        if ($contentLength > 0) {
+            echo json_encode([
+                "status" => "error",
+                "message" => "Backup payload was empty or truncated by server limits (Content-Length: {$contentLength} bytes, PHP post_max_size: {$postMax})."
+            ]);
+        } else {
+            echo json_encode(["status" => "error", "message" => "Empty backup payload received."]);
+        }
+        exit;
+    }
+
+    // Strip UTF-8 BOM if present
+    if (strncmp($rawInput, "\xEF\xBB\xBF", 3) === 0) {
+        $rawInput = substr($rawInput, 3);
+    }
+
+    $payload = json_decode($rawInput, true);
+    if (json_last_error() === JSON_ERROR_UTF16) {
+        // Replace unpaired UTF-16 surrogate escapes (e.g. truncated WhatsApp emojis like \uD83D)
+        $sanitized = preg_replace(
+            '/\\\\u(d[89ab][0-9a-f]{2})(?!\\\\u[d][cdef][0-9a-f]{2})|(?<!\\\\u[d][89ab][0-9a-f]{2})\\\\u(d[cdef][0-9a-f]{2})/i',
+            '\\uFFFD',
+            $rawInput
+        );
+        if ($sanitized !== null) {
+            $payload = json_decode($sanitized, true);
+        }
+    }
+    if (json_last_error() !== JSON_ERROR_NONE || !is_array($payload)) {
+        http_response_code(400);
+        echo json_encode([
+            "status" => "error",
+            "message" => "Invalid backup JSON payload: " . json_last_error_msg()
+        ]);
+        exit;
+    }
+
+    $hasTables = isset($payload['tables']) && is_array($payload['tables']);
+    $hasData = (isset($payload['data']) && is_array($payload['data'])) || (isset($payload['crm_state']) && is_array($payload['crm_state']));
+    if (!$hasTables && !$hasData) {
+        http_response_code(400);
+        echo json_encode([
+            "status" => "error",
+            "message" => "Invalid CRM backup structure: missing 'tables', 'data', or 'crm_state'."
+        ]);
         exit;
     }
 
@@ -10279,7 +10643,13 @@ if ($action === 'restore_db') {
                 $pdo->exec("DELETE FROM `$tableName`;");
 
                 if (!empty($rows)) {
-                    $cols = array_keys($rows[0]);
+                    $tableColsStmt = $pdo->query("SHOW COLUMNS FROM `$tableName`");
+                    $existingCols = $tableColsStmt ? $tableColsStmt->fetchAll(PDO::FETCH_COLUMN) : [];
+                    $cols = array_values(array_intersect(array_keys($rows[0]), $existingCols));
+                    if (empty($cols)) {
+                        $restoredTables[] = $tableName;
+                        continue;
+                    }
                     $colList = implode("`, `", array_map(function($c) { return str_replace('`', '', $c); }, $cols));
                     $placeholders = implode(", ", array_fill(0, count($cols), "?"));
 
@@ -10391,12 +10761,35 @@ if ($action === 'restore_db') {
 
         $pdo->commit();
 
+        // Restore bundled media/product images if present
+        $restoredMediaCount = 0;
+        if (isset($payload['media_files']) && is_array($payload['media_files'])) {
+            foreach ($payload['media_files'] as $relPath => $b64Content) {
+                if (!is_string($relPath) || !is_string($b64Content)) continue;
+                $relPath = str_replace('\\', '/', ltrim($relPath, '/'));
+                if (strpos($relPath, 'uploads/') !== 0 || strpos($relPath, '..') !== false) continue;
+                $ext = strtolower(pathinfo($relPath, PATHINFO_EXTENSION));
+                if (!in_array($ext, ['jpg', 'jpeg', 'png', 'gif', 'webp', 'svg'], true)) continue;
+                $decoded = base64_decode($b64Content, true);
+                if ($decoded === false) continue;
+                $destPath = __DIR__ . '/' . $relPath;
+                $destDir = dirname($destPath);
+                if (!is_dir($destDir)) {
+                    @mkdir($destDir, 0755, true);
+                }
+                if (@file_put_contents($destPath, $decoded) !== false) {
+                    $restoredMediaCount++;
+                }
+            }
+        }
+
         echo json_encode([
             "status" => "success",
             "message" => "Database successfully restored into MySQL (" . DB_NAME . ")!",
             "database" => DB_NAME,
             "restored_tables" => $restoredTables,
-            "total_rows" => $totalRestoredRows
+            "total_rows" => $totalRestoredRows,
+            "restored_media_files" => $restoredMediaCount
         ]);
         exit;
     } catch (Exception $e) {
