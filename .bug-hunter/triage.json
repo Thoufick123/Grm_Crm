@@ -1,0 +1,230 @@
+{
+  "generatedAt": "2026-12-02T04:47:19.471Z",
+  "target": "C:\\xampp\\htdocs\\new folder\\crm-apps\\crm-apps\\crm-app",
+  "totalFiles": 26,
+  "scannableFiles": 26,
+  "strategy": "large-codebase",
+  "modeFile": "modes/large-codebase.md",
+  "needsLoop": true,
+  "fileBudget": 1,
+  "avgLines": 2616,
+  "avgTokensPerFile": 31444,
+  "estimatedTotalLines": 68016,
+  "estimatedSourceTokens": 817530,
+  "sampledFiles": 26,
+  "plannedChunkCount": 7,
+  "domains": [
+    {
+      "path": ".",
+      "tier": "CRITICAL",
+      "fileCount": 10,
+      "riskBreakdown": {
+        "critical": 3,
+        "high": 2,
+        "medium": 5,
+        "low": 0,
+        "context-only": 0
+      }
+    },
+    {
+      "path": "bridge",
+      "tier": "CRITICAL",
+      "fileCount": 2,
+      "riskBreakdown": {
+        "critical": 1,
+        "high": 0,
+        "medium": 1,
+        "low": 0,
+        "context-only": 0
+      }
+    },
+    {
+      "path": "services",
+      "tier": "HIGH",
+      "fileCount": 5,
+      "riskBreakdown": {
+        "critical": 0,
+        "high": 5,
+        "medium": 0,
+        "low": 0,
+        "context-only": 0
+      }
+    },
+    {
+      "path": "config",
+      "tier": "HIGH",
+      "fileCount": 1,
+      "riskBreakdown": {
+        "critical": 0,
+        "high": 1,
+        "medium": 0,
+        "low": 0,
+        "context-only": 0
+      }
+    },
+    {
+      "path": "voice_translator",
+      "tier": "MEDIUM",
+      "fileCount": 4,
+      "riskBreakdown": {
+        "critical": 0,
+        "high": 0,
+        "medium": 4,
+        "low": 0,
+        "context-only": 0
+      }
+    },
+    {
+      "path": "migrations",
+      "tier": "LOW",
+      "fileCount": 2,
+      "riskBreakdown": {
+        "critical": 0,
+        "high": 0,
+        "medium": 0,
+        "low": 2,
+        "context-only": 0
+      }
+    },
+    {
+      "path": "assets",
+      "tier": "LOW",
+      "fileCount": 2,
+      "riskBreakdown": {
+        "critical": 0,
+        "high": 0,
+        "medium": 0,
+        "low": 2,
+        "context-only": 0
+      }
+    }
+  ],
+  "domainSummaries": [
+    "./ (10 files, CRITICAL)",
+    "bridge/ (2 files, CRITICAL)",
+    "services/ (5 files, HIGH)",
+    "config/ (1 files, HIGH)",
+    "voice_translator/ (4 files, MEDIUM)",
+    "migrations/ (2 files, LOW)",
+    "assets/ (2 files, LOW)"
+  ],
+  "scanOrder": [
+    "auth.php",
+    "bridge\\server.js",
+    "login.php",
+    "webhook.php",
+    "api.php",
+    "config\\db.php",
+    "services\\AudioConversionService.php",
+    "services\\SpeechRecognitionService.php",
+    "services\\TextToSpeechService.php",
+    "services\\TranslationService.php",
+    "services\\WhatsAppMediaService.php",
+    "sse.php",
+    "bridge\\voice-signaling.js",
+    "crm_app.js",
+    "ecosystem.config.js",
+    "index.php",
+    "logout.php",
+    "tailwind.config.js",
+    "voice_translator\\process_voice.php",
+    "voice_translator\\receive_voice.php",
+    "voice_translator\\record_voice.php",
+    "voice_translator\\send_voice.php",
+    "assets\\js\\crm-voice.js",
+    "assets\\js\\voice-recorder.js",
+    "migrations\\migration_call_system.php",
+    "migrations\\migration_webrtc_voice.php"
+  ],
+  "coverageComplete": true,
+  "coverageLimitations": [],
+  "tokenEstimate": {
+    "recon": 520,
+    "perHunterChunk": 564804,
+    "totalPipeline": 823250
+  },
+  "recommendations": [
+    "Large codebase — use domain-scoped auditing. Process one domain at a time.",
+    "2 CRITICAL domains to audit first.",
+    "Large files (avg 2616 lines) — FILE_BUDGET is 1. Chunking is important."
+  ],
+  "riskMap": {
+    "critical": [
+      "auth.php",
+      "bridge\\server.js",
+      "login.php",
+      "webhook.php"
+    ],
+    "high": [
+      "api.php",
+      "config\\db.php",
+      "services\\AudioConversionService.php",
+      "services\\SpeechRecognitionService.php",
+      "services\\TextToSpeechService.php",
+      "services\\TranslationService.php",
+      "services\\WhatsAppMediaService.php",
+      "sse.php"
+    ],
+    "medium": [
+      "bridge\\voice-signaling.js",
+      "crm_app.js",
+      "ecosystem.config.js",
+      "index.php",
+      "logout.php",
+      "tailwind.config.js",
+      "voice_translator\\process_voice.php",
+      "voice_translator\\receive_voice.php",
+      "voice_translator\\record_voice.php",
+      "voice_translator\\send_voice.php"
+    ],
+    "low": [
+      "assets\\js\\crm-voice.js",
+      "assets\\js\\voice-recorder.js",
+      "migrations\\migration_call_system.php",
+      "migrations\\migration_webrtc_voice.php"
+    ],
+    "context-only": []
+  },
+  "domainFileLists": {
+    ".": [
+      "api.php",
+      "auth.php",
+      "crm_app.js",
+      "ecosystem.config.js",
+      "index.php",
+      "login.php",
+      "logout.php",
+      "sse.php",
+      "tailwind.config.js",
+      "webhook.php"
+    ],
+    "bridge": [
+      "bridge\\server.js",
+      "bridge\\voice-signaling.js"
+    ],
+    "services": [
+      "services\\AudioConversionService.php",
+      "services\\SpeechRecognitionService.php",
+      "services\\TextToSpeechService.php",
+      "services\\TranslationService.php",
+      "services\\WhatsAppMediaService.php"
+    ],
+    "config": [
+      "config\\db.php"
+    ],
+    "voice_translator": [
+      "voice_translator\\process_voice.php",
+      "voice_translator\\receive_voice.php",
+      "voice_translator\\record_voice.php",
+      "voice_translator\\send_voice.php"
+    ],
+    "migrations": [
+      "migrations\\migration_call_system.php",
+      "migrations\\migration_webrtc_voice.php"
+    ],
+    "assets": [
+      "assets\\js\\crm-voice.js",
+      "assets\\js\\voice-recorder.js"
+    ]
+  }
+}
