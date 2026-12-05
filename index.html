@@ -3,7 +3,7 @@
 
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
   <meta http-equiv="Pragma" content="no-cache">
   <meta http-equiv="Expires" content="0">
@@ -96,24 +96,6 @@
     };
   </script>
   <script>
-    // Asynchronously load Tailwind JIT during idle time to prevent initial DOM parsing freeze (css/style.min.css already provides complete styling)
-    (function() {
-      function loadTailwind() {
-        if (window._tailwindLoaded) return;
-        window._tailwindLoaded = true;
-        var s = document.createElement('script');
-        s.src = 'js/tailwindcss.min.js';
-        s.async = true;
-        document.head.appendChild(s);
-      }
-      if ('requestIdleCallback' in window) {
-        requestIdleCallback(loadTailwind, { timeout: 2500 });
-      } else {
-        window.addEventListener('load', function() { setTimeout(loadTailwind, 500); });
-      }
-    })();
-  </script>
-  <script>
       // Prevent VS Code Live Server (Port 5500) from reloading on WhatsApp background file writes
       (function () {
         if (window.location.port === '5500') {
@@ -202,7 +184,7 @@
 
           var titles = {
             inbox: { title: 'WhatsApp Inbox & Customer Queue', sub: '' },
-            'bulk-assign': { title: 'Bulk WhatsApp Inquiry Assignment Hub', sub: 'Mass lead distribution & real-time conversion-to-order tracking' },
+            'bulk-assign': { title: 'Bulk WhatsApp Inquiry Assignment Hub', sub: '' },
             enquiries: { title: 'Customer Enquiries & Staff Assignment Hub', sub: 'Admin control room to distribute new customer leads to staff' },
             dashboard: { title: 'WhatsApp Dashboard', sub: '' },
             catalog: { title: 'Garment Product Catalog & Live Stock', sub: '' },
@@ -1035,16 +1017,18 @@
       /* Mobile Chat Panel Layout: Ensure Chat Stream & Input are 100% visible */
       #view-inbox,
       #submodule-inbox-chats {
-        height: 100% !important;
-        max-height: 100% !important;
+        height: calc(100svh - 56px) !important;
+        height: calc(100dvh - 56px) !important;
+        max-height: calc(100dvh - 56px) !important;
         min-height: 0 !important;
       }
 
       #chat-center-panel {
         display: flex !important;
         flex-direction: column !important;
-        height: 100% !important;
-        max-height: 100% !important;
+        height: calc(100svh - 56px) !important;
+        height: calc(100dvh - 56px) !important;
+        max-height: calc(100dvh - 56px) !important;
         min-height: 0 !important;
         position: relative !important;
         overflow: hidden !important;
@@ -1053,13 +1037,27 @@
       #chat-messages-stream {
         flex: 1 1 0% !important;
         min-height: 0 !important;
+        width: 100% !important;
+        max-width: 100vw !important;
+        box-sizing: border-box !important;
         overflow-y: auto !important;
+        overflow-x: hidden !important;
+        padding-left: 8px !important;
+        padding-right: 8px !important;
+        padding-bottom: 12px !important;
         -webkit-overflow-scrolling: touch;
+      }
+
+      #chat-messages-stream > * {
+        max-width: 100% !important;
+        box-sizing: border-box !important;
       }
 
       #chat-input-bar-container {
         position: relative !important;
-        bottom: 0 !important;
+        bottom: auto !important;
+        left: auto !important;
+        right: auto !important;
         z-index: 45 !important;
         background-color: #ffffff !important;
         border-top: 1px solid #e2e8f0 !important;
@@ -1067,12 +1065,21 @@
         padding-bottom: max(6px, env(safe-area-inset-bottom)) !important;
         padding-left: 6px !important;
         padding-right: 6px !important;
-        box-shadow: 0 -2px 10px rgba(0, 0, 0, 0.05) !important;
-        flex-shrink: 0 !important;
+        box-shadow: 0 -2px 10px rgba(0, 0, 0, 0.08) !important;
+        flex: 0 0 auto !important;
       }
 
-      #inbox-preset-templates-bar,
+      #inbox-preset-templates-bar {
+        flex: 0 0 auto !important;
+        margin-top: auto !important;
+        padding-top: 2px !important;
+        padding-bottom: 2px !important;
+        min-height: 28px !important;
+        max-height: 30px !important;
+      }
+
       #reply-lang-bar {
+        flex: 0 0 auto !important;
         padding-top: 2px !important;
         padding-bottom: 2px !important;
         min-height: 28px !important;
@@ -1080,19 +1087,36 @@
       }
 
       /* Single-row compact styling for input bar on small mobile screens */
+      #chat-input-bar-container {
+        width: 100% !important;
+        max-width: 100vw !important;
+        box-sizing: border-box !important;
+        overflow-x: hidden !important;
+      }
+
       #chat-input-bar-container form {
         display: flex !important;
         flex-direction: row !important;
+        flex-wrap: nowrap !important;
         align-items: center !important;
         gap: 4px !important;
         width: 100% !important;
+        max-width: 100% !important;
+        box-sizing: border-box !important;
+      }
+
+      #chat-input-bar-container form button {
+        flex-shrink: 0 !important;
+        padding-left: 6px !important;
+        padding-right: 6px !important;
       }
 
       #chat-input-text {
         font-size: 13px !important;
         padding-left: 8px !important;
         padding-right: 8px !important;
-        min-width: 48px !important;
+        min-width: 0 !important;
+        width: 0 !important;
         flex: 1 1 0% !important;
       }
 
@@ -1102,6 +1126,21 @@
         height: 34px !important;
         min-width: 34px !important;
         min-height: 34px !important;
+      }
+    }
+
+    @media (max-width: 380px) {
+      #chat-input-bar-container form button {
+        padding-left: 4px !important;
+        padding-right: 4px !important;
+        font-size: 11px !important;
+      }
+      #btn-voice-record,
+      #btn-send-chat {
+        width: 30px !important;
+        height: 30px !important;
+        min-width: 30px !important;
+        min-height: 30px !important;
       }
     }
 
@@ -1179,6 +1218,16 @@
         max-height: none;
         overflow: visible !important;
       }
+
+      #conversation-list-container > div {
+        padding: 8px 10px !important;
+        border-bottom: 1px solid #f1f5f9 !important;
+      }
+
+      #conversation-list-container p.line-clamp-2 {
+        -webkit-line-clamp: 1 !important;
+        margin-top: 2px !important;
+      }
     }
 
     /* Dedicated Print Styling for Packing Slips & Thermal Labels */
@@ -1238,6 +1287,205 @@
       .packing-slip-page:last-child {
         page-break-after: auto !important;
         break-after: auto !important;
+      }
+    }
+    /* ======================================================================
+       MOBILE ADMIN CHAT SCREEN (< 768px) — Exact Desktop Reference Parity
+       Desktop (>= 768px) is completely untouched.
+       ====================================================================== */
+    @media (max-width: 767px) {
+      #chat-center-panel.mobile-chat-screen:not(.hidden) {
+        position: fixed;
+        inset: 0;
+        width: 100%;
+        max-width: 100vw;
+        height: 100dvh;
+        max-height: 100dvh;
+        z-index: 40;
+        display: flex;
+        flex-direction: column;
+        min-height: 0;
+        overflow: hidden;
+        background-color: #efeae2;
+      }
+
+      #chat-center-panel.mobile-chat-screen .chat-header {
+        flex: 0 0 auto;
+        min-height: 52px;
+        padding: 6px 10px;
+      }
+
+      #chat-center-panel.mobile-chat-screen .chat-message-history {
+        flex: 1 1 auto;
+        min-height: 0;
+        overflow-y: auto;
+        overflow-x: hidden;
+        -webkit-overflow-scrolling: touch;
+      }
+
+      #chat-center-panel.mobile-chat-screen .quick-templates {
+        flex: 0 0 auto;
+        overflow-x: auto;
+        flex-wrap: nowrap;
+        -webkit-overflow-scrolling: touch;
+        padding: 6px 10px;
+      }
+
+      #chat-center-panel.mobile-chat-screen .language-selector {
+        flex: 0 0 auto;
+        overflow-x: auto;
+        flex-wrap: nowrap;
+        -webkit-overflow-scrolling: touch;
+        padding: 6px 10px;
+      }
+
+      #chat-center-panel.mobile-chat-screen .message-composer {
+        flex: 0 0 auto;
+        padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px)) 8px;
+      }
+
+      #chat-center-panel.mobile-chat-screen .message-composer form {
+        gap: 4px;
+      }
+
+      #chat-center-panel.mobile-chat-screen #chat-input-text {
+        min-width: 56px;
+        font-size: 13px;
+        padding: 7px 10px;
+      }
+
+      #chat-center-panel.mobile-chat-screen #btn-stock-share,
+      #chat-center-panel.mobile-chat-screen #btn-bulk-price-request,
+      #chat-center-panel.mobile-chat-screen #btn-chat-photo-upload,
+      #chat-center-panel.mobile-chat-screen #btn-voice-record,
+      #chat-center-panel.mobile-chat-screen #btn-send-chat {
+        min-height: 34px;
+      }
+
+      /* ======================================================================
+         MOBILE CUSTOMER INBOX (< 768px) — Compact WhatsApp-Style Rows
+         ====================================================================== */
+      #inbox-left-panel {
+        width: 100%;
+        max-width: 100vw;
+        overflow-x: hidden;
+      }
+
+      #inbox-left-panel > div:first-of-type {
+        padding: 8px 10px;
+        gap: 6px;
+      }
+
+      #conversation-list-container > div {
+        padding: 8px 10px;
+        gap: 10px;
+      }
+
+      #conversation-list-container > div > div:first-child > div:first-child {
+        width: 38px;
+        height: 38px;
+        font-size: 11px;
+      }
+
+      #conversation-list-container p.line-clamp-2 {
+        display: block;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        margin-top: 2px;
+      }
+
+      #conversation-list-container .mt-2.pt-1 {
+        margin-top: 6px;
+        padding-top: 4px;
+      }
+
+      /* ======================================================================
+         MOBILE WHATSAPP DASHBOARD & BULK ASSIGN (< 768px) — Prevent Right-Edge Clipping
+         ====================================================================== */
+      #view-dashboard,
+      #view-bulk-assign,
+      #view-followups,
+      #view-orders,
+      #view-customers,
+      #view-dnd,
+      #view-settings,
+      #view-staff,
+      #view-masking,
+      #view-audit {
+        width: 100%;
+        max-width: 100vw;
+        overflow-x: hidden;
+        box-sizing: border-box;
+      }
+
+      #view-dashboard > div,
+      #view-bulk-assign > div,
+      #view-followups > div,
+      #view-orders > div,
+      #view-customers > div,
+      #view-dnd > div,
+      #view-settings > div,
+      #view-staff > div,
+      #view-masking > div,
+      #view-audit > div {
+        width: 100%;
+        max-width: 100%;
+        min-width: 0;
+        box-sizing: border-box;
+      }
+
+      #view-dashboard .grid > *,
+      #view-bulk-assign .grid > *,
+      #view-followups .grid > *,
+      #view-orders .grid > *,
+      #view-customers .grid > *,
+      #view-dnd .grid > *,
+      #view-settings .grid > *,
+      #view-staff .grid > *,
+      #view-masking .grid > *,
+      #view-audit .grid > * {
+        min-width: 0;
+      }
+
+      #view-dnd,
+      #view-staff {
+        padding-bottom: 96px !important;
+      }
+
+      #view-dnd tbody td[colspan] {
+        max-width: calc(100vw - 48px);
+        white-space: normal;
+        text-align: left;
+      }
+
+      /* Mobile Auto-Reply Hub & Broadcast scrolling fix */
+      #submodule-inbox-autoreply:not(.hidden),
+      #submodule-inbox-broadcast:not(.hidden) {
+        height: 100%;
+        max-height: calc(100dvh - 56px);
+        min-height: 0;
+        overflow-y: auto !important;
+        overflow-x: hidden !important;
+        -webkit-overflow-scrolling: touch;
+      }
+
+      /* ======================================================================
+         MOBILE CUSTOMER 360 PROFILE (< 768px) — Full-Screen Overlay
+         ====================================================================== */
+      #chat-right-panel:not(.hidden) {
+        position: fixed !important;
+        inset: 0 !important;
+        width: 100% !important;
+        min-width: 100% !important;
+        max-width: 100vw !important;
+        height: 100dvh !important;
+        max-height: 100dvh !important;
+        z-index: 50 !important;
+        overflow-y: auto !important;
+        overflow-x: hidden !important;
+        padding-bottom: env(safe-area-inset-bottom, 0px);
+        background-color: #ffffff;
       }
     }
   </style>
@@ -1827,7 +2075,7 @@
 
           <!-- Center Panel: Active Chat History & Messaging Stream (Responsive Flex Column) -->
           <div id="chat-center-panel"
-            class="hidden md:flex flex-1 min-w-0 min-h-0 flex-col h-full max-h-full bg-[#efeae2]/40 relative overflow-hidden transition-all duration-300">
+            class="mobile-chat-screen hidden md:flex flex-1 min-w-0 min-h-0 flex-col h-full max-h-full bg-[#efeae2]/40 relative overflow-hidden transition-all duration-300">
 
             <!-- Floating Slide-Open Tab Button for LEFT PANEL (Visible when left panel is minimized) -->
             <button id="floating-left-panel-toggle-btn" onclick="toggleLeftPanel(true)"
@@ -1841,7 +2089,7 @@
 
             <!-- Chat Header Bar -->
             <div id="chat-header-bar"
-              class="min-h-[56px] py-2 bg-white border-b border-slate-200 px-3 sm:px-5 flex items-center justify-between shrink-0 shadow-sm min-w-0 gap-2">
+              class="chat-header min-h-[56px] py-2 bg-white border-b border-slate-200 px-3 sm:px-5 flex items-center justify-between shrink-0 shadow-sm min-w-0 gap-2">
               <!-- Rendered by JS -->
             </div>
 
@@ -1872,7 +2120,7 @@
             <!-- Message History Stream Container with Floating Top-to-Bottom Bouncing Button -->
             <div class="relative flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
               <div id="chat-messages-stream"
-                class="flex-1 min-w-0 min-h-0 overflow-y-auto p-3 sm:p-5 space-y-3 custom-chat-scroll bg-[radial-gradient(#cbd5e1_1px,transparent_1px)] [background-size:16px_16px]">
+                class="chat-message-history flex-1 min-w-0 min-h-0 overflow-y-auto p-3 sm:p-5 space-y-3 custom-chat-scroll bg-[radial-gradient(#cbd5e1_1px,transparent_1px)] [background-size:16px_16px]">
                 <!-- Rendered dynamically -->
               </div>
 
@@ -1908,7 +2156,7 @@
 
             <!-- Smart Pre-set Quick-Template Reply Bar (1-Click Feeding Kurti, Frocks, Store Address, etc.) -->
             <div id="inbox-preset-templates-bar"
-              class="bg-slate-50/95 border-t border-slate-200/90 px-3 py-1.5 flex items-center gap-1.5 overflow-x-auto text-xs shrink-0 custom-chat-scroll min-h-[36px] min-w-0">
+              class="quick-templates bg-slate-50/95 border-t border-slate-200/90 px-3 py-1.5 flex items-center gap-1.5 overflow-x-auto text-xs shrink-0 custom-chat-scroll min-h-[36px] min-w-0">
               <span class="text-[10px] font-bold uppercase text-slate-400 shrink-0 flex items-center gap-1">
                 <span class="material-symbols-outlined text-[13px] text-teal-600">bolt</span> <span
                   data-i18n="inbox.quick_templates">Quick Templates:</span>
@@ -1920,7 +2168,7 @@
 
             <!-- Outbound Reply Auto-Translator Language Bar (SEND AS: 6 Indic Languages) -->
             <div id="reply-lang-bar"
-              class="bg-slate-50/95 border-t border-slate-100 px-3 py-1.5 flex items-center gap-1.5 overflow-x-auto flex-nowrap shrink-0 min-w-0 custom-chat-scroll">
+              class="language-selector bg-slate-50/95 border-t border-slate-100 px-3 py-1.5 flex items-center gap-1.5 overflow-x-auto flex-nowrap shrink-0 min-w-0 custom-chat-scroll">
               <span class="text-[10px] font-bold uppercase text-slate-400 shrink-0 flex items-center gap-1">
                 <span class="material-symbols-outlined text-[13px] text-indigo-500">g_translate</span>
                 Send As:
@@ -1956,7 +2204,7 @@
             </div>
 
             <!-- Message Input Bar with Photo Upload Support -->
-            <div id="chat-input-bar-container" class="p-2 sm:p-3 bg-white border-t border-slate-200 shrink-0 min-w-0 sticky bottom-0 z-30">
+            <div id="chat-input-bar-container" class="message-composer p-2 sm:p-3 bg-white border-t border-slate-200 shrink-0 min-w-0 sticky bottom-0 z-30">
               <!-- Attached Image(s) Preview Strip in 1:1 Chat (Supports Single & Multi-Photo Album) -->
               <div id="chat-attached-image-preview"
                 class="hidden mb-2 p-2 bg-emerald-50 border border-emerald-200 rounded-xl shadow-2xs space-y-2">
@@ -2233,7 +2481,7 @@
         <!-- SUB-MODULE 2: AUTO-REPLY HUB WORKSTATION                -->
         <!-- ======================================================== -->
         <div id="submodule-inbox-autoreply"
-          class="flex-1 overflow-y-auto hidden bg-slate-100/70 p-4 pb-28 sm:p-6 sm:pb-8 custom-chat-scroll">
+          class="flex-1 min-h-0 h-full overflow-y-auto hidden bg-slate-100/70 p-4 pb-28 sm:p-6 sm:pb-8 custom-chat-scroll">
           <div class="max-w-6xl mx-auto space-y-4">
 
             <!-- Hero Header Banner -->
@@ -2501,14 +2749,8 @@
                     <!-- Rendered by JS -->
                   </select>
 
-                  <!-- Row 3 on Mobile: Save, Edit, Delete on the right side (Hidden on desktop) -->
+                  <!-- Row 3 on Mobile: Edit, Delete on the right side (Hidden on desktop) -->
                   <div class="flex sm:hidden items-center justify-end gap-1.5 pt-0.5">
-                    <button type="button" id="btn-bcast-save-changes-mob" onclick="handleSaveCurrentTemplateChanges()"
-                      class="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[11px] font-bold transition flex items-center gap-1 cursor-pointer shadow-xs"
-                      title="Save changes to this template and its dynamic values in database">
-                      <span class="material-symbols-outlined text-[14px]">save</span>
-                      <span>Save</span>
-                    </button>
                     <button type="button" id="btn-bcast-rename-mob" onclick="handleRenameCurrentTemplate()"
                       class="p-1 bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300 rounded-lg text-xs transition cursor-pointer"
                       title="Rename template">
@@ -3014,25 +3256,18 @@
 
           <!-- Top Banner Strip -->
           <div
-            class="bg-gradient-to-r from-slate-900 via-emerald-950 to-brand-dark rounded-2xl p-5 sm:p-6 text-white shadow-lg flex flex-col md:flex-row items-start md:items-center justify-between gap-4 border border-emerald-500/20">
+            class="bg-slate-900 rounded-2xl p-5 sm:p-6 text-white shadow-lg flex flex-col md:flex-row items-start md:items-center justify-between gap-4 border border-emerald-500/20">
             <div>
-              <div class="flex items-center gap-2 text-emerald-300 text-xs font-bold uppercase tracking-wider">
-                <span class="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span>
-                Admin Bulk Lead Allocation Hub
-              </div>
               <h2 class="text-xl sm:text-2xl font-black mt-1 tracking-tight flex items-center gap-2.5">
                 <span class="material-symbols-outlined text-amber-400 text-[26px]">assignment_turned_in</span>
                 <span>Bulk WhatsApp Inquiry Assignment</span>
               </h2>
-              <p class="text-xs text-slate-300/90 mt-1 max-w-2xl leading-relaxed">
-                Distribute incoming WhatsApp inquiries to staff members in bulk using FIFO or LIFO queues, and monitor real-time order conversions and revenue generated per batch.
-              </p>
             </div>
             <div class="flex items-center gap-2.5 self-stretch sm:self-auto shrink-0">
               <button type="button" onclick="showAddBulkAssignPage()" id="btn-toggle-add-bulk"
                 class="w-full sm:w-auto px-4 py-2.5 bg-brand-wa hover:bg-emerald-500 active:scale-95 text-white rounded-xl text-xs font-bold transition shadow-lg shadow-emerald-900/30 flex items-center justify-center gap-2 cursor-pointer">
                 <span class="material-symbols-outlined text-[18px]">add_circle</span>
-                <span>+ Add Bulk Assignment</span>
+                <span> Add Bulk Assignment</span>
               </button>
               <button type="button" onclick="showBulkAssignListView()" id="btn-toggle-back-list"
                 class="hidden w-full sm:w-auto px-4 py-2.5 bg-slate-800 hover:bg-slate-700 active:scale-95 text-slate-200 border border-slate-700 rounded-xl text-xs font-bold transition shadow-md flex items-center justify-center gap-2 cursor-pointer">
@@ -3257,18 +3492,6 @@
                       class="w-full bg-white border border-slate-300 rounded-xl px-3.5 py-2.5 font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-brand-wa">
                       <!-- Populated dynamically when staff name changes -->
                     </select>
-                  </div>
-                </div>
-
-                <!-- Dynamic Preview Box -->
-                <div id="bulk-assign-preview-box"
-                  class="p-4 bg-amber-50/80 border border-amber-200/90 rounded-xl text-amber-950 flex items-start gap-3">
-                  <span class="material-symbols-outlined text-amber-600 text-[20px] shrink-0 mt-0.5">info</span>
-                  <div class="space-y-1">
-                    <p class="font-bold text-xs" id="bulk-preview-title">Assignment Summary Preview</p>
-                    <p class="text-[11px] leading-relaxed text-amber-900" id="bulk-preview-text">
-                      Select options above to see summary.
-                    </p>
                   </div>
                 </div>
 
@@ -3785,12 +4008,7 @@
                 <div class="flex items-center gap-2">
                   <span class="font-black text-sm text-emerald-300 tracking-tight font-mono"
                     id="bulk-selected-count-text">0 Garments Selected</span>
-                  <span
-                    class="text-[10px] font-bold bg-emerald-500/20 text-emerald-200 border border-emerald-500/30 px-2 py-0.5 rounded-full uppercase tracking-wider">Multi-Select
-                    Active</span>
                 </div>
-                <p class="text-[11px] text-slate-300 mt-0.5">Select garments using checkboxes, then choose <b
-                    class="text-emerald-300">Share on WhatsApp</b> or <b class="text-amber-300">Price Edit</b>.</p>
               </div>
             </div>
             <div class="flex items-center gap-2 flex-wrap">
@@ -4053,7 +4271,8 @@
               <div class="overflow-x-auto">
                 <table class="w-full text-left text-xs text-slate-700">
                   <thead
-                    class="bg-slate-50 text-slate-500 font-bold uppercase text-[10px] tracking-wider border-b border-slate-100">
+                    class="bg-slate-50 text-slate-500 font-bold uppercase text-[10px] tracking-wider border-b border-slate-100"
+                    style="white-space: nowrap;">
                     <tr>
                       <th class="py-3 px-4">Staff Member</th>
                       <th class="py-3 px-4">Role / Department</th>
@@ -4924,7 +5143,7 @@
                 <div class="flex items-center gap-2.5">
                   <h2 class="text-xl font-bold text-slate-900">Customer Requirements Tracker</h2>
                   <span id="cust-req-header-badge"
-                    class="bg-indigo-50 text-indigo-700 border border-indigo-200 text-xs font-bold px-2.5 py-0.5 rounded-full">
+                    class="hidden bg-indigo-50 text-indigo-700 border border-indigo-200 text-xs font-bold px-2.5 py-0.5 rounded-full">
                     0 Requirements
                   </span>
                 </div>
@@ -4954,7 +5173,7 @@
             <div class="bg-white rounded-2xl border border-slate-200/80 shadow-sm overflow-hidden">
               <div class="overflow-x-auto">
                 <table class="w-full text-left border-collapse">
-                  <thead>
+                  <thead style="white-space: nowrap;">
                     <tr
                       class="bg-slate-50 border-b border-slate-200/80 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
                       <th class="py-3.5 px-4"># ID</th>
@@ -5181,7 +5400,7 @@
               </div>
               <div>
                 <h2 class="text-base sm:text-xl font-bold tracking-tight">Staff Performance Analytics & Reports</h2>
-                <p class="text-xs text-emerald-200/80">Track staff conversions, order closures & revenue generation</p>
+
               </div>
             </div>
 
@@ -5272,7 +5491,7 @@
                   </div>
                   <button type="button" onclick="switchStaffTab('create')" id="btn-add-staff-table"
                     class="px-3.5 py-1.5 sm:py-2 bg-brand-wa hover:bg-brand-waDark text-white text-xs font-bold rounded-xl shadow-sm flex items-center gap-1 transition cursor-pointer shrink-0">
-                    <span class="material-symbols-outlined text-[16px]">add</span> + Add Staff
+                    <span class="material-symbols-outlined text-[16px]">add</span> Add Staff
                   </button>
                 </div>
               </div>
@@ -6370,7 +6589,7 @@
                 </div>
               </div>
               <span id="badge-active-queue-count"
-                class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-100 text-amber-800">0 in Queue</span>
+                class="hidden px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-100 text-amber-800">0 in Queue</span>
             </div>
 
             <div class="overflow-x-auto">
@@ -6397,9 +6616,9 @@
 
           <!-- Eligible Staff Members & Call Distribution Policy -->
           <div class="bg-white rounded-2xl border border-slate-200/80 p-6 shadow-2xs space-y-4">
-            <div class="flex items-center justify-between border-b border-slate-200 pb-3">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 pb-3">
               <div class="flex items-center gap-3">
-                <div class="w-9 h-9 rounded-xl bg-purple-50 text-purple-700 flex items-center justify-center">
+                <div class="w-9 h-9 rounded-xl bg-purple-50 text-purple-700 flex items-center justify-center shrink-0">
                   <span class="material-symbols-outlined text-[20px]">badge</span>
                 </div>
                 <div>
@@ -6420,9 +6639,9 @@
 
           <!-- Telephony & Masking Configuration Form -->
           <div class="bg-white rounded-2xl border border-slate-200/80 p-6 shadow-2xs space-y-5">
-            <div class="flex items-center justify-between border-b border-slate-200 pb-4">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 pb-4">
               <div class="flex items-center gap-3">
-                <div class="w-9 h-9 rounded-xl bg-amber-50 text-amber-700 flex items-center justify-center">
+                <div class="w-9 h-9 rounded-xl bg-amber-50 text-amber-700 flex items-center justify-center shrink-0">
                   <span class="material-symbols-outlined text-[20px]">tune</span>
                 </div>
                 <div>
@@ -7217,7 +7436,6 @@
           </div>
           <div>
             <h3 class="font-bold text-sm">Rename Broadcast Template</h3>
-            <p class="text-[11px] text-emerald-200/90">Update the label/title for this template</p>
           </div>
         </div>
         <button type="button" onclick="closeModal('modal-broadcast-template-rename')"
@@ -7260,7 +7478,6 @@
           </div>
           <div>
             <h3 class="font-bold text-sm">Save As New Template</h3>
-            <p class="text-[11px] text-emerald-200/90">Save current content &amp; photo as a new template preset</p>
           </div>
         </div>
         <button type="button" onclick="closeModal('modal-broadcast-template-new')"
@@ -10075,6 +10292,21 @@
           </div>
         </div>
 
+        <!-- 3. Dynamic Attribute Filters (Shown when Category or Subcategory is selected) -->
+        <div id="modal-share-attributes-box" class="hidden bg-white border border-slate-200 rounded-xl p-2.5 space-y-2">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 flex items-center gap-1">
+              <span class="material-symbols-outlined text-[14px] text-teal-600">tune</span>
+              <span>3. Filter by Attributes</span>
+            </span>
+            <button type="button" onclick="clearModalShareAttributeFilters()"
+              class="text-[10px] font-bold text-teal-700 hover:text-teal-900 hover:underline cursor-pointer">
+              Clear
+            </button>
+          </div>
+          <div id="modal-share-attributes-list" class="space-y-1.5"></div>
+        </div>
+
         <!-- Live WhatsApp Message Format Preview & Staff Content Editor Card (Expands when staff clicks Preview) -->
         <div id="modal-catalog-preview-box"
           class="hidden bg-slate-900 border-2 border-emerald-500/80 rounded-2xl p-3 sm:p-4 text-white shadow-xl space-y-3 animate-in fade-in duration-150 max-h-[78vh] sm:max-h-[70vh] overflow-y-auto custom-chat-scroll">
@@ -10248,7 +10480,7 @@
 
         <!-- Product Stock Sharing Options Toolbar -->
         <div
-          class="bg-gradient-to-r from-emerald-50 via-teal-50 to-slate-50 border border-emerald-200/90 rounded-xl p-2 sm:p-2.5 flex items-center justify-between gap-2 text-xs shadow-2xs">
+          class="hidden bg-gradient-to-r from-emerald-50 via-teal-50 to-slate-50 border border-emerald-200/90 rounded-xl p-2 sm:p-2.5 flex items-center justify-between gap-2 text-xs shadow-2xs">
           <div class="flex items-center gap-1.5 flex-wrap">
             <span
               class="font-extrabold text-emerald-950 text-[10px] uppercase tracking-wider flex items-center gap-1 shrink-0 mr-1">
@@ -10648,9 +10880,6 @@
             <div class="flex items-center gap-2">
               <h3 class="font-bold text-base tracking-tight" id="modal-product-title">E-Commerce Catalog — Product
                 Master Flow</h3>
-              <span
-                class="text-[10px] bg-emerald-500/30 text-emerald-200 font-extrabold px-2 py-0.5 rounded-full border border-emerald-400/40">Multi-Channel
-                WA Ready</span>
             </div>
           </div>
         </div>
@@ -10668,10 +10897,10 @@
         <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
 
           <!-- LEFT COLUMN: Product Creation Form (7 of 12 cols) -->
-          <div class="lg:col-span-7 space-y-4">
+          <div class="lg:col-span-7 flex flex-col gap-4" style="display: flex; flex-direction: column;">
 
             <!-- SECTION 1: Categories & Subcategories Hierarchy -->
-            <div class="p-4 bg-slate-50/80 rounded-2xl border border-slate-200/80 space-y-3">
+            <div class="order-1 p-4 bg-slate-50/80 rounded-2xl border border-slate-200/80 space-y-3" style="order: 1;">
               <div class="flex items-center justify-between">
                 <span
                   class="text-[11px] font-extrabold text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
@@ -10702,12 +10931,12 @@
               </div>
             </div>
 
-            <!-- SECTION 2: Garment Title & Highlights -->
-            <div class="p-4 bg-slate-50/80 rounded-2xl border border-slate-200/80 space-y-3">
+            <!-- SECTION 2: Garment Title & Highlights (Positioned 3rd) -->
+            <div class="order-3 p-4 bg-slate-50/80 rounded-2xl border border-slate-200/80 space-y-3" style="order: 3;">
               <span
                 class="text-[11px] font-extrabold text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
                 <span class="material-symbols-outlined text-emerald-600 text-[16px]">edit_note</span>
-                <span>2. Product Title &amp; Highlights</span>
+                <span>3. Product Title &amp; Highlights</span>
               </span>
 
               <div>
@@ -10764,13 +10993,13 @@
               </div>
             </div>
 
-            <!-- SECTION 3: Attributes (Sizes, Color Swatches, Fabric) -->
-            <div class="p-4 bg-slate-50/80 rounded-2xl border border-slate-200/80 space-y-3.5">
+            <!-- SECTION 3: Attributes (Sizes, Color Swatches, Fabric) (Positioned 2nd) -->
+            <div class="order-2 p-4 bg-slate-50/80 rounded-2xl border border-slate-200/80 space-y-3.5" style="order: 2;">
               <div class="flex items-center justify-between">
                 <span
                   class="text-[11px] font-extrabold text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
                   <span class="material-symbols-outlined text-amber-600 text-[16px]">palette</span>
-                  <span>3. Garment Attributes &amp; Swatches</span>
+                  <span>2. Garment Attributes &amp; Swatches</span>
                 </span>
                 <button type="button" onclick="openManageAttributesModal()"
                   class="text-[11px] text-amber-800 hover:text-amber-900 font-bold flex items-center gap-1 hover:underline">
@@ -10836,7 +11065,7 @@
             </div>
 
             <!-- SECTION 4: Pricing, MRP & Stock Calculation (Matrix Enabled) -->
-            <div class="p-4 bg-emerald-50/70 rounded-2xl border border-emerald-200 space-y-3">
+            <div class="p-4 bg-emerald-50/70 rounded-2xl border border-emerald-200 space-y-3" style="order: 4;">
               <div class="flex items-center justify-between">
                 <span
                   class="text-[11px] font-extrabold text-emerald-950 uppercase tracking-wider flex items-center gap-1.5">
@@ -10932,7 +11161,7 @@
             <input type="hidden" id="prod-form-sku" value="">
 
             <!-- SECTION 5: Garment Photo & Upload -->
-            <div class="p-4 bg-slate-50/80 rounded-2xl border border-slate-200/80 space-y-3">
+            <div class="p-4 bg-slate-50/80 rounded-2xl border border-slate-200/80 space-y-3" style="order: 5;">
               <div class="flex items-center justify-between">
                 <span
                   class="text-[11px] font-extrabold text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
@@ -11085,16 +11314,6 @@
                 </div>
               </div>
 
-              <div
-                class="p-3 bg-slate-800/80 rounded-xl border border-slate-700/60 text-[11px] text-slate-300 space-y-1">
-                <p class="font-bold text-white flex items-center gap-1">
-                  <span class="material-symbols-outlined text-[16px] text-teal-400">check_circle</span>
-                  <span>Direct Customer Engagement Ready</span>
-                </p>
-                <p class="text-[10px] text-slate-400">Once saved, this product is immediately dispatchable in 1-click to
-                  active customer chats or direct numbers with live physical stock reservation.</p>
-              </div>
-
             </div>
 
           </div>
@@ -11149,8 +11368,6 @@
           </div>
           <div>
             <h3 class="font-bold text-base">Categories &amp; Subcategories Manager</h3>
-            <p class="text-xs text-teal-200/80">Configure catalog categories, subcategories &amp; automatic SKU prefixes
-            </p>
           </div>
         </div>
         <button onclick="closeModal('modal-manage-categories')"
@@ -11273,8 +11490,7 @@
       </div>
 
       <!-- Modal Footer -->
-      <div class="p-4 bg-slate-50 border-t border-slate-200 flex items-center justify-between shrink-0">
-        <p class="text-[11px] text-slate-500">Changes save instantly to the CRM database and update product forms.</p>
+      <div class="p-4 bg-slate-50 border-t border-slate-200 flex items-center justify-end shrink-0">
         <button onclick="closeModal('modal-manage-categories')"
           class="px-5 py-2 bg-slate-200 hover:bg-slate-300 text-slate-800 rounded-xl font-bold transition">
           Done &amp; Close
@@ -11842,8 +12058,6 @@
           </div>
           <div class="min-w-0">
             <h3 class="font-extrabold text-sm sm:text-base text-white tracking-wide">Edit Product Price</h3>
-            <p class="text-[11px] text-amber-300 font-medium truncate" id="single-price-product-sub">Updating price for
-              selected garment</p>
           </div>
         </div>
         <button type="button" onclick="closeModal('modal-single-edit-price')"
@@ -11907,7 +12121,7 @@
                 placeholder="20"
                 class="w-full pl-9 pr-3 py-2.5 bg-white border-2 border-slate-800 rounded-xl font-bold font-mono text-base text-slate-900 focus:outline-none focus:border-amber-600 focus:ring-2 focus:ring-amber-500/20 shadow-xs">
             </div>
-            <p id="single-price-value-hint" class="text-[11px] text-slate-500 mt-1.5 font-medium">Each product's current
+            <p id="single-price-value-hint" class="hidden text-[11px] text-slate-500 mt-1.5 font-medium">Each product's current
               price will be increased by this percentage.</p>
           </div>
 
@@ -11915,7 +12129,6 @@
           <div class="pt-1">
             <div class="flex items-center justify-between text-xs mb-1.5">
               <label class="font-bold text-slate-800">Optional MRP / Strikethrough Price (₹):</label>
-              <span class="text-[11px] text-slate-400">Leave blank to keep existing</span>
             </div>
             <div class="relative">
               <span class="absolute left-3.5 top-1/2 -translate-y-1/2 font-bold text-slate-400 text-sm">₹</span>
@@ -11933,7 +12146,6 @@
               <span class="material-symbols-outlined text-[16px] text-amber-700">visibility</span>
               <span>Live Price Outcome Preview:</span>
             </span>
-            <span class="text-[10px] text-slate-400 font-normal">Updated in real-time</span>
           </div>
           <div id="single-price-impact-list" class="space-y-1.5 max-h-36 overflow-y-auto custom-chat-scroll">
             <!-- Rendered dynamically -->
@@ -11941,8 +12153,7 @@
         </div>
 
         <!-- Modal Footer Actions -->
-        <div class="pt-3 border-t border-slate-200 flex items-center justify-between gap-3 shrink-0">
-          <span class="text-[11px] text-slate-400 font-medium">Updates database &amp; live catalog</span>
+        <div class="pt-3 border-t border-slate-200 flex items-center justify-end gap-3 shrink-0">
           <div class="flex items-center gap-2">
             <button type="button" onclick="closeModal('modal-single-edit-price')"
               class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-semibold text-xs transition cursor-pointer">Cancel</button>
@@ -11974,8 +12185,6 @@
           </div>
           <div class="min-w-0">
             <h3 class="font-extrabold text-sm sm:text-base text-white tracking-wide">Bulk Edit Product Prices</h3>
-            <p class="text-[11px] text-amber-300 font-medium truncate" id="bulk-price-modal-count-sub">Updating prices
-              for 1 selected garments simultaneously</p>
           </div>
         </div>
         <button type="button" onclick="closeModal('modal-bulk-edit-price')"
@@ -12037,7 +12246,7 @@
                 placeholder="20"
                 class="w-full pl-9 pr-3 py-2.5 bg-white border-2 border-slate-800 rounded-xl font-bold font-mono text-base text-slate-900 focus:outline-none focus:border-amber-600 focus:ring-2 focus:ring-amber-500/20 shadow-xs">
             </div>
-            <p id="bulk-price-value-hint" class="text-[11px] text-slate-500 mt-1.5 font-medium">Each product's current
+            <p id="bulk-price-value-hint" class="hidden text-[11px] text-slate-500 mt-1.5 font-medium">Each product's current
               price will be increased by this percentage.</p>
           </div>
 
@@ -12045,7 +12254,6 @@
           <div class="pt-1">
             <div class="flex items-center justify-between text-xs mb-1.5">
               <label class="font-bold text-slate-800">Optional MRP / Strikethrough Price (₹):</label>
-              <span class="text-[11px] text-slate-400">Leave blank to keep existing</span>
             </div>
             <div class="relative">
               <span class="absolute left-3.5 top-1/2 -translate-y-1/2 font-bold text-slate-400 text-sm">₹</span>
@@ -12063,7 +12271,6 @@
               <span class="material-symbols-outlined text-[16px] text-amber-700">visibility</span>
               <span>Live Price Outcome Preview:</span>
             </span>
-            <span class="text-[10px] text-slate-400 font-normal">Updated in real-time</span>
           </div>
           <div id="bulk-price-impact-list" class="space-y-1.5 max-h-36 overflow-y-auto custom-chat-scroll">
             <!-- Rendered dynamically for all selected products -->
@@ -12071,8 +12278,7 @@
         </div>
 
         <!-- Modal Footer Actions -->
-        <div class="pt-3 border-t border-slate-200 flex items-center justify-between gap-3 shrink-0">
-          <span class="text-[11px] text-slate-400 font-medium">Updates database &amp; live catalog</span>
+        <div class="pt-3 border-t border-slate-200 flex items-center justify-end gap-3 shrink-0">
           <div class="flex items-center gap-2">
             <button type="button" onclick="closeModal('modal-bulk-edit-price')"
               class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-semibold text-xs transition cursor-pointer">Cancel</button>
@@ -12513,7 +12719,7 @@
           </div>
           <div>
             <h3 id="req-modal-title" class="text-sm font-bold tracking-wide">Add Customer Requirement</h3>
-            <p id="req-modal-subtitle" class="text-[11px] text-slate-300">Save custom dress specifications &amp; sizing requests</p>
+            <p id="req-modal-subtitle" class="hidden text-[11px] text-slate-300">Save custom dress specifications &amp; sizing requests</p>
           </div>
         </div>
         <button 
@@ -12982,7 +13188,7 @@
           </div>
           <div>
             <h3 class="font-bold text-sm tracking-tight">Admin Authorization Required</h3>
-            <p class="text-[11px] text-emerald-300 font-medium">Database Export Security Gate</p>
+
           </div>
         </div>
         <button type="button" onclick="closeBackupApprovalModal()" class="w-8 h-8 rounded-lg hover:bg-white/10 flex items-center justify-center text-slate-300 hover:text-white transition cursor-pointer">
@@ -13052,13 +13258,6 @@
             </button>
           </div>
         </div>
-
-        <!-- Explanatory note -->
-        <div class="text-[11px] text-slate-500 leading-normal flex items-start gap-1.5">
-          <span class="material-symbols-outlined text-[15px] text-slate-400 mt-0.5 flex-shrink-0">info</span>
-          <span>If the Super Admin clicks <b>[Reject]</b> in the email, the backup request will be immediately terminated and download access will be locked.</span>
-        </div>
-
 
       </div>
 

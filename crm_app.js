@@ -2371,7 +2371,7 @@ function initSocketIO() {
 
   try {
     const bridgeUrl = getBridgeBaseUrl();
-    if (SOCKET_IO && SOCKET_IO_BRIDGE_URL === bridgeUrl && SOCKET_IO.connected) return;
+    if (SOCKET_IO && SOCKET_IO_BRIDGE_URL === bridgeUrl && (SOCKET_IO.connected || SOCKET_IO.active)) return;
 
     if (SOCKET_IO) {
       SOCKET_IO.removeAllListeners();
@@ -2927,6 +2927,8 @@ function ingestInboundMessage(payload, suppressChime = false) {
       media_url: mediaUrl,
       media_urls: payloadMediaUrls.length > 1 ? payloadMediaUrls : undefined,
       album_parent_id: albumParentId,
+      quoted_message_id: payload.quoted_message_id || null,
+      quoted_message_data: payload.quoted_message_data || null,
       duration: duration,
       timestamp: msgTimestamp
     };
@@ -3588,6 +3590,9 @@ function initSSEStream() {
   const currentStream = window.CRM_SSE_INSTANCE;
   if (currentStream && currentStream.readyState !== EventSource.CLOSED) {
     return true;
+  }
+  if (currentStream && currentStream.readyState !== EventSource.CLOSED) {
+    return;
   }
   if (currentStream) {
     try {
@@ -6381,7 +6386,7 @@ function updatePageHeaderTitle() {
     },
     'bulk-assign': {
       title: t('header.title.bulk_assign', 'Bulk WhatsApp Inquiry Assignment Hub'),
-      sub: t('header.sub.bulk_assign', 'Mass lead distribution & real-time conversion-to-order tracking')
+      sub: ''
     },
     enquiries: {
       title: t('header.title.enquiries', 'Customer Enquiries & Staff Assignment Hub'),
@@ -8118,15 +8123,44 @@ function renderInboxConversationList() {
   const availableAccounts = getAvailableWhatsAppAccounts();
   const availableAccountIds = availableAccounts.map(a => a.id);
 
+  // If saved ACTIVE_SEND_ACCOUNT_ID no longer exists in availableAccounts, reset to 'all'
+  if (ACTIVE_SEND_ACCOUNT_ID && ACTIVE_SEND_ACCOUNT_ID !== 'all' && availableAccountIds.length > 0 && !availableAccountIds.includes(ACTIVE_SEND_ACCOUNT_ID)) {
+    ACTIVE_SEND_ACCOUNT_ID = 'all';
+    try { if (typeof localStorage !== 'undefined') localStorage.setItem('GRM_ACTIVE_SEND_ACCOUNT_ID', 'all'); } catch (e) {}
+  }
+
   if (ACTIVE_SEND_ACCOUNT_ID && ACTIVE_SEND_ACCOUNT_ID !== 'all') {
     const targetStr = String(ACTIVE_SEND_ACCOUNT_ID).trim().toLowerCase();
-    const isPrimaryTarget = targetStr === 'account_1' || targetStr === '1' || targetStr.includes('primary') || targetStr.startsWith('account_1795');
+    const selectedAccObj = availableAccounts.find(a => String(a.id).trim().toLowerCase() === targetStr);
+    const selectedPhone10 = selectedAccObj && selectedAccObj.phone
+      ? String(selectedAccObj.phone).replace(/[^0-9]/g, '').slice(-10)
+      : '';
+
+    // Canonical matching: include all account IDs that share the same normalized WhatsApp phone number
+    const matchingAccountIds = new Set([targetStr]);
+    if (selectedPhone10.length === 10) {
+      availableAccounts.forEach(a => {
+        const aPhone10 = String(a.phone || '').replace(/[^0-9]/g, '').slice(-10);
+        if (aPhone10 === selectedPhone10) {
+          matchingAccountIds.add(String(a.id).trim().toLowerCase());
+        }
+      });
+    }
+
+    const isPrimaryTarget = matchingAccountIds.has('account_1') || targetStr === '1' || targetStr.includes('primary') || targetStr.startsWith('account_1795');
 
     const lineCards = customerCards.filter(c => {
       const acc = String(c.accountId || c.customer?.accountId || 'account_1').trim().toLowerCase();
       const isPrimaryAcc = acc === 'account_1' || acc === '1' || acc.includes('primary') || acc.startsWith('account_1795') || !c.accountId;
-      if (isPrimaryTarget) {
-        return isPrimaryAcc;
+      if (isPrimaryTarget && isPrimaryAcc) {
+        return true;
+      }
+      if (matchingAccountIds.has(acc)) {
+        return true;
+      }
+      if (selectedPhone10.length === 10 && c.businessNumber) {
+        const cardBiz10 = String(c.businessNumber).replace(/[^0-9]/g, '').slice(-10);
+        if (cardBiz10 === selectedPhone10) return true;
       }
       return acc === targetStr || targetStr.includes(acc) || acc.includes(targetStr);
     });
@@ -8321,7 +8355,7 @@ function renderInboxConversationList() {
 
           <p class="text-xs ${unreadNum > 0 ? 'text-slate-900 font-semibold' : 'text-slate-600 font-medium'} line-clamp-2 mt-1 leading-snug" title="${escapeHtml(item.lastMessage || '')}">${escapeHtml(item.lastMessage || '')}</p>
 
-          <div class="flex items-center justify-between mt-2 pt-1 border-t border-slate-100">
+          <div class="flex items-center justify-between flex-wrap gap-1.5 mt-2 pt-1 border-t border-slate-100">
             <div class="flex items-center gap-1.5 flex-wrap">
               ${statusBadge}
             </div>
@@ -8378,6 +8412,62 @@ function mobileBackToConversations() {
   }
 }
 window.mobileBackToConversations = mobileBackToConversations;
+
+function mobileOpenCustomerProfile() {
+  if (typeof window === 'undefined' || window.innerWidth >= 768) return;
+  const rightPanel = document.getElementById('chat-right-panel');
+  const centerPanel = document.getElementById('chat-center-panel');
+  if (rightPanel) {
+    rightPanel.classList.remove('hidden');
+    rightPanel.classList.add('flex');
+    rightPanel.style.position = 'fixed';
+    rightPanel.style.inset = '0';
+    rightPanel.style.zIndex = '70';
+    rightPanel.style.width = '100%';
+    rightPanel.style.maxWidth = '100vw';
+    rightPanel.style.backgroundColor = '#ffffff';
+    rightPanel.style.overflowY = 'auto';
+  }
+  if (centerPanel) {
+    centerPanel.classList.add('hidden');
+  }
+  try { history.pushState({ mobileView: 'customer_profile', customerId: ACTIVE_CUSTOMER_ID }, ''); } catch (e) {}
+}
+window.mobileOpenCustomerProfile = mobileOpenCustomerProfile;
+
+function mobileCloseCustomerProfile() {
+  if (typeof window === 'undefined' || window.innerWidth >= 768) return;
+  const rightPanel = document.getElementById('chat-right-panel');
+  const centerPanel = document.getElementById('chat-center-panel');
+  if (rightPanel) {
+    rightPanel.classList.add('hidden');
+    rightPanel.classList.remove('flex');
+    rightPanel.style.position = '';
+    rightPanel.style.inset = '';
+    rightPanel.style.zIndex = '';
+    rightPanel.style.width = '';
+    rightPanel.style.maxWidth = '';
+    rightPanel.style.backgroundColor = '';
+  }
+  if (centerPanel && ACTIVE_CUSTOMER_ID) {
+    centerPanel.classList.remove('hidden');
+    centerPanel.classList.add('flex');
+  }
+}
+window.mobileCloseCustomerProfile = mobileCloseCustomerProfile;
+
+if (typeof window !== 'undefined' && !window._grmMobilePopstateBound) {
+  window._grmMobilePopstateBound = true;
+  window.addEventListener('popstate', () => {
+    if (window.innerWidth >= 768) return;
+    const rightPanel = document.getElementById('chat-right-panel');
+    if (rightPanel && !rightPanel.classList.contains('hidden')) {
+      mobileCloseCustomerProfile();
+    } else if (ACTIVE_CUSTOMER_ID) {
+      mobileBackToConversations();
+    }
+  });
+}
 
 function selectCustomerChat(customerId, markAsRead = true) {
   if (!customerId) return;
@@ -8571,9 +8661,14 @@ function toggleRightPanel(forceState = null, isUserAction = false) {
       panel.style.display = '';
       panel.classList.remove('hidden');
       panel.classList.add('flex');
-      const savedWidth = localStorage.getItem('GRM_INBOX_RIGHT_WIDTH') || '320';
-      panel.style.width = Math.min(340, parseInt(savedWidth)) + 'px';
-      panel.style.minWidth = Math.min(340, parseInt(savedWidth)) + 'px';
+      if (typeof window !== 'undefined' && window.innerWidth < 768) {
+        panel.style.width = '100%';
+        panel.style.minWidth = '100%';
+      } else {
+        const savedWidth = localStorage.getItem('GRM_INBOX_RIGHT_WIDTH') || '320';
+        panel.style.width = Math.min(340, parseInt(savedWidth)) + 'px';
+        panel.style.minWidth = Math.min(340, parseInt(savedWidth)) + 'px';
+      }
       if (resizer) resizer.style.display = '';
     } else {
       panel.style.display = 'none';
@@ -8983,7 +9078,7 @@ function renderChatHeader() {
       <div class="min-w-0 flex-1">
         <div class="flex items-center gap-1.5 min-w-0">
           <h3 class="font-bold text-xs sm:text-sm text-slate-900 truncate" title="${escapeHtml(customer.name)}">${escapeHtml(customer.name)}</h3>
-          <span class="text-[9px] bg-emerald-100 text-emerald-800 font-bold px-1.5 py-0.2 rounded-full shrink-0 hidden md:inline-block">${customer.customerType || t('common.customer', 'Customer')}</span>
+          <span class="text-[9px] bg-emerald-100 text-emerald-800 font-bold px-1.5 py-0.2 rounded-full shrink-0 inline-block max-w-[110px] sm:max-w-none truncate">${customer.customerType || t('common.customer', 'Customer')}</span>
         </div>
         <div class="flex items-center gap-1.5 text-[11px] text-slate-500 font-medium mt-0.5">
           <span class="font-mono text-emerald-700 font-bold text-[11px] whitespace-nowrap">${displayPhone}</span>
@@ -9292,8 +9387,8 @@ function renderChatMessages() {
 
   const messagesContent = `
     <!-- Encryption & Source of truth Notice -->
-    <div class="flex justify-center my-2">
-      <div class="bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-medium px-3 py-1 rounded-lg flex items-center gap-1.5 shadow-sm">
+    <div class="connection-banner flex justify-center my-2 px-1">
+      <div class="bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-medium px-2.5 sm:px-3 py-1 rounded-lg flex flex-wrap items-center justify-center text-center gap-1.5 shadow-sm max-w-full leading-snug">
         <span class="material-symbols-outlined text-[14px]">lock</span>
         <span>${t('inbox.connected_business', 'Connected to Business Number:')} <strong>${(CRM_STATE?.whatsappAccount?.phoneNumber && (typeof isStaffMobile !== 'function' || !isStaffMobile(CRM_STATE.whatsappAccount.phoneNumber))) ? CRM_STATE.whatsappAccount.phoneNumber : 'Business Line'}</strong> &bull; ${t('inbox.central_record', 'GRM Central Record')}</span>
       </div>
@@ -9329,6 +9424,49 @@ function renderChatMessages() {
       Array.from(matchingSkus).some(sku => sku && msgTextLower.includes(sku)) ||
       Array.from(matchingKeywords).some(kw => kw && kw.length > 4 && msgTextLower.includes(kw))
     );
+
+    let quotedRefHtml = '';
+    const qMsgId = msg.quoted_message_id || (msg.quoted_message_data && msg.quoted_message_data.stanzaId) || null;
+    const qData = msg.quoted_message_data || null;
+    if (qMsgId || qData) {
+      const origMsg = qMsgId ? rawMessages.find(m => m && (String(m.id) === String(qMsgId) || String(m.message_uid) === String(qMsgId))) : null;
+      const origUrls = origMsg ? parseMessageMediaUrls(origMsg) : [];
+      const origImgUrl = origUrls.length > 0 ? resolveAppMediaUrl(origUrls[0]) : null;
+      const qType = (qData && qData.type) || (origMsg && (origMsg.type || origMsg.media_type)) || 'text';
+      const qText = (qData && qData.text) || (origMsg && origMsg.text) || '';
+
+      if (origImgUrl) {
+        const safeUrl = String(origImgUrl).replace(/'/g, "\\'");
+        quotedRefHtml = `
+          <div onclick="event.stopPropagation(); if(typeof openMediaLightbox==='function'){openMediaLightbox('${safeUrl}');}else{window.open('${safeUrl}','_blank');}"
+               class="mb-2 p-1.5 rounded-lg bg-black/5 border-l-4 border-emerald-500 flex items-center gap-2.5 cursor-pointer hover:bg-black/10 transition">
+            <img src="${origImgUrl}" alt="Referenced Photo" class="w-12 h-12 rounded object-cover shrink-0 border border-slate-200 bg-white" loading="lazy" />
+            <div class="min-w-0 flex-1">
+              <div class="text-[10px] font-bold text-emerald-700 flex items-center gap-1">
+                <span class="material-symbols-outlined text-[12px]">reply</span> Replying to Photo
+              </div>
+              <div class="text-[11px] text-slate-600 truncate">${escapeHtml(qText || 'Customer Photo')}</div>
+            </div>
+          </div>`;
+      } else if (qType === 'image') {
+        quotedRefHtml = `
+          <div class="mb-2 p-2 rounded-lg bg-black/5 border-l-4 border-amber-500 flex items-center gap-2 text-slate-500">
+            <span class="material-symbols-outlined text-[18px] text-amber-600">broken_image</span>
+            <div class="min-w-0 flex-1">
+              <div class="text-[10px] font-bold text-amber-700">Replying to Photo (Unavailable locally)</div>
+              ${qText ? `<div class="text-[11px] text-slate-600 truncate">${escapeHtml(qText)}</div>` : ''}
+            </div>
+          </div>`;
+      } else if (qText) {
+        quotedRefHtml = `
+          <div class="mb-2 p-2 rounded-lg bg-black/5 border-l-4 border-slate-400">
+            <div class="text-[10px] font-bold text-slate-600 flex items-center gap-1">
+              <span class="material-symbols-outlined text-[12px]">reply</span> Quoted ${escapeHtml(String(qType).toUpperCase())}
+            </div>
+            <div class="text-[11px] text-slate-600 line-clamp-2">${escapeHtml(qText)}</div>
+          </div>`;
+      }
+    }
 
     let contentHtml = '';
 
@@ -9572,7 +9710,7 @@ function renderChatMessages() {
               <span class="text-[9px] uppercase tracking-wider text-teal-700 bg-white/90 px-1 py-0.2 rounded font-mono">Sent Auto</span>
             </div>
           ` : ''}
-          ${contentHtml}
+          ${quotedRefHtml}${contentHtml}
           <!-- On-Demand Translation Container -->
           <div id="trans-box-${msgId}" class="empty:hidden"></div>
 
@@ -14484,7 +14622,7 @@ function formatOutboundBrandMessage(text) {
   // Don't format if already formatted with brand header
   if (text.includes('Order Desk') || text.includes(brandName)) return text;
 
-  return `🛍️ *${brandName}* • Order Desk\n━━━━━━━━━━━━━━━━━━━━\n${text}`;
+  return text;
 }
 
 // 1:1 Live Chat Multi-Photo Attachment Controller
@@ -16727,6 +16865,8 @@ function getModalStockSharingOptions() {
 }
 
 function onModalShareOptionChange() {
+  clearModalShareAttributeFilters(false);
+  renderModalShareAttributeFilters();
   renderModalProductList();
   const previewBox = document.getElementById('modal-catalog-preview-box');
   if (previewBox && !previewBox.classList.contains('hidden')) {
@@ -16779,7 +16919,9 @@ function openProductSearchModal() {
             CRM_STATE.products = res.products;
           }
           populateModalShareCategoryFilters();
-          renderModalProductList();
+          clearModalShareAttributeFilters(false);
+  renderModalShareAttributeFilters();
+  renderModalProductList();
         }
       })
       .catch(() => {});
@@ -16795,13 +16937,17 @@ function openProductSearchModal() {
     }
   }
 
-  // Clear any previous multi-selection
+  // Clear any previous multi-selection & attribute filters
   MODAL_SHARE_SELECTED_PRODUCT_IDS.clear();
+  if (typeof clearModalShareAttributeFilters === 'function') clearModalShareAttributeFilters(false);
 
   // 2. Populate Categories and Subcategories
   populateModalShareCategoryFilters();
+  if (typeof renderModalShareAttributeFilters === 'function') renderModalShareAttributeFilters();
 
   // 3. Render Product List
+  clearModalShareAttributeFilters(false);
+  renderModalShareAttributeFilters();
   renderModalProductList();
 
   // 4. Reset catalog format preview
@@ -16917,6 +17063,8 @@ function onModalShareCategoryChange() {
     subcatSelect.value = 'ALL';
   }
 
+  clearModalShareAttributeFilters(false);
+  renderModalShareAttributeFilters();
   renderModalProductList();
 
   // Automatically refresh preview message content if preview box is currently visible
@@ -16927,20 +17075,113 @@ function onModalShareCategoryChange() {
 }
 
 function onModalShareSubcategoryChange() {
+  clearModalShareAttributeFilters(false);
+  renderModalShareAttributeFilters();
   renderModalProductList();
+}
 
-  // Automatically refresh preview message content if preview box is currently visible
-  const previewBox = document.getElementById('modal-catalog-preview-box');
-  if (previewBox && !previewBox.classList.contains('hidden')) {
-    setCatalogPreviewFormat('auto');
+const MODAL_SHARE_ATTR_FILTERS = {
+  size: new Set(),
+  color: new Set(),
+  fabric: new Set()
+};
+
+function clearModalShareAttributeFilters(shouldRender = true) {
+  MODAL_SHARE_ATTR_FILTERS.size.clear();
+  MODAL_SHARE_ATTR_FILTERS.color.clear();
+  MODAL_SHARE_ATTR_FILTERS.fabric.clear();
+  if (shouldRender) {
+    renderModalShareAttributeFilters();
+    renderModalProductList();
   }
 }
+window.clearModalShareAttributeFilters = clearModalShareAttributeFilters;
+
+function toggleModalShareAttrFilter(attrType, value) {
+  const set = MODAL_SHARE_ATTR_FILTERS[attrType];
+  if (!set) return;
+  if (set.has(value)) set.delete(value);
+  else set.add(value);
+  renderModalShareAttributeFilters();
+  renderModalProductList();
+}
+window.toggleModalShareAttrFilter = toggleModalShareAttrFilter;
+
+function renderModalShareAttributeFilters() {
+  const box = document.getElementById('modal-share-attributes-box');
+  const listEl = document.getElementById('modal-share-attributes-list');
+  if (!box || !listEl) return;
+
+  const catSelect = document.getElementById('modal-share-category-filter');
+  const subcatSelect = document.getElementById('modal-share-subcategory-filter');
+  const selectedCat = catSelect ? catSelect.value : 'ALL';
+  const selectedSub = subcatSelect ? subcatSelect.value : 'ALL';
+
+  if (selectedCat === 'ALL' && selectedSub === 'ALL') {
+    box.classList.add('hidden');
+    listEl.innerHTML = '';
+    return;
+  }
+
+  const prods = (Array.isArray(CRM_STATE.products) && CRM_STATE.products.length > 0)
+    ? CRM_STATE.products
+    : (typeof getDefaultCatalogProducts === 'function' ? getDefaultCatalogProducts() : []);
+
+  const catLower = selectedCat.trim().toLowerCase();
+  const subLower = selectedSub.trim().toLowerCase();
+
+  const sizes = new Set();
+  const colors = new Set();
+  const fabrics = new Set();
+
+  prods.forEach(p => {
+    if (!p) return;
+    const pCat = (p.category || '').toString().trim().toLowerCase();
+    const pSub = (p.subcategory || '').toString().trim().toLowerCase();
+    if (selectedCat !== 'ALL' && pCat !== catLower) return;
+    if (selectedSub !== 'ALL' && pSub !== subLower) return;
+
+    if (p.size && String(p.size).trim()) sizes.add(String(p.size).trim());
+    if (p.color && String(p.color).trim()) colors.add(String(p.color).trim());
+    if (p.fabric && String(p.fabric).trim()) fabrics.add(String(p.fabric).trim());
+  });
+
+  const groups = [
+    { key: 'size', label: 'Size', values: Array.from(sizes) },
+    { key: 'color', label: 'Color', values: Array.from(colors) },
+    { key: 'fabric', label: 'Fabric', values: Array.from(fabrics) }
+  ].filter(g => g.values.length > 0);
+
+  if (groups.length === 0) {
+    box.classList.add('hidden');
+    listEl.innerHTML = '';
+    return;
+  }
+
+  box.classList.remove('hidden');
+  listEl.innerHTML = groups.map(g => `
+    <div class="flex flex-wrap items-center gap-1.5">
+      <span class="text-[10px] font-bold text-slate-500 min-w-[44px]">${g.label}:</span>
+      ${g.values.map(val => {
+        const isActive = MODAL_SHARE_ATTR_FILTERS[g.key].has(val);
+        const safeVal = val.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+        return `<button type="button" onclick="toggleModalShareAttrFilter('${g.key}', '${safeVal}')"
+          class="px-2 py-0.5 rounded-full text-[10px] font-bold border transition cursor-pointer ${isActive
+            ? 'bg-teal-600 text-white border-teal-700 shadow-2xs'
+            : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-teal-50 hover:border-teal-300'}">${escapeHtml(val)}</button>`;
+      }).join('')}
+    </div>
+  `).join('');
+}
+window.renderModalShareAttributeFilters = renderModalShareAttributeFilters;
 
 function clearModalShareSearch() {
   const searchInput = document.getElementById('modal-catalog-search');
   if (searchInput) searchInput.value = '';
   const clearBtn = document.getElementById('btn-clear-modal-search');
   if (clearBtn) clearBtn.classList.add('hidden');
+  clearModalShareAttributeFilters(false);
+  renderModalShareAttributeFilters();
   renderModalProductList();
 }
 
@@ -17107,12 +17348,16 @@ function toggleSelectAllModalProducts(isChecked) {
     }
   });
 
+  clearModalShareAttributeFilters(false);
+  renderModalShareAttributeFilters();
   renderModalProductList();
   updateModalShareSelectionUI();
 }
 
 function clearModalProductSelection() {
   MODAL_SHARE_SELECTED_PRODUCT_IDS.clear();
+  clearModalShareAttributeFilters(false);
+  renderModalShareAttributeFilters();
   renderModalProductList();
   updateModalShareSelectionUI();
 }
@@ -17220,6 +17465,12 @@ function renderModalProductList(query) {
     // 3. Sub Category Filter
     const pSubLower = (p.subcategory || '').toString().trim().toLowerCase();
     const matchSub = selectedSub === 'ALL' || pSubLower === subLower;
+
+    // 4. Multi-Select Attribute Filters
+    const matchSize = MODAL_SHARE_ATTR_FILTERS.size.size === 0 || MODAL_SHARE_ATTR_FILTERS.size.has(String(p.size || '').trim());
+    const matchColor = MODAL_SHARE_ATTR_FILTERS.color.size === 0 || MODAL_SHARE_ATTR_FILTERS.color.has(String(p.color || '').trim());
+    const matchFabric = MODAL_SHARE_ATTR_FILTERS.fabric.size === 0 || MODAL_SHARE_ATTR_FILTERS.fabric.has(String(p.fabric || '').trim());
+    if (!matchSize || !matchColor || !matchFabric) return false;
 
     // 4. Stock Availability Filter
     const physical = parseInt(p.physicalStock ?? p.physical_stock) || 0;
@@ -23557,8 +23808,8 @@ function openProductVariantsModal(groupKey) {
   const footerEl = document.getElementById('modal-variants-footer-info');
 
   if (titleEl) titleEl.innerText = `${group.name} (${group.variants.length} Variants)`;
-  if (subEl) subEl.innerText = `${group.category || 'Garments'}${group.subcategory ? ' › ' + group.subcategory : ''} • Parent SKU: ${group.sku} • Total Stock: ${group.physicalStock} units`;
-  if (footerEl) footerEl.innerHTML = `Showing <b>${group.variants.length}</b> individual variant combinations &bull; <b>${group.physicalStock}</b> total physical stock in warehouse`;
+  if (subEl) subEl.innerText = '';
+  if (footerEl) footerEl.innerHTML = '';
 
   if (container) {
     container.innerHTML = group.variants.map((v, i) => {
@@ -26377,7 +26628,7 @@ function openAddProductModal() {
     return;
   }
   const title = document.getElementById('modal-product-title');
-  if (title) title.innerText = 'Add New Garment Product (Catalog Flow)';
+  if (title) title.innerText = 'Add New Garment Product';
 
   const icon = document.getElementById('modal-product-icon');
   if (icon) icon.innerText = 'shopping_bag';
@@ -46688,7 +46939,7 @@ async function renderBulkAssignList() {
           <div class="flex flex-col items-center justify-center gap-2">
             <span class="material-symbols-outlined text-[36px] text-slate-300">layers_clear</span>
             <p class="font-bold text-sm text-slate-600">No bulk assignment batches found</p>
-            <p class="text-xs text-slate-400">Click "+ Add Bulk Assignment" to distribute incoming leads to your staff.</p>
+            <p class="text-xs text-slate-400">Click " Add Bulk Assignment" to distribute incoming leads to your staff.</p>
           </div>
         </td>
       </tr>
