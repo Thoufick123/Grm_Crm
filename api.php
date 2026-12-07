@@ -4779,8 +4779,8 @@ if ($action === 'edit_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     try {
-        $pdo->exec("CREATE TABLE IF NOT EXISTS `message_edit_history` (`id` INT AUTO_INCREMENT PRIMARY KEY, `message_id` INT NOT NULL, `message_uid` VARCHAR(100) NULL, `old_text` TEXT NULL, `new_text` TEXT NOT NULL, `edited_by` VARCHAR(50) NULL, `edited_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP, INDEX(`message_id`), INDEX(`message_uid`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
-        $pdo->exec("CREATE TABLE IF NOT EXISTS `message_operations` (`id` INT AUTO_INCREMENT PRIMARY KEY, `operation_uid` VARCHAR(100) NOT NULL UNIQUE, `message_id` INT NOT NULL, `message_uid` VARCHAR(100) NULL, `operation_type` ENUM('edit', 'delete') NOT NULL, `status` ENUM('pending', 'confirmed', 'failed') NOT NULL DEFAULT 'pending', `account_id` VARCHAR(50) NULL, `remote_jid` VARCHAR(150) NULL, `error_message` TEXT NULL, `requested_by` VARCHAR(50) NULL, `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP, `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, INDEX(`message_id`), INDEX(`status`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+        $pdo->exec("CREATE TABLE IF NOT EXISTS `message_edit_history` (`id` INT AUTO_INCREMENT PRIMARY KEY, `message_id` INT NOT NULL, `message_uid` VARCHAR(100) NULL, `old_text` TEXT NULL, `new_text` TEXT NOT NULL, `edited_by` VARCHAR(50) NULL, `operation_uid` VARCHAR(100) NULL, `edited_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP, INDEX(`message_id`), INDEX(`message_uid`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+        $pdo->exec("CREATE TABLE IF NOT EXISTS `message_operations` (`id` INT AUTO_INCREMENT PRIMARY KEY, `operation_uid` VARCHAR(100) NOT NULL UNIQUE, `message_id` INT NOT NULL, `message_uid` VARCHAR(100) NULL, `operation_type` ENUM('edit', 'delete') NOT NULL, `status` ENUM('pending', 'processing', 'confirmed', 'failed', 'unknown') NOT NULL DEFAULT 'pending', `account_id` VARCHAR(50) NULL, `remote_jid` VARCHAR(150) NULL, `error_message` TEXT NULL, `requested_by` VARCHAR(50) NULL, `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP, `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, `completed_at` DATETIME NULL, INDEX(`message_id`), INDEX(`status`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
         $stmt = $pdo->prepare("SELECT id, message_uid, customer_id, account_id, sender_jid, direction, text FROM messages WHERE id = ? OR message_uid = ? LIMIT 1");
         $stmt->execute([$msgId, $msgId]);
         $msgRow = $stmt->fetch(PDO::FETCH_ASSOC);
@@ -4891,7 +4891,8 @@ if ($action === 'delete_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     try {
-        $pdo->exec("CREATE TABLE IF NOT EXISTS `message_operations` (`id` INT AUTO_INCREMENT PRIMARY KEY, `operation_uid` VARCHAR(100) NOT NULL UNIQUE, `message_id` INT NOT NULL, `message_uid` VARCHAR(100) NULL, `operation_type` ENUM('edit', 'delete') NOT NULL, `status` ENUM('pending', 'confirmed', 'failed') NOT NULL DEFAULT 'pending', `account_id` VARCHAR(50) NULL, `remote_jid` VARCHAR(150) NULL, `error_message` TEXT NULL, `requested_by` VARCHAR(50) NULL, `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP, `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, INDEX(`message_id`), INDEX(`status`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+        $pdo->exec("CREATE TABLE IF NOT EXISTS `message_deletion_history` (`id` INT AUTO_INCREMENT PRIMARY KEY, `message_id` INT NOT NULL, `message_uid` VARCHAR(100) NULL, `original_text` TEXT NULL, `deleted_by` VARCHAR(50) NULL, `operation_uid` VARCHAR(100) NULL, `deleted_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP, INDEX(`message_id`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+        $pdo->exec("CREATE TABLE IF NOT EXISTS `message_operations` (`id` INT AUTO_INCREMENT PRIMARY KEY, `operation_uid` VARCHAR(100) NOT NULL UNIQUE, `message_id` INT NOT NULL, `message_uid` VARCHAR(100) NULL, `operation_type` ENUM('edit', 'delete') NOT NULL, `status` ENUM('pending', 'processing', 'confirmed', 'failed', 'unknown') NOT NULL DEFAULT 'pending', `account_id` VARCHAR(50) NULL, `remote_jid` VARCHAR(150) NULL, `error_message` TEXT NULL, `requested_by` VARCHAR(50) NULL, `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP, `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, `completed_at` DATETIME NULL, INDEX(`message_id`), INDEX(`status`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
         $stmt = $pdo->prepare("SELECT id, message_uid, customer_id, account_id, sender_jid, direction FROM messages WHERE id = ? OR message_uid = ? LIMIT 1");
         $stmt->execute([$msgId, $msgId]);
         $msgRow = $stmt->fetch(PDO::FETCH_ASSOC);
@@ -4953,9 +4954,11 @@ if ($action === 'delete_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
 
         $deletedPlaceholder = '🚫 This message was deleted';
         $pdo->beginTransaction();
+        @$pdo->prepare("INSERT INTO message_deletion_history (message_id, message_uid, original_text, deleted_by, operation_uid) SELECT id, message_uid, text, ?, ? FROM messages WHERE id = ?")
+            ->execute([$actor, $opUid, $msgRow['id']]);
         $pdo->prepare("UPDATE messages SET text = ?, message_text = ?, is_deleted = 1, deleted_at = NOW(), deleted_by = ? WHERE id = ?")
             ->execute([$deletedPlaceholder, $deletedPlaceholder, $actor, $msgRow['id']]);
-        @$pdo->prepare("UPDATE message_operations SET status = 'confirmed' WHERE operation_uid = ?")
+        @$pdo->prepare("UPDATE message_operations SET status = 'confirmed', completed_at = NOW() WHERE operation_uid = ?")
             ->execute([$opUid]);
         $pdo->commit();
 

@@ -48112,8 +48112,9 @@ window.editSelectedBulkMessage = function () {
     if (domTextEl) msgText = domTextEl.innerText.trim();
   }
   if (!msgText) {
-    const checkedCb = document.querySelector('input[type="checkbox"]:checked');
-    const bubble = checkedCb?.closest('.flex')?.querySelector('p, .whitespace-pre-wrap, [id^="msg-text-"]');
+    const checkedCb = document.querySelector('#chat-messages-stream input[type="checkbox"]:checked, input[type="checkbox"]:checked');
+    const row = checkedCb?.closest('[data-msg-id], .group, div.flex');
+    const bubble = row?.querySelector('p, .whitespace-pre-wrap, [id^="msg-text-"], .text-slate-800');
     if (bubble) msgText = bubble.innerText.trim();
   }
   if (typeof window.cancelBulkMessageSelect === 'function') window.cancelBulkMessageSelect();
