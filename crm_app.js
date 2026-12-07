@@ -48120,7 +48120,7 @@ window.editSelectedBulkMessage = function () {
   const msgId = selected[0];
   const stateObj = typeof CRM_STATE !== 'undefined' ? CRM_STATE : (window.CRM_STATE || {});
   const cust = (stateObj.customers || []).find(c => String(c.id) === String(window.ACTIVE_CUSTOMER_ID));
-  const msg = (cust?.messages || []).find(m => String(m.id) === String(msgId) || String(m.whatsapp_msg_id) === String(msgId));
+  const msg = (cust?.messages || []).find(m => String(m.id) === String(msgId) || String(m.message_uid) === String(msgId) || String(m.whatsapp_msg_id) === String(msgId));
   console.log('[GRM Edit] Selected:', { msgId, custId: cust?.id, msgFound: !!msg, msgText: msg?.text });
   let msgText = msg?.text || msg?.message_text || '';
   if (!msgText) {
