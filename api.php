@@ -5350,14 +5350,18 @@ if ($action === 'record_outbound_message' && $_SERVER['REQUEST_METHOD'] === 'POS
             }
 
             if (!empty($effectiveCustId)) {
-                $checkStmt = $pdo->prepare("SELECT `id` FROM `messages` WHERE `message_uid` = ? LIMIT 1");
-                $checkStmt->execute([$msgUid]);
                 foreach (['whatsapp_msg_id' => 'VARCHAR(128) NULL', 'whatsapp_key_json' => 'TEXT NULL', 'remote_jid' => 'VARCHAR(150) NULL', 'temp_client_id' => 'VARCHAR(100) NULL'] as $col => $def) {
                     if (!$pdo->query("SHOW COLUMNS FROM `messages` LIKE '$col'")->fetch()) {
                         $pdo->exec("ALTER TABLE `messages` ADD COLUMN `$col` $def");
                     }
                 }
-                $existingMsgId = $checkStmt->fetchColumn();
+                $checkStmt = $pdo->prepare("SELECT `id`, `message_uid` FROM `messages` WHERE `message_uid` = ? OR (`temp_client_id` IS NOT NULL AND `temp_client_id` != '' AND `temp_client_id` = ?) ORDER BY `id` DESC LIMIT 1");
+                $checkStmt->execute([$msgUid, $tempClientId ?: $msgUid]);
+                $existingRow = $checkStmt->fetch(PDO::FETCH_ASSOC);
+                $existingMsgId = $existingRow ? (int)$existingRow['id'] : null;
+                if ($existingRow && !empty($existingRow['message_uid'])) {
+                    $msgUid = $existingRow['message_uid'];
+                }
 
                 $outStatus = !empty($payload['status']) ? $payload['status'] : 'SENDING';
 
