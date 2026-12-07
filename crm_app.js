@@ -9730,7 +9730,7 @@ function renderChatMessages() {
             </div>
 
             <div class="flex items-center gap-1">
-              ${msg.is_edited ? `<span class="text-[9px] italic text-slate-400 mr-0.5">(edited)</span>` : ''}
+              ${msg.is_edited ? `<span class="text-[10px] text-slate-400 mr-0.5">Edited</span>` : ''}
               <span>${msg.time}</span>
               ${isOut ? `
                 ${msg.status === 'FAILED' ? `
@@ -48106,10 +48106,15 @@ window.editSelectedBulkMessage = function () {
   const msgId = selected[0];
   const cust = (window.CRM_STATE?.customers || []).find(c => String(c.id) === String(window.ACTIVE_CUSTOMER_ID));
   const msg = (cust?.messages || []).find(m => String(m.id) === String(msgId) || String(m.whatsapp_msg_id) === String(msgId));
-  let msgText = msg?.text || '';
+  let msgText = msg?.text || msg?.message_text || '';
   if (!msgText) {
     const domTextEl = document.getElementById(`msg-text-${msgId}`) || document.querySelector(`[data-msg-id="${msgId}"] .msg-text-content`);
     if (domTextEl) msgText = domTextEl.innerText.trim();
+  }
+  if (!msgText) {
+    const checkedCb = document.querySelector('input[type="checkbox"]:checked');
+    const bubble = checkedCb?.closest('.flex')?.querySelector('p, .whitespace-pre-wrap, [id^="msg-text-"]');
+    if (bubble) msgText = bubble.innerText.trim();
   }
   if (typeof window.cancelBulkMessageSelect === 'function') window.cancelBulkMessageSelect();
   window.editCrmMessage(msgId, msgText);
