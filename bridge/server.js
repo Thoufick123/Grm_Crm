@@ -3964,7 +3964,7 @@ app.post('/api/messages/edit', async (req, res) => {
             return res.status(400).json({ status: 'error', message: 'whatsapp_msg_id, new_text, and phone/jid are required' });
         }
 
-        let activeAcc = (accountId && accounts.has(accountId) && accounts.get(accountId).sock) ? accounts.get(accountId) : null;
+        let activeAcc = (accountId && accounts.has(accountId) && accounts.get(accountId).status === 'CONNECTED' && accounts.get(accountId).sock) ? accounts.get(accountId) : null;
         if (!activeAcc) {
             for (const acc of accounts.values()) {
                 if (acc.status === 'CONNECTED' && acc.sock) { activeAcc = acc; break; }
@@ -3994,7 +3994,7 @@ app.post('/api/messages/delete', async (req, res) => {
             return res.status(400).json({ status: 'error', message: 'whatsapp_msg_id and phone/jid are required' });
         }
 
-        let activeAcc = (accountId && accounts.has(accountId) && accounts.get(accountId).sock) ? accounts.get(accountId) : null;
+        let activeAcc = (accountId && accounts.has(accountId) && accounts.get(accountId).status === 'CONNECTED' && accounts.get(accountId).sock) ? accounts.get(accountId) : null;
         if (!activeAcc) {
             for (const acc of accounts.values()) {
                 if (acc.status === 'CONNECTED' && acc.sock) { activeAcc = acc; break; }
@@ -4097,7 +4097,7 @@ app.post('/api/send', async (req, res) => {
         }
 
         let finalTextToSend = text || '';
-        let activeAcc = (accountId && accounts.has(accountId) && accounts.get(accountId).sock) ? accounts.get(accountId) : null;
+        let activeAcc = (accountId && accounts.has(accountId) && accounts.get(accountId).status === 'CONNECTED' && accounts.get(accountId).sock) ? accounts.get(accountId) : null;
         if (!activeAcc) {
             for (const acc of accounts.values()) {
                 if (acc.status === 'CONNECTED' && acc.sock) {
