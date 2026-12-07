@@ -47965,6 +47965,8 @@ window.editCrmMessage = function (msgId, currentText) {
         body: JSON.stringify({
           message_id: msgId,
           new_text: updated,
+          original_text: currentText || '',
+          customer_id: cust?.id || window.ACTIVE_CUSTOMER_ID || '',
           phone: cust?.phone || '',
           jid: cust?.jid || '',
           account_id: cust?.account_id || '',
@@ -47974,6 +47976,7 @@ window.editCrmMessage = function (msgId, currentText) {
       const data = await res.json();
       if (data.status === 'success') {
         modal.remove();
+        if (typeof window.cancelBulkMessageSelect === 'function') window.cancelBulkMessageSelect();
         // Immediately update DOM bubble text & Edited indicator
         const textEl = document.getElementById(`msg-text-${msgId}`) || document.querySelector(`[data-msg-id="${msgId}"] .msg-text-content`);
         if (textEl) textEl.textContent = updated;
@@ -48125,7 +48128,6 @@ window.editSelectedBulkMessage = function () {
     const bubble = row?.querySelector('p, .whitespace-pre-wrap, [id^="msg-text-"], .text-slate-800');
     if (bubble) msgText = bubble.innerText.trim();
   }
-  if (typeof window.cancelBulkMessageSelect === 'function') window.cancelBulkMessageSelect();
   window.editCrmMessage(msgId, msgText);
 };
 
