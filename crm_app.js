@@ -47956,7 +47956,8 @@ window.editCrmMessage = function (msgId, currentText) {
       submitBtn.disabled = true;
       submitBtn.innerHTML = '<span class="material-symbols-outlined text-[18px] animate-spin">progress_activity</span>';
     }
-    const cust = (window.CRM_STATE?.customers || []).find(c => String(c.id) === String(window.ACTIVE_CUSTOMER_ID));
+    const stateObj = typeof CRM_STATE !== 'undefined' ? CRM_STATE : (window.CRM_STATE || {});
+    const cust = (stateObj.customers || []).find(c => String(c.id) === String(window.ACTIVE_CUSTOMER_ID));
     const opUid = 'op_edit_' + msgId + '_' + Date.now();
     try {
       const res = await fetch('api.php?action=edit_message', {
@@ -48006,7 +48007,8 @@ window.editCrmMessage = function (msgId, currentText) {
 
 window.deleteCrmMessage = async function (msgId) {
   if (!confirm('Delete this message for everyone (CRM & Customer WhatsApp)?')) return;
-  const cust = (window.CRM_STATE?.customers || []).find(c => String(c.id) === String(window.ACTIVE_CUSTOMER_ID));
+  const stateObj = typeof CRM_STATE !== 'undefined' ? CRM_STATE : (window.CRM_STATE || {});
+  const cust = (stateObj.customers || []).find(c => String(c.id) === String(window.ACTIVE_CUSTOMER_ID));
   try {
     const res = await fetch('api.php?action=delete_message', {
       method: 'POST',
@@ -48115,7 +48117,8 @@ window.editSelectedBulkMessage = function () {
     return;
   }
   const msgId = selected[0];
-  const cust = (window.CRM_STATE?.customers || []).find(c => String(c.id) === String(window.ACTIVE_CUSTOMER_ID));
+  const stateObj = typeof CRM_STATE !== 'undefined' ? CRM_STATE : (window.CRM_STATE || {});
+  const cust = (stateObj.customers || []).find(c => String(c.id) === String(window.ACTIVE_CUSTOMER_ID));
   const msg = (cust?.messages || []).find(m => String(m.id) === String(msgId) || String(m.whatsapp_msg_id) === String(msgId));
   let msgText = msg?.text || msg?.message_text || '';
   if (!msgText) {
