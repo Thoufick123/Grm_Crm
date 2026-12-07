@@ -5143,7 +5143,12 @@ if ($action === 'send_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 if (!empty($msgUid)) {
                     $checkStmt = $pdo->prepare("SELECT `id` FROM `messages` WHERE `message_uid` = ? LIMIT 1");
                     $checkStmt->execute([$msgUid]);
-                    $existingMsgId = $checkStmt->fetchColumn();
+                    foreach (['whatsapp_msg_id' => 'VARCHAR(128) NULL', 'whatsapp_key_json' => 'TEXT NULL', 'remote_jid' => 'VARCHAR(150) NULL', 'temp_client_id' => 'VARCHAR(100) NULL'] as $col => $def) {
+                    if (!$pdo->query("SHOW COLUMNS FROM `messages` LIKE '$col'")->fetch()) {
+                        $pdo->exec("ALTER TABLE `messages` ADD COLUMN `$col` $def");
+                    }
+                }
+                $existingMsgId = $checkStmt->fetchColumn();
                 }
 
                 if ($existingMsgId) {
@@ -5347,6 +5352,11 @@ if ($action === 'record_outbound_message' && $_SERVER['REQUEST_METHOD'] === 'POS
             if (!empty($effectiveCustId)) {
                 $checkStmt = $pdo->prepare("SELECT `id` FROM `messages` WHERE `message_uid` = ? LIMIT 1");
                 $checkStmt->execute([$msgUid]);
+                foreach (['whatsapp_msg_id' => 'VARCHAR(128) NULL', 'whatsapp_key_json' => 'TEXT NULL', 'remote_jid' => 'VARCHAR(150) NULL', 'temp_client_id' => 'VARCHAR(100) NULL'] as $col => $def) {
+                    if (!$pdo->query("SHOW COLUMNS FROM `messages` LIKE '$col'")->fetch()) {
+                        $pdo->exec("ALTER TABLE `messages` ADD COLUMN `$col` $def");
+                    }
+                }
                 $existingMsgId = $checkStmt->fetchColumn();
 
                 $outStatus = !empty($payload['status']) ? $payload['status'] : 'SENDING';
