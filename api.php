@@ -4781,7 +4781,12 @@ if ($action === 'edit_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     try {
         $pdo->exec("CREATE TABLE IF NOT EXISTS `message_edit_history` (`id` INT AUTO_INCREMENT PRIMARY KEY, `message_id` INT NOT NULL, `message_uid` VARCHAR(100) NULL, `old_text` TEXT NULL, `new_text` TEXT NOT NULL, `edited_by` VARCHAR(50) NULL, `operation_uid` VARCHAR(100) NULL, `edited_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP, INDEX(`message_id`), INDEX(`message_uid`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
         $pdo->exec("CREATE TABLE IF NOT EXISTS `message_operations` (`id` INT AUTO_INCREMENT PRIMARY KEY, `operation_uid` VARCHAR(100) NOT NULL UNIQUE, `message_id` INT NOT NULL, `message_uid` VARCHAR(100) NULL, `operation_type` ENUM('edit', 'delete') NOT NULL, `status` ENUM('pending', 'processing', 'confirmed', 'failed', 'unknown') NOT NULL DEFAULT 'pending', `account_id` VARCHAR(50) NULL, `remote_jid` VARCHAR(150) NULL, `error_message` TEXT NULL, `requested_by` VARCHAR(50) NULL, `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP, `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, `completed_at` DATETIME NULL, INDEX(`message_id`), INDEX(`status`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
-        foreach (['is_edited' => 'TINYINT(1) NOT NULL DEFAULT 0', 'edited_at' => 'DATETIME NULL', 'edited_by' => 'VARCHAR(50) NULL', 'is_deleted' => 'TINYINT(1) NOT NULL DEFAULT 0', 'deleted_at' => 'DATETIME NULL', 'deleted_by' => 'VARCHAR(50) NULL'] as $col => $def) {
+        foreach (['whatsapp_msg_id' => 'VARCHAR(128) NULL', 'whatsapp_key_json' => 'TEXT NULL', 'remote_jid' => 'VARCHAR(150) NULL'] as $col => $def) {
+            if (!$pdo->query("SHOW COLUMNS FROM `messages` LIKE '$col'")->fetch()) {
+                $pdo->exec("ALTER TABLE `messages` ADD COLUMN `$col` $def");
+            }
+        }
+        foreach (['is_edited' => 'TINYINT(1) NOT NULL DEFAULT 0', 'edited_at' => 'DATETIME NULL', 'edited_by' => 'VARCHAR(50) NULL', 'is_deleted' => 'TINYINT(1) NOT NULL DEFAULT 0', 'deleted_at' => 'DATETIME NULL', 'deleted_by' => 'VARCHAR(50) NULL', 'whatsapp_msg_id' => 'VARCHAR(128) NULL', 'whatsapp_key_json' => 'TEXT NULL', 'remote_jid' => 'VARCHAR(150) NULL'] as $col => $def) {
             if (!$pdo->query("SHOW COLUMNS FROM `messages` LIKE '$col'")->fetch()) {
                 $pdo->exec("ALTER TABLE `messages` ADD COLUMN `$col` $def");
             }
@@ -4905,6 +4910,11 @@ if ($action === 'delete_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     try {
         $pdo->exec("CREATE TABLE IF NOT EXISTS `message_deletion_history` (`id` INT AUTO_INCREMENT PRIMARY KEY, `message_id` INT NOT NULL, `message_uid` VARCHAR(100) NULL, `original_text` TEXT NULL, `deleted_by` VARCHAR(50) NULL, `operation_uid` VARCHAR(100) NULL, `deleted_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP, INDEX(`message_id`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
         $pdo->exec("CREATE TABLE IF NOT EXISTS `message_operations` (`id` INT AUTO_INCREMENT PRIMARY KEY, `operation_uid` VARCHAR(100) NOT NULL UNIQUE, `message_id` INT NOT NULL, `message_uid` VARCHAR(100) NULL, `operation_type` ENUM('edit', 'delete') NOT NULL, `status` ENUM('pending', 'processing', 'confirmed', 'failed', 'unknown') NOT NULL DEFAULT 'pending', `account_id` VARCHAR(50) NULL, `remote_jid` VARCHAR(150) NULL, `error_message` TEXT NULL, `requested_by` VARCHAR(50) NULL, `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP, `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, `completed_at` DATETIME NULL, INDEX(`message_id`), INDEX(`status`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+        foreach (['whatsapp_msg_id' => 'VARCHAR(128) NULL', 'whatsapp_key_json' => 'TEXT NULL', 'remote_jid' => 'VARCHAR(150) NULL'] as $col => $def) {
+            if (!$pdo->query("SHOW COLUMNS FROM `messages` LIKE '$col'")->fetch()) {
+                $pdo->exec("ALTER TABLE `messages` ADD COLUMN `$col` $def");
+            }
+        }
         $stmt = $pdo->prepare("SELECT id, message_uid, whatsapp_msg_id, whatsapp_key_json, remote_jid, customer_id, account_id, sender_jid, direction FROM messages WHERE id = ? OR message_uid = ? LIMIT 1");
         $stmt->execute([$msgId, $msgId]);
         $msgRow = $stmt->fetch(PDO::FETCH_ASSOC);
