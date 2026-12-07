@@ -14478,6 +14478,7 @@ async function dispatchWhatsAppOutbound(phone, text, msgRef, jid = null, account
       media_urls: isMultiPhoto ? resolvedMediaList : undefined,
       customer_id: effectiveCustId,
       message_uid: msgUid,
+      temp_client_id: (msgRef && msgRef.temp_client_id) ? msgRef.temp_client_id : msgUid,
       sender: 'staff',
       sender_name: currentSenderName,
       staff_id: currentStaffId
