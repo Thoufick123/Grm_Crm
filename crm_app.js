@@ -47974,6 +47974,14 @@ window.editCrmMessage = function (msgId, currentText) {
       const data = await res.json();
       if (data.status === 'success') {
         modal.remove();
+        // Immediately update DOM bubble text & Edited indicator
+        const textEl = document.getElementById(`msg-text-${msgId}`) || document.querySelector(`[data-msg-id="${msgId}"] .msg-text-content`);
+        if (textEl) textEl.textContent = updated;
+        if (cust && Array.isArray(cust.messages)) {
+          const m = cust.messages.find(x => String(x.id) === String(msgId) || String(x.message_uid) === String(msgId));
+          if (m) { m.text = updated; m.message_text = updated; m.is_edited = 1; }
+        }
+        if (typeof window.renderActiveChatMessages === 'function') window.renderActiveChatMessages();
         if (typeof window.fetchState === 'function') window.fetchState();
       } else {
         alert(data.message || 'Failed to edit message');
