@@ -1,29 +1,5 @@
 [
     {
-        "id": "1796630452547",
-        "message_uid": "1796630452547",
-        "customer_id": "cust_9943557998",
-        "customer_name": null,
-        "recipient_name": null,
-        "sender": "staff",
-        "sender_name": "Super Admin",
-        "sender_phone": "+91 99435 57998",
-        "sender_jid": "919943557998@s.whatsapp.net",
-        "message_text": "🛍️ *Violet colour white flower (XL) (M)*\n🏷️ *SKU Code:* M-FNS-XL-03-M\n📁 *Catalog:* Maternity › Feeding Normal Sleeve\n📏 *Size \/ Age:* M\n🎨 *Color:* Default\n📌 *Sleeve:* Normal Sleeve\n📌 *Length:* 50-54\n\n💰 *Offer Price:* ₹333 ~₹350~ (*5% OFF*)\n📦 *Warehouse Stock:* ✅ *In Stock* (10 units ready for immediate dispatch)\n✨ *GRM Garments Premium Quality Promise*\n🚚 Fast door delivery & Cash on Delivery (COD) available!\n\n👉 *Reply 'YES' with your delivery address to confirm your booking!*",
-        "text": "🛍️ *Violet colour white flower (XL) (M)*\n🏷️ *SKU Code:* M-FNS-XL-03-M\n📁 *Catalog:* Maternity › Feeding Normal Sleeve\n📏 *Size \/ Age:* M\n🎨 *Color:* Default\n📌 *Sleeve:* Normal Sleeve\n📌 *Length:* 50-54\n\n💰 *Offer Price:* ₹333 ~₹350~ (*5% OFF*)\n📦 *Warehouse Stock:* ✅ *In Stock* (10 units ready for immediate dispatch)\n✨ *GRM Garments Premium Quality Promise*\n🚚 Fast door delivery & Cash on Delivery (COD) available!\n\n👉 *Reply 'YES' with your delivery address to confirm your booking!*",
-        "type": "image",
-        "media_url": "uploads\/products\/img_1796111698_3847.jpg",
-        "media_urls": null,
-        "account_id": "account_1",
-        "direction": "outbound",
-        "is_outbound": true,
-        "source": "CRM_OUTBOUND",
-        "timestamp_epoch": 1796630468,
-        "received_at": "01:31 PM",
-        "time": "01:31 PM",
-        "status": "SENDING"
-    },
-    {
         "id": "1796630452548",
         "message_uid": "1796630452548",
         "customer_id": "cust_9943557998",
@@ -1073,5 +1049,24 @@
         "source": "REAL_WHATSAPP_LIVE",
         "timestamp_epoch": 1796639806,
         "received_at": "04:06 PM"
+    },
+    {
+        "id": "3EB08457B87D114B167DD2",
+        "message_uid": "3EB08457B87D114B167DD2",
+        "sender_name": "Customer 7998",
+        "sender_phone": "+91 99435 57998",
+        "sender_jid": "275341797023827@lid",
+        "message_text": "HGJ",
+        "type": "text",
+        "media_url": null,
+        "album_parent_id": null,
+        "duration": 0,
+        "account_id": "account_1",
+        "received_on_number": "+917338965560",
+        "priority": "HIGH",
+        "assigned_to": "UNASSIGNED",
+        "source": "REAL_WHATSAPP_LIVE",
+        "timestamp_epoch": 1796640329,
+        "received_at": "04:15 PM"
     }
 ]
