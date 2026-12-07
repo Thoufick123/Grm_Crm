@@ -48039,8 +48039,13 @@ window.editCrmMessage = function (msgId, currentText) {
           const m = cust.messages.find(x => String(x.id) === String(msgId) || String(x.id) === String(data.message_id) || String(x.message_uid) === String(msgId));
           if (m) { m.text = updated; m.message_text = updated; m.is_edited = 1; }
         }
-        if (typeof renderActiveChatMessages === 'function') renderActiveChatMessages();
-        else if (typeof window.renderActiveChatMessages === 'function') window.renderActiveChatMessages();
+        const convList = stateObj.conversations && stateObj.conversations[window.ACTIVE_CUSTOMER_ID];
+        if (Array.isArray(convList)) {
+          const cm = convList.find(x => String(x.id) === String(msgId) || String(x.id) === String(data.message_id) || String(x.message_uid) === String(msgId));
+          if (cm) { cm.text = updated; cm.message_text = updated; cm.is_edited = 1; }
+        }
+        if (typeof renderChatMessages === 'function') renderChatMessages();
+        else if (typeof renderActiveChatMessages === 'function') renderActiveChatMessages();
         if (typeof fetchState === 'function') fetchState();
         else if (typeof window.fetchState === 'function') window.fetchState();
       } else {
