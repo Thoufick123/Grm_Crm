@@ -47975,6 +47975,7 @@ window.editCrmMessage = function (msgId, currentText) {
         })
       });
       const data = await res.json();
+      console.log('[GRM Edit] API response:', data);
       if (data.status === 'success') {
         modal.remove();
         if (typeof window.cancelBulkMessageSelect === 'function') window.cancelBulkMessageSelect();
@@ -48120,6 +48121,7 @@ window.editSelectedBulkMessage = function () {
   const stateObj = typeof CRM_STATE !== 'undefined' ? CRM_STATE : (window.CRM_STATE || {});
   const cust = (stateObj.customers || []).find(c => String(c.id) === String(window.ACTIVE_CUSTOMER_ID));
   const msg = (cust?.messages || []).find(m => String(m.id) === String(msgId) || String(m.whatsapp_msg_id) === String(msgId));
+  console.log('[GRM Edit] Selected:', { msgId, custId: cust?.id, msgFound: !!msg, msgText: msg?.text });
   let msgText = msg?.text || msg?.message_text || '';
   if (!msgText) {
     const domTextEl = document.getElementById(`msg-text-${msgId}`) || document.querySelector(`[data-msg-id="${msgId}"] .msg-text-content`);
