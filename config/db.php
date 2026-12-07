@@ -444,6 +444,54 @@ function initializeDatabaseSchema($pdo) {
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     ");
 
+    // 5a-extra. Auto-migrate Edit & Delete tracking columns + audit tables
+    $editDeleteCols = [
+        'is_edited'  => "TINYINT(1) NOT NULL DEFAULT 0 AFTER `status`",
+        'edited_at'  => "DATETIME NULL AFTER `is_edited`",
+        'edited_by'  => "VARCHAR(50) NULL AFTER `edited_at`",
+        'is_deleted' => "TINYINT(1) NOT NULL DEFAULT 0 AFTER `edited_by`",
+        'deleted_at' => "DATETIME NULL AFTER `is_deleted`",
+        'deleted_by' => "VARCHAR(50) NULL AFTER `deleted_at`"
+    ];
+    foreach ($editDeleteCols as $col => $def) {
+        $chkCol = $pdo->prepare("SHOW COLUMNS FROM `messages` LIKE ?");
+        $chkCol->execute([$col]);
+        if (!$chkCol->fetch()) {
+            $pdo->exec("ALTER TABLE `messages` ADD COLUMN `$col` $def");
+        }
+    }
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS `message_edit_history` (
+            `id` INT AUTO_INCREMENT PRIMARY KEY,
+            `message_id` INT NOT NULL,
+            `message_uid` VARCHAR(100) NULL,
+            `old_text` TEXT NULL,
+            `new_text` TEXT NOT NULL,
+            `edited_by` VARCHAR(50) NULL,
+            `edited_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            INDEX(`message_id`),
+            INDEX(`message_uid`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    ");
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS `message_operations` (
+            `id` INT AUTO_INCREMENT PRIMARY KEY,
+            `operation_uid` VARCHAR(100) NOT NULL UNIQUE,
+            `message_id` INT NOT NULL,
+            `message_uid` VARCHAR(100) NULL,
+            `operation_type` ENUM('edit', 'delete') NOT NULL,
+            `status` ENUM('pending', 'confirmed', 'failed') NOT NULL DEFAULT 'pending',
+            `account_id` VARCHAR(50) NULL,
+            `remote_jid` VARCHAR(150) NULL,
+            `error_message` TEXT NULL,
+            `requested_by` VARCHAR(50) NULL,
+            `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            INDEX(`message_id`),
+            INDEX(`status`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    ");
+
     // 2. WhatsApp Accounts Table
     $pdo->exec("
         CREATE TABLE IF NOT EXISTS `whatsapp_accounts` (
@@ -460,6 +508,54 @@ function initializeDatabaseSchema($pdo) {
             `qr_code` MEDIUMTEXT NULL,
             `webhook_url` VARCHAR(255) NULL,
             `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    ");
+
+    // 5a-extra. Auto-migrate Edit & Delete tracking columns + audit tables
+    $editDeleteCols = [
+        'is_edited'  => "TINYINT(1) NOT NULL DEFAULT 0 AFTER `status`",
+        'edited_at'  => "DATETIME NULL AFTER `is_edited`",
+        'edited_by'  => "VARCHAR(50) NULL AFTER `edited_at`",
+        'is_deleted' => "TINYINT(1) NOT NULL DEFAULT 0 AFTER `edited_by`",
+        'deleted_at' => "DATETIME NULL AFTER `is_deleted`",
+        'deleted_by' => "VARCHAR(50) NULL AFTER `deleted_at`"
+    ];
+    foreach ($editDeleteCols as $col => $def) {
+        $chkCol = $pdo->prepare("SHOW COLUMNS FROM `messages` LIKE ?");
+        $chkCol->execute([$col]);
+        if (!$chkCol->fetch()) {
+            $pdo->exec("ALTER TABLE `messages` ADD COLUMN `$col` $def");
+        }
+    }
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS `message_edit_history` (
+            `id` INT AUTO_INCREMENT PRIMARY KEY,
+            `message_id` INT NOT NULL,
+            `message_uid` VARCHAR(100) NULL,
+            `old_text` TEXT NULL,
+            `new_text` TEXT NOT NULL,
+            `edited_by` VARCHAR(50) NULL,
+            `edited_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            INDEX(`message_id`),
+            INDEX(`message_uid`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    ");
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS `message_operations` (
+            `id` INT AUTO_INCREMENT PRIMARY KEY,
+            `operation_uid` VARCHAR(100) NOT NULL UNIQUE,
+            `message_id` INT NOT NULL,
+            `message_uid` VARCHAR(100) NULL,
+            `operation_type` ENUM('edit', 'delete') NOT NULL,
+            `status` ENUM('pending', 'confirmed', 'failed') NOT NULL DEFAULT 'pending',
+            `account_id` VARCHAR(50) NULL,
+            `remote_jid` VARCHAR(150) NULL,
+            `error_message` TEXT NULL,
+            `requested_by` VARCHAR(50) NULL,
+            `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            INDEX(`message_id`),
+            INDEX(`status`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     ");
     try {
@@ -487,6 +583,54 @@ function initializeDatabaseSchema($pdo) {
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     ");
 
+    // 5a-extra. Auto-migrate Edit & Delete tracking columns + audit tables
+    $editDeleteCols = [
+        'is_edited'  => "TINYINT(1) NOT NULL DEFAULT 0 AFTER `status`",
+        'edited_at'  => "DATETIME NULL AFTER `is_edited`",
+        'edited_by'  => "VARCHAR(50) NULL AFTER `edited_at`",
+        'is_deleted' => "TINYINT(1) NOT NULL DEFAULT 0 AFTER `edited_by`",
+        'deleted_at' => "DATETIME NULL AFTER `is_deleted`",
+        'deleted_by' => "VARCHAR(50) NULL AFTER `deleted_at`"
+    ];
+    foreach ($editDeleteCols as $col => $def) {
+        $chkCol = $pdo->prepare("SHOW COLUMNS FROM `messages` LIKE ?");
+        $chkCol->execute([$col]);
+        if (!$chkCol->fetch()) {
+            $pdo->exec("ALTER TABLE `messages` ADD COLUMN `$col` $def");
+        }
+    }
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS `message_edit_history` (
+            `id` INT AUTO_INCREMENT PRIMARY KEY,
+            `message_id` INT NOT NULL,
+            `message_uid` VARCHAR(100) NULL,
+            `old_text` TEXT NULL,
+            `new_text` TEXT NOT NULL,
+            `edited_by` VARCHAR(50) NULL,
+            `edited_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            INDEX(`message_id`),
+            INDEX(`message_uid`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    ");
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS `message_operations` (
+            `id` INT AUTO_INCREMENT PRIMARY KEY,
+            `operation_uid` VARCHAR(100) NOT NULL UNIQUE,
+            `message_id` INT NOT NULL,
+            `message_uid` VARCHAR(100) NULL,
+            `operation_type` ENUM('edit', 'delete') NOT NULL,
+            `status` ENUM('pending', 'confirmed', 'failed') NOT NULL DEFAULT 'pending',
+            `account_id` VARCHAR(50) NULL,
+            `remote_jid` VARCHAR(150) NULL,
+            `error_message` TEXT NULL,
+            `requested_by` VARCHAR(50) NULL,
+            `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            INDEX(`message_id`),
+            INDEX(`status`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    ");
+
     // 3. Customers Table
     $pdo->exec("
         CREATE TABLE IF NOT EXISTS `customers` (
@@ -511,6 +655,54 @@ function initializeDatabaseSchema($pdo) {
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     ");
 
+    // 5a-extra. Auto-migrate Edit & Delete tracking columns + audit tables
+    $editDeleteCols = [
+        'is_edited'  => "TINYINT(1) NOT NULL DEFAULT 0 AFTER `status`",
+        'edited_at'  => "DATETIME NULL AFTER `is_edited`",
+        'edited_by'  => "VARCHAR(50) NULL AFTER `edited_at`",
+        'is_deleted' => "TINYINT(1) NOT NULL DEFAULT 0 AFTER `edited_by`",
+        'deleted_at' => "DATETIME NULL AFTER `is_deleted`",
+        'deleted_by' => "VARCHAR(50) NULL AFTER `deleted_at`"
+    ];
+    foreach ($editDeleteCols as $col => $def) {
+        $chkCol = $pdo->prepare("SHOW COLUMNS FROM `messages` LIKE ?");
+        $chkCol->execute([$col]);
+        if (!$chkCol->fetch()) {
+            $pdo->exec("ALTER TABLE `messages` ADD COLUMN `$col` $def");
+        }
+    }
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS `message_edit_history` (
+            `id` INT AUTO_INCREMENT PRIMARY KEY,
+            `message_id` INT NOT NULL,
+            `message_uid` VARCHAR(100) NULL,
+            `old_text` TEXT NULL,
+            `new_text` TEXT NOT NULL,
+            `edited_by` VARCHAR(50) NULL,
+            `edited_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            INDEX(`message_id`),
+            INDEX(`message_uid`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    ");
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS `message_operations` (
+            `id` INT AUTO_INCREMENT PRIMARY KEY,
+            `operation_uid` VARCHAR(100) NOT NULL UNIQUE,
+            `message_id` INT NOT NULL,
+            `message_uid` VARCHAR(100) NULL,
+            `operation_type` ENUM('edit', 'delete') NOT NULL,
+            `status` ENUM('pending', 'confirmed', 'failed') NOT NULL DEFAULT 'pending',
+            `account_id` VARCHAR(50) NULL,
+            `remote_jid` VARCHAR(150) NULL,
+            `error_message` TEXT NULL,
+            `requested_by` VARCHAR(50) NULL,
+            `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            INDEX(`message_id`),
+            INDEX(`status`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    ");
+
     // 4. Inquiries / Leads Table
     $pdo->exec("
         CREATE TABLE IF NOT EXISTS `queries` (
@@ -530,6 +722,54 @@ function initializeDatabaseSchema($pdo) {
             `account_slot` VARCHAR(50) DEFAULT 'account_1',
             `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    ");
+
+    // 5a-extra. Auto-migrate Edit & Delete tracking columns + audit tables
+    $editDeleteCols = [
+        'is_edited'  => "TINYINT(1) NOT NULL DEFAULT 0 AFTER `status`",
+        'edited_at'  => "DATETIME NULL AFTER `is_edited`",
+        'edited_by'  => "VARCHAR(50) NULL AFTER `edited_at`",
+        'is_deleted' => "TINYINT(1) NOT NULL DEFAULT 0 AFTER `edited_by`",
+        'deleted_at' => "DATETIME NULL AFTER `is_deleted`",
+        'deleted_by' => "VARCHAR(50) NULL AFTER `deleted_at`"
+    ];
+    foreach ($editDeleteCols as $col => $def) {
+        $chkCol = $pdo->prepare("SHOW COLUMNS FROM `messages` LIKE ?");
+        $chkCol->execute([$col]);
+        if (!$chkCol->fetch()) {
+            $pdo->exec("ALTER TABLE `messages` ADD COLUMN `$col` $def");
+        }
+    }
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS `message_edit_history` (
+            `id` INT AUTO_INCREMENT PRIMARY KEY,
+            `message_id` INT NOT NULL,
+            `message_uid` VARCHAR(100) NULL,
+            `old_text` TEXT NULL,
+            `new_text` TEXT NOT NULL,
+            `edited_by` VARCHAR(50) NULL,
+            `edited_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            INDEX(`message_id`),
+            INDEX(`message_uid`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    ");
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS `message_operations` (
+            `id` INT AUTO_INCREMENT PRIMARY KEY,
+            `operation_uid` VARCHAR(100) NOT NULL UNIQUE,
+            `message_id` INT NOT NULL,
+            `message_uid` VARCHAR(100) NULL,
+            `operation_type` ENUM('edit', 'delete') NOT NULL,
+            `status` ENUM('pending', 'confirmed', 'failed') NOT NULL DEFAULT 'pending',
+            `account_id` VARCHAR(50) NULL,
+            `remote_jid` VARCHAR(150) NULL,
+            `error_message` TEXT NULL,
+            `requested_by` VARCHAR(50) NULL,
+            `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            INDEX(`message_id`),
+            INDEX(`status`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     ");
     try {
@@ -602,6 +842,54 @@ function initializeDatabaseSchema($pdo) {
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     ");
 
+    // 5a-extra. Auto-migrate Edit & Delete tracking columns + audit tables
+    $editDeleteCols = [
+        'is_edited'  => "TINYINT(1) NOT NULL DEFAULT 0 AFTER `status`",
+        'edited_at'  => "DATETIME NULL AFTER `is_edited`",
+        'edited_by'  => "VARCHAR(50) NULL AFTER `edited_at`",
+        'is_deleted' => "TINYINT(1) NOT NULL DEFAULT 0 AFTER `edited_by`",
+        'deleted_at' => "DATETIME NULL AFTER `is_deleted`",
+        'deleted_by' => "VARCHAR(50) NULL AFTER `deleted_at`"
+    ];
+    foreach ($editDeleteCols as $col => $def) {
+        $chkCol = $pdo->prepare("SHOW COLUMNS FROM `messages` LIKE ?");
+        $chkCol->execute([$col]);
+        if (!$chkCol->fetch()) {
+            $pdo->exec("ALTER TABLE `messages` ADD COLUMN `$col` $def");
+        }
+    }
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS `message_edit_history` (
+            `id` INT AUTO_INCREMENT PRIMARY KEY,
+            `message_id` INT NOT NULL,
+            `message_uid` VARCHAR(100) NULL,
+            `old_text` TEXT NULL,
+            `new_text` TEXT NOT NULL,
+            `edited_by` VARCHAR(50) NULL,
+            `edited_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            INDEX(`message_id`),
+            INDEX(`message_uid`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    ");
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS `message_operations` (
+            `id` INT AUTO_INCREMENT PRIMARY KEY,
+            `operation_uid` VARCHAR(100) NOT NULL UNIQUE,
+            `message_id` INT NOT NULL,
+            `message_uid` VARCHAR(100) NULL,
+            `operation_type` ENUM('edit', 'delete') NOT NULL,
+            `status` ENUM('pending', 'confirmed', 'failed') NOT NULL DEFAULT 'pending',
+            `account_id` VARCHAR(50) NULL,
+            `remote_jid` VARCHAR(150) NULL,
+            `error_message` TEXT NULL,
+            `requested_by` VARCHAR(50) NULL,
+            `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            INDEX(`message_id`),
+            INDEX(`status`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    ");
+
     // 5b. Multi-Staff User-Specific Chat Read Status Table (WhatsApp-Style Unread Tracking & Strict Staff Isolation)
     $pdo->exec("
         CREATE TABLE IF NOT EXISTS `chat_read_status` (
@@ -616,6 +904,54 @@ function initializeDatabaseSchema($pdo) {
             INDEX `idx_crs_user` (`user_id`),
             INDEX `idx_crs_customer` (`customer_id`),
             INDEX `idx_crs_unread` (`user_id`, `unread_count`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    ");
+
+    // 5a-extra. Auto-migrate Edit & Delete tracking columns + audit tables
+    $editDeleteCols = [
+        'is_edited'  => "TINYINT(1) NOT NULL DEFAULT 0 AFTER `status`",
+        'edited_at'  => "DATETIME NULL AFTER `is_edited`",
+        'edited_by'  => "VARCHAR(50) NULL AFTER `edited_at`",
+        'is_deleted' => "TINYINT(1) NOT NULL DEFAULT 0 AFTER `edited_by`",
+        'deleted_at' => "DATETIME NULL AFTER `is_deleted`",
+        'deleted_by' => "VARCHAR(50) NULL AFTER `deleted_at`"
+    ];
+    foreach ($editDeleteCols as $col => $def) {
+        $chkCol = $pdo->prepare("SHOW COLUMNS FROM `messages` LIKE ?");
+        $chkCol->execute([$col]);
+        if (!$chkCol->fetch()) {
+            $pdo->exec("ALTER TABLE `messages` ADD COLUMN `$col` $def");
+        }
+    }
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS `message_edit_history` (
+            `id` INT AUTO_INCREMENT PRIMARY KEY,
+            `message_id` INT NOT NULL,
+            `message_uid` VARCHAR(100) NULL,
+            `old_text` TEXT NULL,
+            `new_text` TEXT NOT NULL,
+            `edited_by` VARCHAR(50) NULL,
+            `edited_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            INDEX(`message_id`),
+            INDEX(`message_uid`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    ");
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS `message_operations` (
+            `id` INT AUTO_INCREMENT PRIMARY KEY,
+            `operation_uid` VARCHAR(100) NOT NULL UNIQUE,
+            `message_id` INT NOT NULL,
+            `message_uid` VARCHAR(100) NULL,
+            `operation_type` ENUM('edit', 'delete') NOT NULL,
+            `status` ENUM('pending', 'confirmed', 'failed') NOT NULL DEFAULT 'pending',
+            `account_id` VARCHAR(50) NULL,
+            `remote_jid` VARCHAR(150) NULL,
+            `error_message` TEXT NULL,
+            `requested_by` VARCHAR(50) NULL,
+            `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            INDEX(`message_id`),
+            INDEX(`status`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     ");
 
@@ -643,6 +979,54 @@ function initializeDatabaseSchema($pdo) {
             `custom_caption` TEXT NULL,
             `account_id` VARCHAR(50) DEFAULT 'account_1',
             `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    ");
+
+    // 5a-extra. Auto-migrate Edit & Delete tracking columns + audit tables
+    $editDeleteCols = [
+        'is_edited'  => "TINYINT(1) NOT NULL DEFAULT 0 AFTER `status`",
+        'edited_at'  => "DATETIME NULL AFTER `is_edited`",
+        'edited_by'  => "VARCHAR(50) NULL AFTER `edited_at`",
+        'is_deleted' => "TINYINT(1) NOT NULL DEFAULT 0 AFTER `edited_by`",
+        'deleted_at' => "DATETIME NULL AFTER `is_deleted`",
+        'deleted_by' => "VARCHAR(50) NULL AFTER `deleted_at`"
+    ];
+    foreach ($editDeleteCols as $col => $def) {
+        $chkCol = $pdo->prepare("SHOW COLUMNS FROM `messages` LIKE ?");
+        $chkCol->execute([$col]);
+        if (!$chkCol->fetch()) {
+            $pdo->exec("ALTER TABLE `messages` ADD COLUMN `$col` $def");
+        }
+    }
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS `message_edit_history` (
+            `id` INT AUTO_INCREMENT PRIMARY KEY,
+            `message_id` INT NOT NULL,
+            `message_uid` VARCHAR(100) NULL,
+            `old_text` TEXT NULL,
+            `new_text` TEXT NOT NULL,
+            `edited_by` VARCHAR(50) NULL,
+            `edited_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            INDEX(`message_id`),
+            INDEX(`message_uid`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    ");
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS `message_operations` (
+            `id` INT AUTO_INCREMENT PRIMARY KEY,
+            `operation_uid` VARCHAR(100) NOT NULL UNIQUE,
+            `message_id` INT NOT NULL,
+            `message_uid` VARCHAR(100) NULL,
+            `operation_type` ENUM('edit', 'delete') NOT NULL,
+            `status` ENUM('pending', 'confirmed', 'failed') NOT NULL DEFAULT 'pending',
+            `account_id` VARCHAR(50) NULL,
+            `remote_jid` VARCHAR(150) NULL,
+            `error_message` TEXT NULL,
+            `requested_by` VARCHAR(50) NULL,
+            `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            INDEX(`message_id`),
+            INDEX(`status`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     ");
 
@@ -684,6 +1068,54 @@ function initializeDatabaseSchema($pdo) {
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     ");
 
+    // 5a-extra. Auto-migrate Edit & Delete tracking columns + audit tables
+    $editDeleteCols = [
+        'is_edited'  => "TINYINT(1) NOT NULL DEFAULT 0 AFTER `status`",
+        'edited_at'  => "DATETIME NULL AFTER `is_edited`",
+        'edited_by'  => "VARCHAR(50) NULL AFTER `edited_at`",
+        'is_deleted' => "TINYINT(1) NOT NULL DEFAULT 0 AFTER `edited_by`",
+        'deleted_at' => "DATETIME NULL AFTER `is_deleted`",
+        'deleted_by' => "VARCHAR(50) NULL AFTER `deleted_at`"
+    ];
+    foreach ($editDeleteCols as $col => $def) {
+        $chkCol = $pdo->prepare("SHOW COLUMNS FROM `messages` LIKE ?");
+        $chkCol->execute([$col]);
+        if (!$chkCol->fetch()) {
+            $pdo->exec("ALTER TABLE `messages` ADD COLUMN `$col` $def");
+        }
+    }
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS `message_edit_history` (
+            `id` INT AUTO_INCREMENT PRIMARY KEY,
+            `message_id` INT NOT NULL,
+            `message_uid` VARCHAR(100) NULL,
+            `old_text` TEXT NULL,
+            `new_text` TEXT NOT NULL,
+            `edited_by` VARCHAR(50) NULL,
+            `edited_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            INDEX(`message_id`),
+            INDEX(`message_uid`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    ");
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS `message_operations` (
+            `id` INT AUTO_INCREMENT PRIMARY KEY,
+            `operation_uid` VARCHAR(100) NOT NULL UNIQUE,
+            `message_id` INT NOT NULL,
+            `message_uid` VARCHAR(100) NULL,
+            `operation_type` ENUM('edit', 'delete') NOT NULL,
+            `status` ENUM('pending', 'confirmed', 'failed') NOT NULL DEFAULT 'pending',
+            `account_id` VARCHAR(50) NULL,
+            `remote_jid` VARCHAR(150) NULL,
+            `error_message` TEXT NULL,
+            `requested_by` VARCHAR(50) NULL,
+            `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            INDEX(`message_id`),
+            INDEX(`status`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    ");
+
     // 6.2 Subcategories Table
     $pdo->exec("
         CREATE TABLE IF NOT EXISTS `subcategories` (
@@ -694,6 +1126,54 @@ function initializeDatabaseSchema($pdo) {
             `slug` VARCHAR(100) NOT NULL,
             `sku_prefix` VARCHAR(20) NULL,
             `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    ");
+
+    // 5a-extra. Auto-migrate Edit & Delete tracking columns + audit tables
+    $editDeleteCols = [
+        'is_edited'  => "TINYINT(1) NOT NULL DEFAULT 0 AFTER `status`",
+        'edited_at'  => "DATETIME NULL AFTER `is_edited`",
+        'edited_by'  => "VARCHAR(50) NULL AFTER `edited_at`",
+        'is_deleted' => "TINYINT(1) NOT NULL DEFAULT 0 AFTER `edited_by`",
+        'deleted_at' => "DATETIME NULL AFTER `is_deleted`",
+        'deleted_by' => "VARCHAR(50) NULL AFTER `deleted_at`"
+    ];
+    foreach ($editDeleteCols as $col => $def) {
+        $chkCol = $pdo->prepare("SHOW COLUMNS FROM `messages` LIKE ?");
+        $chkCol->execute([$col]);
+        if (!$chkCol->fetch()) {
+            $pdo->exec("ALTER TABLE `messages` ADD COLUMN `$col` $def");
+        }
+    }
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS `message_edit_history` (
+            `id` INT AUTO_INCREMENT PRIMARY KEY,
+            `message_id` INT NOT NULL,
+            `message_uid` VARCHAR(100) NULL,
+            `old_text` TEXT NULL,
+            `new_text` TEXT NOT NULL,
+            `edited_by` VARCHAR(50) NULL,
+            `edited_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            INDEX(`message_id`),
+            INDEX(`message_uid`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    ");
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS `message_operations` (
+            `id` INT AUTO_INCREMENT PRIMARY KEY,
+            `operation_uid` VARCHAR(100) NOT NULL UNIQUE,
+            `message_id` INT NOT NULL,
+            `message_uid` VARCHAR(100) NULL,
+            `operation_type` ENUM('edit', 'delete') NOT NULL,
+            `status` ENUM('pending', 'confirmed', 'failed') NOT NULL DEFAULT 'pending',
+            `account_id` VARCHAR(50) NULL,
+            `remote_jid` VARCHAR(150) NULL,
+            `error_message` TEXT NULL,
+            `requested_by` VARCHAR(50) NULL,
+            `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            INDEX(`message_id`),
+            INDEX(`status`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     ");
 
@@ -711,6 +1191,54 @@ function initializeDatabaseSchema($pdo) {
             `extra` TEXT NULL,
             `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             INDEX(`type`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    ");
+
+    // 5a-extra. Auto-migrate Edit & Delete tracking columns + audit tables
+    $editDeleteCols = [
+        'is_edited'  => "TINYINT(1) NOT NULL DEFAULT 0 AFTER `status`",
+        'edited_at'  => "DATETIME NULL AFTER `is_edited`",
+        'edited_by'  => "VARCHAR(50) NULL AFTER `edited_at`",
+        'is_deleted' => "TINYINT(1) NOT NULL DEFAULT 0 AFTER `edited_by`",
+        'deleted_at' => "DATETIME NULL AFTER `is_deleted`",
+        'deleted_by' => "VARCHAR(50) NULL AFTER `deleted_at`"
+    ];
+    foreach ($editDeleteCols as $col => $def) {
+        $chkCol = $pdo->prepare("SHOW COLUMNS FROM `messages` LIKE ?");
+        $chkCol->execute([$col]);
+        if (!$chkCol->fetch()) {
+            $pdo->exec("ALTER TABLE `messages` ADD COLUMN `$col` $def");
+        }
+    }
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS `message_edit_history` (
+            `id` INT AUTO_INCREMENT PRIMARY KEY,
+            `message_id` INT NOT NULL,
+            `message_uid` VARCHAR(100) NULL,
+            `old_text` TEXT NULL,
+            `new_text` TEXT NOT NULL,
+            `edited_by` VARCHAR(50) NULL,
+            `edited_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            INDEX(`message_id`),
+            INDEX(`message_uid`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    ");
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS `message_operations` (
+            `id` INT AUTO_INCREMENT PRIMARY KEY,
+            `operation_uid` VARCHAR(100) NOT NULL UNIQUE,
+            `message_id` INT NOT NULL,
+            `message_uid` VARCHAR(100) NULL,
+            `operation_type` ENUM('edit', 'delete') NOT NULL,
+            `status` ENUM('pending', 'confirmed', 'failed') NOT NULL DEFAULT 'pending',
+            `account_id` VARCHAR(50) NULL,
+            `remote_jid` VARCHAR(150) NULL,
+            `error_message` TEXT NULL,
+            `requested_by` VARCHAR(50) NULL,
+            `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            INDEX(`message_id`),
+            INDEX(`status`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     ");
 
@@ -732,6 +1260,54 @@ function initializeDatabaseSchema($pdo) {
             `created_by` VARCHAR(100) NULL,
             `notes` TEXT NULL,
             `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    ");
+
+    // 5a-extra. Auto-migrate Edit & Delete tracking columns + audit tables
+    $editDeleteCols = [
+        'is_edited'  => "TINYINT(1) NOT NULL DEFAULT 0 AFTER `status`",
+        'edited_at'  => "DATETIME NULL AFTER `is_edited`",
+        'edited_by'  => "VARCHAR(50) NULL AFTER `edited_at`",
+        'is_deleted' => "TINYINT(1) NOT NULL DEFAULT 0 AFTER `edited_by`",
+        'deleted_at' => "DATETIME NULL AFTER `is_deleted`",
+        'deleted_by' => "VARCHAR(50) NULL AFTER `deleted_at`"
+    ];
+    foreach ($editDeleteCols as $col => $def) {
+        $chkCol = $pdo->prepare("SHOW COLUMNS FROM `messages` LIKE ?");
+        $chkCol->execute([$col]);
+        if (!$chkCol->fetch()) {
+            $pdo->exec("ALTER TABLE `messages` ADD COLUMN `$col` $def");
+        }
+    }
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS `message_edit_history` (
+            `id` INT AUTO_INCREMENT PRIMARY KEY,
+            `message_id` INT NOT NULL,
+            `message_uid` VARCHAR(100) NULL,
+            `old_text` TEXT NULL,
+            `new_text` TEXT NOT NULL,
+            `edited_by` VARCHAR(50) NULL,
+            `edited_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            INDEX(`message_id`),
+            INDEX(`message_uid`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    ");
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS `message_operations` (
+            `id` INT AUTO_INCREMENT PRIMARY KEY,
+            `operation_uid` VARCHAR(100) NOT NULL UNIQUE,
+            `message_id` INT NOT NULL,
+            `message_uid` VARCHAR(100) NULL,
+            `operation_type` ENUM('edit', 'delete') NOT NULL,
+            `status` ENUM('pending', 'confirmed', 'failed') NOT NULL DEFAULT 'pending',
+            `account_id` VARCHAR(50) NULL,
+            `remote_jid` VARCHAR(150) NULL,
+            `error_message` TEXT NULL,
+            `requested_by` VARCHAR(50) NULL,
+            `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            INDEX(`message_id`),
+            INDEX(`status`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     ");
 
@@ -798,6 +1374,54 @@ function initializeDatabaseSchema($pdo) {
             `payment_notes` TEXT NULL,
             `quoted_items` TEXT NULL,
             `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    ");
+
+    // 5a-extra. Auto-migrate Edit & Delete tracking columns + audit tables
+    $editDeleteCols = [
+        'is_edited'  => "TINYINT(1) NOT NULL DEFAULT 0 AFTER `status`",
+        'edited_at'  => "DATETIME NULL AFTER `is_edited`",
+        'edited_by'  => "VARCHAR(50) NULL AFTER `edited_at`",
+        'is_deleted' => "TINYINT(1) NOT NULL DEFAULT 0 AFTER `edited_by`",
+        'deleted_at' => "DATETIME NULL AFTER `is_deleted`",
+        'deleted_by' => "VARCHAR(50) NULL AFTER `deleted_at`"
+    ];
+    foreach ($editDeleteCols as $col => $def) {
+        $chkCol = $pdo->prepare("SHOW COLUMNS FROM `messages` LIKE ?");
+        $chkCol->execute([$col]);
+        if (!$chkCol->fetch()) {
+            $pdo->exec("ALTER TABLE `messages` ADD COLUMN `$col` $def");
+        }
+    }
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS `message_edit_history` (
+            `id` INT AUTO_INCREMENT PRIMARY KEY,
+            `message_id` INT NOT NULL,
+            `message_uid` VARCHAR(100) NULL,
+            `old_text` TEXT NULL,
+            `new_text` TEXT NOT NULL,
+            `edited_by` VARCHAR(50) NULL,
+            `edited_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            INDEX(`message_id`),
+            INDEX(`message_uid`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    ");
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS `message_operations` (
+            `id` INT AUTO_INCREMENT PRIMARY KEY,
+            `operation_uid` VARCHAR(100) NOT NULL UNIQUE,
+            `message_id` INT NOT NULL,
+            `message_uid` VARCHAR(100) NULL,
+            `operation_type` ENUM('edit', 'delete') NOT NULL,
+            `status` ENUM('pending', 'confirmed', 'failed') NOT NULL DEFAULT 'pending',
+            `account_id` VARCHAR(50) NULL,
+            `remote_jid` VARCHAR(150) NULL,
+            `error_message` TEXT NULL,
+            `requested_by` VARCHAR(50) NULL,
+            `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            INDEX(`message_id`),
+            INDEX(`status`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     ");
 
@@ -909,6 +1533,54 @@ function initializeDatabaseSchema($pdo) {
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     ");
 
+    // 5a-extra. Auto-migrate Edit & Delete tracking columns + audit tables
+    $editDeleteCols = [
+        'is_edited'  => "TINYINT(1) NOT NULL DEFAULT 0 AFTER `status`",
+        'edited_at'  => "DATETIME NULL AFTER `is_edited`",
+        'edited_by'  => "VARCHAR(50) NULL AFTER `edited_at`",
+        'is_deleted' => "TINYINT(1) NOT NULL DEFAULT 0 AFTER `edited_by`",
+        'deleted_at' => "DATETIME NULL AFTER `is_deleted`",
+        'deleted_by' => "VARCHAR(50) NULL AFTER `deleted_at`"
+    ];
+    foreach ($editDeleteCols as $col => $def) {
+        $chkCol = $pdo->prepare("SHOW COLUMNS FROM `messages` LIKE ?");
+        $chkCol->execute([$col]);
+        if (!$chkCol->fetch()) {
+            $pdo->exec("ALTER TABLE `messages` ADD COLUMN `$col` $def");
+        }
+    }
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS `message_edit_history` (
+            `id` INT AUTO_INCREMENT PRIMARY KEY,
+            `message_id` INT NOT NULL,
+            `message_uid` VARCHAR(100) NULL,
+            `old_text` TEXT NULL,
+            `new_text` TEXT NOT NULL,
+            `edited_by` VARCHAR(50) NULL,
+            `edited_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            INDEX(`message_id`),
+            INDEX(`message_uid`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    ");
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS `message_operations` (
+            `id` INT AUTO_INCREMENT PRIMARY KEY,
+            `operation_uid` VARCHAR(100) NOT NULL UNIQUE,
+            `message_id` INT NOT NULL,
+            `message_uid` VARCHAR(100) NULL,
+            `operation_type` ENUM('edit', 'delete') NOT NULL,
+            `status` ENUM('pending', 'confirmed', 'failed') NOT NULL DEFAULT 'pending',
+            `account_id` VARCHAR(50) NULL,
+            `remote_jid` VARCHAR(150) NULL,
+            `error_message` TEXT NULL,
+            `requested_by` VARCHAR(50) NULL,
+            `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            INDEX(`message_id`),
+            INDEX(`status`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    ");
+
     // 10. Dedicated DND Management & Suppression List Table
     $pdo->exec("
         CREATE TABLE IF NOT EXISTS `dnd_records` (
@@ -934,6 +1606,54 @@ function initializeDatabaseSchema($pdo) {
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     ");
 
+    // 5a-extra. Auto-migrate Edit & Delete tracking columns + audit tables
+    $editDeleteCols = [
+        'is_edited'  => "TINYINT(1) NOT NULL DEFAULT 0 AFTER `status`",
+        'edited_at'  => "DATETIME NULL AFTER `is_edited`",
+        'edited_by'  => "VARCHAR(50) NULL AFTER `edited_at`",
+        'is_deleted' => "TINYINT(1) NOT NULL DEFAULT 0 AFTER `edited_by`",
+        'deleted_at' => "DATETIME NULL AFTER `is_deleted`",
+        'deleted_by' => "VARCHAR(50) NULL AFTER `deleted_at`"
+    ];
+    foreach ($editDeleteCols as $col => $def) {
+        $chkCol = $pdo->prepare("SHOW COLUMNS FROM `messages` LIKE ?");
+        $chkCol->execute([$col]);
+        if (!$chkCol->fetch()) {
+            $pdo->exec("ALTER TABLE `messages` ADD COLUMN `$col` $def");
+        }
+    }
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS `message_edit_history` (
+            `id` INT AUTO_INCREMENT PRIMARY KEY,
+            `message_id` INT NOT NULL,
+            `message_uid` VARCHAR(100) NULL,
+            `old_text` TEXT NULL,
+            `new_text` TEXT NOT NULL,
+            `edited_by` VARCHAR(50) NULL,
+            `edited_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            INDEX(`message_id`),
+            INDEX(`message_uid`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    ");
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS `message_operations` (
+            `id` INT AUTO_INCREMENT PRIMARY KEY,
+            `operation_uid` VARCHAR(100) NOT NULL UNIQUE,
+            `message_id` INT NOT NULL,
+            `message_uid` VARCHAR(100) NULL,
+            `operation_type` ENUM('edit', 'delete') NOT NULL,
+            `status` ENUM('pending', 'confirmed', 'failed') NOT NULL DEFAULT 'pending',
+            `account_id` VARCHAR(50) NULL,
+            `remote_jid` VARCHAR(150) NULL,
+            `error_message` TEXT NULL,
+            `requested_by` VARCHAR(50) NULL,
+            `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            INDEX(`message_id`),
+            INDEX(`status`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    ");
+
     // 11. Auto-Reply Rules Table (For Auto-Reply Hub in WhatsApp Inbox)
     $pdo->exec("
         CREATE TABLE IF NOT EXISTS `auto_reply_rules` (
@@ -946,6 +1666,54 @@ function initializeDatabaseSchema($pdo) {
             `enabled` TINYINT(1) DEFAULT 1,
             `auto_send` TINYINT(1) DEFAULT 1,
             `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    ");
+
+    // 5a-extra. Auto-migrate Edit & Delete tracking columns + audit tables
+    $editDeleteCols = [
+        'is_edited'  => "TINYINT(1) NOT NULL DEFAULT 0 AFTER `status`",
+        'edited_at'  => "DATETIME NULL AFTER `is_edited`",
+        'edited_by'  => "VARCHAR(50) NULL AFTER `edited_at`",
+        'is_deleted' => "TINYINT(1) NOT NULL DEFAULT 0 AFTER `edited_by`",
+        'deleted_at' => "DATETIME NULL AFTER `is_deleted`",
+        'deleted_by' => "VARCHAR(50) NULL AFTER `deleted_at`"
+    ];
+    foreach ($editDeleteCols as $col => $def) {
+        $chkCol = $pdo->prepare("SHOW COLUMNS FROM `messages` LIKE ?");
+        $chkCol->execute([$col]);
+        if (!$chkCol->fetch()) {
+            $pdo->exec("ALTER TABLE `messages` ADD COLUMN `$col` $def");
+        }
+    }
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS `message_edit_history` (
+            `id` INT AUTO_INCREMENT PRIMARY KEY,
+            `message_id` INT NOT NULL,
+            `message_uid` VARCHAR(100) NULL,
+            `old_text` TEXT NULL,
+            `new_text` TEXT NOT NULL,
+            `edited_by` VARCHAR(50) NULL,
+            `edited_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            INDEX(`message_id`),
+            INDEX(`message_uid`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    ");
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS `message_operations` (
+            `id` INT AUTO_INCREMENT PRIMARY KEY,
+            `operation_uid` VARCHAR(100) NOT NULL UNIQUE,
+            `message_id` INT NOT NULL,
+            `message_uid` VARCHAR(100) NULL,
+            `operation_type` ENUM('edit', 'delete') NOT NULL,
+            `status` ENUM('pending', 'confirmed', 'failed') NOT NULL DEFAULT 'pending',
+            `account_id` VARCHAR(50) NULL,
+            `remote_jid` VARCHAR(150) NULL,
+            `error_message` TEXT NULL,
+            `requested_by` VARCHAR(50) NULL,
+            `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            INDEX(`message_id`),
+            INDEX(`status`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     ");
 
@@ -962,6 +1730,54 @@ function initializeDatabaseSchema($pdo) {
             `button_url` TEXT NULL,
             `status` VARCHAR(30) DEFAULT 'ACTIVE',
             `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    ");
+
+    // 5a-extra. Auto-migrate Edit & Delete tracking columns + audit tables
+    $editDeleteCols = [
+        'is_edited'  => "TINYINT(1) NOT NULL DEFAULT 0 AFTER `status`",
+        'edited_at'  => "DATETIME NULL AFTER `is_edited`",
+        'edited_by'  => "VARCHAR(50) NULL AFTER `edited_at`",
+        'is_deleted' => "TINYINT(1) NOT NULL DEFAULT 0 AFTER `edited_by`",
+        'deleted_at' => "DATETIME NULL AFTER `is_deleted`",
+        'deleted_by' => "VARCHAR(50) NULL AFTER `deleted_at`"
+    ];
+    foreach ($editDeleteCols as $col => $def) {
+        $chkCol = $pdo->prepare("SHOW COLUMNS FROM `messages` LIKE ?");
+        $chkCol->execute([$col]);
+        if (!$chkCol->fetch()) {
+            $pdo->exec("ALTER TABLE `messages` ADD COLUMN `$col` $def");
+        }
+    }
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS `message_edit_history` (
+            `id` INT AUTO_INCREMENT PRIMARY KEY,
+            `message_id` INT NOT NULL,
+            `message_uid` VARCHAR(100) NULL,
+            `old_text` TEXT NULL,
+            `new_text` TEXT NOT NULL,
+            `edited_by` VARCHAR(50) NULL,
+            `edited_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            INDEX(`message_id`),
+            INDEX(`message_uid`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    ");
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS `message_operations` (
+            `id` INT AUTO_INCREMENT PRIMARY KEY,
+            `operation_uid` VARCHAR(100) NOT NULL UNIQUE,
+            `message_id` INT NOT NULL,
+            `message_uid` VARCHAR(100) NULL,
+            `operation_type` ENUM('edit', 'delete') NOT NULL,
+            `status` ENUM('pending', 'confirmed', 'failed') NOT NULL DEFAULT 'pending',
+            `account_id` VARCHAR(50) NULL,
+            `remote_jid` VARCHAR(150) NULL,
+            `error_message` TEXT NULL,
+            `requested_by` VARCHAR(50) NULL,
+            `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            INDEX(`message_id`),
+            INDEX(`status`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     ");
 
@@ -982,6 +1798,54 @@ function initializeDatabaseSchema($pdo) {
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     ");
 
+    // 5a-extra. Auto-migrate Edit & Delete tracking columns + audit tables
+    $editDeleteCols = [
+        'is_edited'  => "TINYINT(1) NOT NULL DEFAULT 0 AFTER `status`",
+        'edited_at'  => "DATETIME NULL AFTER `is_edited`",
+        'edited_by'  => "VARCHAR(50) NULL AFTER `edited_at`",
+        'is_deleted' => "TINYINT(1) NOT NULL DEFAULT 0 AFTER `edited_by`",
+        'deleted_at' => "DATETIME NULL AFTER `is_deleted`",
+        'deleted_by' => "VARCHAR(50) NULL AFTER `deleted_at`"
+    ];
+    foreach ($editDeleteCols as $col => $def) {
+        $chkCol = $pdo->prepare("SHOW COLUMNS FROM `messages` LIKE ?");
+        $chkCol->execute([$col]);
+        if (!$chkCol->fetch()) {
+            $pdo->exec("ALTER TABLE `messages` ADD COLUMN `$col` $def");
+        }
+    }
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS `message_edit_history` (
+            `id` INT AUTO_INCREMENT PRIMARY KEY,
+            `message_id` INT NOT NULL,
+            `message_uid` VARCHAR(100) NULL,
+            `old_text` TEXT NULL,
+            `new_text` TEXT NOT NULL,
+            `edited_by` VARCHAR(50) NULL,
+            `edited_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            INDEX(`message_id`),
+            INDEX(`message_uid`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    ");
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS `message_operations` (
+            `id` INT AUTO_INCREMENT PRIMARY KEY,
+            `operation_uid` VARCHAR(100) NOT NULL UNIQUE,
+            `message_id` INT NOT NULL,
+            `message_uid` VARCHAR(100) NULL,
+            `operation_type` ENUM('edit', 'delete') NOT NULL,
+            `status` ENUM('pending', 'confirmed', 'failed') NOT NULL DEFAULT 'pending',
+            `account_id` VARCHAR(50) NULL,
+            `remote_jid` VARCHAR(150) NULL,
+            `error_message` TEXT NULL,
+            `requested_by` VARCHAR(50) NULL,
+            `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            INDEX(`message_id`),
+            INDEX(`status`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    ");
+
     // 14. Call Masking Settings Table
     $pdo->exec("
         CREATE TABLE IF NOT EXISTS `masking_settings` (
@@ -997,6 +1861,54 @@ function initializeDatabaseSchema($pdo) {
             `simultaneous_ring_limit` INT DEFAULT 5,
             `updated_by` VARCHAR(100) DEFAULT 'Super Admin',
             `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    ");
+
+    // 5a-extra. Auto-migrate Edit & Delete tracking columns + audit tables
+    $editDeleteCols = [
+        'is_edited'  => "TINYINT(1) NOT NULL DEFAULT 0 AFTER `status`",
+        'edited_at'  => "DATETIME NULL AFTER `is_edited`",
+        'edited_by'  => "VARCHAR(50) NULL AFTER `edited_at`",
+        'is_deleted' => "TINYINT(1) NOT NULL DEFAULT 0 AFTER `edited_by`",
+        'deleted_at' => "DATETIME NULL AFTER `is_deleted`",
+        'deleted_by' => "VARCHAR(50) NULL AFTER `deleted_at`"
+    ];
+    foreach ($editDeleteCols as $col => $def) {
+        $chkCol = $pdo->prepare("SHOW COLUMNS FROM `messages` LIKE ?");
+        $chkCol->execute([$col]);
+        if (!$chkCol->fetch()) {
+            $pdo->exec("ALTER TABLE `messages` ADD COLUMN `$col` $def");
+        }
+    }
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS `message_edit_history` (
+            `id` INT AUTO_INCREMENT PRIMARY KEY,
+            `message_id` INT NOT NULL,
+            `message_uid` VARCHAR(100) NULL,
+            `old_text` TEXT NULL,
+            `new_text` TEXT NOT NULL,
+            `edited_by` VARCHAR(50) NULL,
+            `edited_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            INDEX(`message_id`),
+            INDEX(`message_uid`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    ");
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS `message_operations` (
+            `id` INT AUTO_INCREMENT PRIMARY KEY,
+            `operation_uid` VARCHAR(100) NOT NULL UNIQUE,
+            `message_id` INT NOT NULL,
+            `message_uid` VARCHAR(100) NULL,
+            `operation_type` ENUM('edit', 'delete') NOT NULL,
+            `status` ENUM('pending', 'confirmed', 'failed') NOT NULL DEFAULT 'pending',
+            `account_id` VARCHAR(50) NULL,
+            `remote_jid` VARCHAR(150) NULL,
+            `error_message` TEXT NULL,
+            `requested_by` VARCHAR(50) NULL,
+            `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            INDEX(`message_id`),
+            INDEX(`status`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     ");
     try {
@@ -1033,6 +1945,54 @@ function initializeDatabaseSchema($pdo) {
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     ");
 
+    // 5a-extra. Auto-migrate Edit & Delete tracking columns + audit tables
+    $editDeleteCols = [
+        'is_edited'  => "TINYINT(1) NOT NULL DEFAULT 0 AFTER `status`",
+        'edited_at'  => "DATETIME NULL AFTER `is_edited`",
+        'edited_by'  => "VARCHAR(50) NULL AFTER `edited_at`",
+        'is_deleted' => "TINYINT(1) NOT NULL DEFAULT 0 AFTER `edited_by`",
+        'deleted_at' => "DATETIME NULL AFTER `is_deleted`",
+        'deleted_by' => "VARCHAR(50) NULL AFTER `deleted_at`"
+    ];
+    foreach ($editDeleteCols as $col => $def) {
+        $chkCol = $pdo->prepare("SHOW COLUMNS FROM `messages` LIKE ?");
+        $chkCol->execute([$col]);
+        if (!$chkCol->fetch()) {
+            $pdo->exec("ALTER TABLE `messages` ADD COLUMN `$col` $def");
+        }
+    }
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS `message_edit_history` (
+            `id` INT AUTO_INCREMENT PRIMARY KEY,
+            `message_id` INT NOT NULL,
+            `message_uid` VARCHAR(100) NULL,
+            `old_text` TEXT NULL,
+            `new_text` TEXT NOT NULL,
+            `edited_by` VARCHAR(50) NULL,
+            `edited_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            INDEX(`message_id`),
+            INDEX(`message_uid`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    ");
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS `message_operations` (
+            `id` INT AUTO_INCREMENT PRIMARY KEY,
+            `operation_uid` VARCHAR(100) NOT NULL UNIQUE,
+            `message_id` INT NOT NULL,
+            `message_uid` VARCHAR(100) NULL,
+            `operation_type` ENUM('edit', 'delete') NOT NULL,
+            `status` ENUM('pending', 'confirmed', 'failed') NOT NULL DEFAULT 'pending',
+            `account_id` VARCHAR(50) NULL,
+            `remote_jid` VARCHAR(150) NULL,
+            `error_message` TEXT NULL,
+            `requested_by` VARCHAR(50) NULL,
+            `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            INDEX(`message_id`),
+            INDEX(`status`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    ");
+
     // 16. Call Assignments Table
     $pdo->exec("
         CREATE TABLE IF NOT EXISTS `call_assignments` (
@@ -1048,6 +2008,54 @@ function initializeDatabaseSchema($pdo) {
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     ");
 
+    // 5a-extra. Auto-migrate Edit & Delete tracking columns + audit tables
+    $editDeleteCols = [
+        'is_edited'  => "TINYINT(1) NOT NULL DEFAULT 0 AFTER `status`",
+        'edited_at'  => "DATETIME NULL AFTER `is_edited`",
+        'edited_by'  => "VARCHAR(50) NULL AFTER `edited_at`",
+        'is_deleted' => "TINYINT(1) NOT NULL DEFAULT 0 AFTER `edited_by`",
+        'deleted_at' => "DATETIME NULL AFTER `is_deleted`",
+        'deleted_by' => "VARCHAR(50) NULL AFTER `deleted_at`"
+    ];
+    foreach ($editDeleteCols as $col => $def) {
+        $chkCol = $pdo->prepare("SHOW COLUMNS FROM `messages` LIKE ?");
+        $chkCol->execute([$col]);
+        if (!$chkCol->fetch()) {
+            $pdo->exec("ALTER TABLE `messages` ADD COLUMN `$col` $def");
+        }
+    }
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS `message_edit_history` (
+            `id` INT AUTO_INCREMENT PRIMARY KEY,
+            `message_id` INT NOT NULL,
+            `message_uid` VARCHAR(100) NULL,
+            `old_text` TEXT NULL,
+            `new_text` TEXT NOT NULL,
+            `edited_by` VARCHAR(50) NULL,
+            `edited_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            INDEX(`message_id`),
+            INDEX(`message_uid`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    ");
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS `message_operations` (
+            `id` INT AUTO_INCREMENT PRIMARY KEY,
+            `operation_uid` VARCHAR(100) NOT NULL UNIQUE,
+            `message_id` INT NOT NULL,
+            `message_uid` VARCHAR(100) NULL,
+            `operation_type` ENUM('edit', 'delete') NOT NULL,
+            `status` ENUM('pending', 'confirmed', 'failed') NOT NULL DEFAULT 'pending',
+            `account_id` VARCHAR(50) NULL,
+            `remote_jid` VARCHAR(150) NULL,
+            `error_message` TEXT NULL,
+            `requested_by` VARCHAR(50) NULL,
+            `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            INDEX(`message_id`),
+            INDEX(`status`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    ");
+
     // 17. Call Activity Logs Table
     $pdo->exec("
         CREATE TABLE IF NOT EXISTS `call_activity_logs` (
@@ -1059,6 +2067,54 @@ function initializeDatabaseSchema($pdo) {
             `notes` TEXT DEFAULT NULL,
             `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
             INDEX(`call_session_id`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    ");
+
+    // 5a-extra. Auto-migrate Edit & Delete tracking columns + audit tables
+    $editDeleteCols = [
+        'is_edited'  => "TINYINT(1) NOT NULL DEFAULT 0 AFTER `status`",
+        'edited_at'  => "DATETIME NULL AFTER `is_edited`",
+        'edited_by'  => "VARCHAR(50) NULL AFTER `edited_at`",
+        'is_deleted' => "TINYINT(1) NOT NULL DEFAULT 0 AFTER `edited_by`",
+        'deleted_at' => "DATETIME NULL AFTER `is_deleted`",
+        'deleted_by' => "VARCHAR(50) NULL AFTER `deleted_at`"
+    ];
+    foreach ($editDeleteCols as $col => $def) {
+        $chkCol = $pdo->prepare("SHOW COLUMNS FROM `messages` LIKE ?");
+        $chkCol->execute([$col]);
+        if (!$chkCol->fetch()) {
+            $pdo->exec("ALTER TABLE `messages` ADD COLUMN `$col` $def");
+        }
+    }
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS `message_edit_history` (
+            `id` INT AUTO_INCREMENT PRIMARY KEY,
+            `message_id` INT NOT NULL,
+            `message_uid` VARCHAR(100) NULL,
+            `old_text` TEXT NULL,
+            `new_text` TEXT NOT NULL,
+            `edited_by` VARCHAR(50) NULL,
+            `edited_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            INDEX(`message_id`),
+            INDEX(`message_uid`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    ");
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS `message_operations` (
+            `id` INT AUTO_INCREMENT PRIMARY KEY,
+            `operation_uid` VARCHAR(100) NOT NULL UNIQUE,
+            `message_id` INT NOT NULL,
+            `message_uid` VARCHAR(100) NULL,
+            `operation_type` ENUM('edit', 'delete') NOT NULL,
+            `status` ENUM('pending', 'confirmed', 'failed') NOT NULL DEFAULT 'pending',
+            `account_id` VARCHAR(50) NULL,
+            `remote_jid` VARCHAR(150) NULL,
+            `error_message` TEXT NULL,
+            `requested_by` VARCHAR(50) NULL,
+            `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            INDEX(`message_id`),
+            INDEX(`status`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     ");
 
@@ -1085,6 +2141,54 @@ function initializeDatabaseSchema($pdo) {
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     ");
 
+    // 5a-extra. Auto-migrate Edit & Delete tracking columns + audit tables
+    $editDeleteCols = [
+        'is_edited'  => "TINYINT(1) NOT NULL DEFAULT 0 AFTER `status`",
+        'edited_at'  => "DATETIME NULL AFTER `is_edited`",
+        'edited_by'  => "VARCHAR(50) NULL AFTER `edited_at`",
+        'is_deleted' => "TINYINT(1) NOT NULL DEFAULT 0 AFTER `edited_by`",
+        'deleted_at' => "DATETIME NULL AFTER `is_deleted`",
+        'deleted_by' => "VARCHAR(50) NULL AFTER `deleted_at`"
+    ];
+    foreach ($editDeleteCols as $col => $def) {
+        $chkCol = $pdo->prepare("SHOW COLUMNS FROM `messages` LIKE ?");
+        $chkCol->execute([$col]);
+        if (!$chkCol->fetch()) {
+            $pdo->exec("ALTER TABLE `messages` ADD COLUMN `$col` $def");
+        }
+    }
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS `message_edit_history` (
+            `id` INT AUTO_INCREMENT PRIMARY KEY,
+            `message_id` INT NOT NULL,
+            `message_uid` VARCHAR(100) NULL,
+            `old_text` TEXT NULL,
+            `new_text` TEXT NOT NULL,
+            `edited_by` VARCHAR(50) NULL,
+            `edited_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            INDEX(`message_id`),
+            INDEX(`message_uid`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    ");
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS `message_operations` (
+            `id` INT AUTO_INCREMENT PRIMARY KEY,
+            `operation_uid` VARCHAR(100) NOT NULL UNIQUE,
+            `message_id` INT NOT NULL,
+            `message_uid` VARCHAR(100) NULL,
+            `operation_type` ENUM('edit', 'delete') NOT NULL,
+            `status` ENUM('pending', 'confirmed', 'failed') NOT NULL DEFAULT 'pending',
+            `account_id` VARCHAR(50) NULL,
+            `remote_jid` VARCHAR(150) NULL,
+            `error_message` TEXT NULL,
+            `requested_by` VARCHAR(50) NULL,
+            `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            INDEX(`message_id`),
+            INDEX(`status`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    ");
+
     // 19. WhatsApp Voice Translations Table (STT -> Translate -> TTS Audio Pipeline)
     $pdo->exec("
         CREATE TABLE IF NOT EXISTS `voice_translations` (
@@ -1098,6 +2202,54 @@ function initializeDatabaseSchema($pdo) {
             `intermediate_translated_text` TEXT NULL,
             `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             INDEX(`voice_message_id`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    ");
+
+    // 5a-extra. Auto-migrate Edit & Delete tracking columns + audit tables
+    $editDeleteCols = [
+        'is_edited'  => "TINYINT(1) NOT NULL DEFAULT 0 AFTER `status`",
+        'edited_at'  => "DATETIME NULL AFTER `is_edited`",
+        'edited_by'  => "VARCHAR(50) NULL AFTER `edited_at`",
+        'is_deleted' => "TINYINT(1) NOT NULL DEFAULT 0 AFTER `edited_by`",
+        'deleted_at' => "DATETIME NULL AFTER `is_deleted`",
+        'deleted_by' => "VARCHAR(50) NULL AFTER `deleted_at`"
+    ];
+    foreach ($editDeleteCols as $col => $def) {
+        $chkCol = $pdo->prepare("SHOW COLUMNS FROM `messages` LIKE ?");
+        $chkCol->execute([$col]);
+        if (!$chkCol->fetch()) {
+            $pdo->exec("ALTER TABLE `messages` ADD COLUMN `$col` $def");
+        }
+    }
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS `message_edit_history` (
+            `id` INT AUTO_INCREMENT PRIMARY KEY,
+            `message_id` INT NOT NULL,
+            `message_uid` VARCHAR(100) NULL,
+            `old_text` TEXT NULL,
+            `new_text` TEXT NOT NULL,
+            `edited_by` VARCHAR(50) NULL,
+            `edited_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            INDEX(`message_id`),
+            INDEX(`message_uid`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    ");
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS `message_operations` (
+            `id` INT AUTO_INCREMENT PRIMARY KEY,
+            `operation_uid` VARCHAR(100) NOT NULL UNIQUE,
+            `message_id` INT NOT NULL,
+            `message_uid` VARCHAR(100) NULL,
+            `operation_type` ENUM('edit', 'delete') NOT NULL,
+            `status` ENUM('pending', 'confirmed', 'failed') NOT NULL DEFAULT 'pending',
+            `account_id` VARCHAR(50) NULL,
+            `remote_jid` VARCHAR(150) NULL,
+            `error_message` TEXT NULL,
+            `requested_by` VARCHAR(50) NULL,
+            `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            INDEX(`message_id`),
+            INDEX(`status`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     ");
 
@@ -1116,6 +2268,54 @@ function initializeDatabaseSchema($pdo) {
             INDEX(`call_id`),
             INDEX(`recording_status`),
             INDEX(`created_at`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    ");
+
+    // 5a-extra. Auto-migrate Edit & Delete tracking columns + audit tables
+    $editDeleteCols = [
+        'is_edited'  => "TINYINT(1) NOT NULL DEFAULT 0 AFTER `status`",
+        'edited_at'  => "DATETIME NULL AFTER `is_edited`",
+        'edited_by'  => "VARCHAR(50) NULL AFTER `edited_at`",
+        'is_deleted' => "TINYINT(1) NOT NULL DEFAULT 0 AFTER `edited_by`",
+        'deleted_at' => "DATETIME NULL AFTER `is_deleted`",
+        'deleted_by' => "VARCHAR(50) NULL AFTER `deleted_at`"
+    ];
+    foreach ($editDeleteCols as $col => $def) {
+        $chkCol = $pdo->prepare("SHOW COLUMNS FROM `messages` LIKE ?");
+        $chkCol->execute([$col]);
+        if (!$chkCol->fetch()) {
+            $pdo->exec("ALTER TABLE `messages` ADD COLUMN `$col` $def");
+        }
+    }
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS `message_edit_history` (
+            `id` INT AUTO_INCREMENT PRIMARY KEY,
+            `message_id` INT NOT NULL,
+            `message_uid` VARCHAR(100) NULL,
+            `old_text` TEXT NULL,
+            `new_text` TEXT NOT NULL,
+            `edited_by` VARCHAR(50) NULL,
+            `edited_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            INDEX(`message_id`),
+            INDEX(`message_uid`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    ");
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS `message_operations` (
+            `id` INT AUTO_INCREMENT PRIMARY KEY,
+            `operation_uid` VARCHAR(100) NOT NULL UNIQUE,
+            `message_id` INT NOT NULL,
+            `message_uid` VARCHAR(100) NULL,
+            `operation_type` ENUM('edit', 'delete') NOT NULL,
+            `status` ENUM('pending', 'confirmed', 'failed') NOT NULL DEFAULT 'pending',
+            `account_id` VARCHAR(50) NULL,
+            `remote_jid` VARCHAR(150) NULL,
+            `error_message` TEXT NULL,
+            `requested_by` VARCHAR(50) NULL,
+            `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            INDEX(`message_id`),
+            INDEX(`status`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     ");
 
@@ -1138,6 +2338,54 @@ function initializeDatabaseSchema($pdo) {
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     ");
 
+    // 5a-extra. Auto-migrate Edit & Delete tracking columns + audit tables
+    $editDeleteCols = [
+        'is_edited'  => "TINYINT(1) NOT NULL DEFAULT 0 AFTER `status`",
+        'edited_at'  => "DATETIME NULL AFTER `is_edited`",
+        'edited_by'  => "VARCHAR(50) NULL AFTER `edited_at`",
+        'is_deleted' => "TINYINT(1) NOT NULL DEFAULT 0 AFTER `edited_by`",
+        'deleted_at' => "DATETIME NULL AFTER `is_deleted`",
+        'deleted_by' => "VARCHAR(50) NULL AFTER `deleted_at`"
+    ];
+    foreach ($editDeleteCols as $col => $def) {
+        $chkCol = $pdo->prepare("SHOW COLUMNS FROM `messages` LIKE ?");
+        $chkCol->execute([$col]);
+        if (!$chkCol->fetch()) {
+            $pdo->exec("ALTER TABLE `messages` ADD COLUMN `$col` $def");
+        }
+    }
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS `message_edit_history` (
+            `id` INT AUTO_INCREMENT PRIMARY KEY,
+            `message_id` INT NOT NULL,
+            `message_uid` VARCHAR(100) NULL,
+            `old_text` TEXT NULL,
+            `new_text` TEXT NOT NULL,
+            `edited_by` VARCHAR(50) NULL,
+            `edited_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            INDEX(`message_id`),
+            INDEX(`message_uid`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    ");
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS `message_operations` (
+            `id` INT AUTO_INCREMENT PRIMARY KEY,
+            `operation_uid` VARCHAR(100) NOT NULL UNIQUE,
+            `message_id` INT NOT NULL,
+            `message_uid` VARCHAR(100) NULL,
+            `operation_type` ENUM('edit', 'delete') NOT NULL,
+            `status` ENUM('pending', 'confirmed', 'failed') NOT NULL DEFAULT 'pending',
+            `account_id` VARCHAR(50) NULL,
+            `remote_jid` VARCHAR(150) NULL,
+            `error_message` TEXT NULL,
+            `requested_by` VARCHAR(50) NULL,
+            `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            INDEX(`message_id`),
+            INDEX(`status`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    ");
+
     // 22. Call Recording Access Logs Table
     $pdo->exec("
         CREATE TABLE IF NOT EXISTS `call_recording_access_logs` (
@@ -1155,6 +2403,54 @@ function initializeDatabaseSchema($pdo) {
             INDEX(`actor_id`),
             INDEX(`action_type`),
             INDEX(`created_at`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    ");
+
+    // 5a-extra. Auto-migrate Edit & Delete tracking columns + audit tables
+    $editDeleteCols = [
+        'is_edited'  => "TINYINT(1) NOT NULL DEFAULT 0 AFTER `status`",
+        'edited_at'  => "DATETIME NULL AFTER `is_edited`",
+        'edited_by'  => "VARCHAR(50) NULL AFTER `edited_at`",
+        'is_deleted' => "TINYINT(1) NOT NULL DEFAULT 0 AFTER `edited_by`",
+        'deleted_at' => "DATETIME NULL AFTER `is_deleted`",
+        'deleted_by' => "VARCHAR(50) NULL AFTER `deleted_at`"
+    ];
+    foreach ($editDeleteCols as $col => $def) {
+        $chkCol = $pdo->prepare("SHOW COLUMNS FROM `messages` LIKE ?");
+        $chkCol->execute([$col]);
+        if (!$chkCol->fetch()) {
+            $pdo->exec("ALTER TABLE `messages` ADD COLUMN `$col` $def");
+        }
+    }
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS `message_edit_history` (
+            `id` INT AUTO_INCREMENT PRIMARY KEY,
+            `message_id` INT NOT NULL,
+            `message_uid` VARCHAR(100) NULL,
+            `old_text` TEXT NULL,
+            `new_text` TEXT NOT NULL,
+            `edited_by` VARCHAR(50) NULL,
+            `edited_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            INDEX(`message_id`),
+            INDEX(`message_uid`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    ");
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS `message_operations` (
+            `id` INT AUTO_INCREMENT PRIMARY KEY,
+            `operation_uid` VARCHAR(100) NOT NULL UNIQUE,
+            `message_id` INT NOT NULL,
+            `message_uid` VARCHAR(100) NULL,
+            `operation_type` ENUM('edit', 'delete') NOT NULL,
+            `status` ENUM('pending', 'confirmed', 'failed') NOT NULL DEFAULT 'pending',
+            `account_id` VARCHAR(50) NULL,
+            `remote_jid` VARCHAR(150) NULL,
+            `error_message` TEXT NULL,
+            `requested_by` VARCHAR(50) NULL,
+            `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            INDEX(`message_id`),
+            INDEX(`status`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     ");
 

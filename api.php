@@ -4758,6 +4758,220 @@ HTML;
 // =========================================================================
 // 4. SEND OUTBOUND WHATSAPP MESSAGE TO CUSTOMER (Via Baileys Bridge)
 // =========================================================================
+if ($action === 'edit_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
+    $data = json_decode(file_get_contents('php://input'), true) ?: $_POST;
+    $msgId = trim((string)($data['message_id'] ?? $data['id'] ?? ''));
+    $newText = trim((string)($data['new_text'] ?? $data['text'] ?? ''));
+    $phone = trim((string)($data['phone'] ?? ''));
+    $jid = trim((string)($data['jid'] ?? ''));
+    $opUid = trim((string)($data['operation_uid'] ?? ('op_edit_' . $msgId . '_' . md5($newText))));
+    $actor = $_SESSION['user']['username'] ?? $_SESSION['user']['id'] ?? 'staff';
+
+    if (empty($_SESSION['user']['id'])) {
+        http_response_code(401);
+        echo json_encode(['status' => 'error', 'message' => 'Authentication required']);
+        exit;
+    }
+
+    if ($msgId === '' || $newText === '') {
+        echo json_encode(['status' => 'error', 'message' => 'message_id and new_text are required']);
+        exit;
+    }
+
+    try {
+        $pdo->exec("CREATE TABLE IF NOT EXISTS `message_edit_history` (`id` INT AUTO_INCREMENT PRIMARY KEY, `message_id` INT NOT NULL, `message_uid` VARCHAR(100) NULL, `old_text` TEXT NULL, `new_text` TEXT NOT NULL, `edited_by` VARCHAR(50) NULL, `edited_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP, INDEX(`message_id`), INDEX(`message_uid`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+        $pdo->exec("CREATE TABLE IF NOT EXISTS `message_operations` (`id` INT AUTO_INCREMENT PRIMARY KEY, `operation_uid` VARCHAR(100) NOT NULL UNIQUE, `message_id` INT NOT NULL, `message_uid` VARCHAR(100) NULL, `operation_type` ENUM('edit', 'delete') NOT NULL, `status` ENUM('pending', 'confirmed', 'failed') NOT NULL DEFAULT 'pending', `account_id` VARCHAR(50) NULL, `remote_jid` VARCHAR(150) NULL, `error_message` TEXT NULL, `requested_by` VARCHAR(50) NULL, `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP, `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, INDEX(`message_id`), INDEX(`status`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+        $stmt = $pdo->prepare("SELECT id, message_uid, customer_id, account_id, sender_jid, direction, text FROM messages WHERE id = ? OR message_uid = ? LIMIT 1");
+        $stmt->execute([$msgId, $msgId]);
+        $msgRow = $stmt->fetch(PDO::FETCH_ASSOC);
+
+        if (!$msgRow) {
+            echo json_encode(['status' => 'error', 'message' => 'Message not found']);
+            exit;
+        }
+        if (($msgRow['direction'] ?? '') !== 'outbound') {
+            echo json_encode(['status' => 'error', 'message' => 'Only outbound messages can be edited']);
+            exit;
+        }
+        if (!empty($msgRow['is_deleted'])) {
+            echo json_encode(['status' => 'error', 'message' => 'Deleted messages cannot be edited']);
+            exit;
+        }
+
+        $waMsgId = $msgRow['message_uid'];
+        if (empty($waMsgId)) {
+            echo json_encode(['status' => 'error', 'message' => 'Original WhatsApp message key not found']);
+            exit;
+        }
+
+        $resolvedAccountId = $msgRow['account_id'] ?: trim((string)($data['account_id'] ?? 'account_1'));
+        $resolvedJid = $msgRow['sender_jid'] ?: $jid;
+        if ($resolvedJid === '' && $phone === '' && !empty($msgRow['customer_id'])) {
+            $cStmt = $pdo->prepare("SELECT phone FROM customers WHERE id = ? LIMIT 1");
+            $cStmt->execute([$msgRow['customer_id']]);
+            $phone = trim((string)($cStmt->fetchColumn() ?: ''));
+        }
+
+        // Record pending operation (idempotent)
+        @$pdo->prepare("INSERT IGNORE INTO message_operations (operation_uid, message_id, message_uid, operation_type, status, account_id, remote_jid, requested_by) VALUES (?, ?, ?, 'edit', 'pending', ?, ?, ?)")
+            ->execute([$opUid, $msgRow['id'], $waMsgId, $resolvedAccountId, $resolvedJid ?: $phone, $actor]);
+
+        // Call Bridge FIRST — only update MySQL after Bridge confirms
+        $bridgeBase = defined('BRIDGE_URL') ? rtrim(BRIDGE_URL, '/') : 'http://localhost:3000';
+        $ch = curl_init($bridgeBase . '/api/messages/edit');
+        curl_setopt_array($ch, [
+            CURLOPT_POST => true,
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_HTTPHEADER => ['Content-Type: application/json'],
+            CURLOPT_POSTFIELDS => json_encode([
+                'whatsapp_msg_id' => $waMsgId,
+                'phone' => $phone,
+                'jid' => $resolvedJid,
+                'new_text' => $newText,
+                'accountId' => $resolvedAccountId,
+                'operation_uid' => $opUid
+            ]),
+            CURLOPT_TIMEOUT => 10
+        ]);
+        $bridgeResp = curl_exec($ch);
+        $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $curlErr = curl_error($ch);
+        curl_close($ch);
+
+        $bridgeJson = json_decode((string)$bridgeResp, true);
+        if ($curlErr || $httpCode < 200 || $httpCode >= 300 || ($bridgeJson['status'] ?? '') !== 'success') {
+            $errMsg = $curlErr ?: ($bridgeJson['message'] ?? "Bridge ($bridgeBase) returned HTTP $httpCode");
+            @$pdo->prepare("UPDATE message_operations SET status = 'failed', error_message = ? WHERE operation_uid = ?")
+                ->execute([$errMsg, $opUid]);
+            echo json_encode(['status' => 'error', 'message' => 'WhatsApp edit failed: ' . $errMsg]);
+            exit;
+        }
+
+        // Bridge confirmed — update MySQL in transaction
+        $pdo->beginTransaction();
+        $pdo->prepare("UPDATE messages SET text = ?, message_text = ?, is_edited = 1, edited_at = NOW(), edited_by = ? WHERE id = ?")
+            ->execute([$newText, $newText, $actor, $msgRow['id']]);
+        @$pdo->prepare("INSERT INTO message_edit_history (message_id, message_uid, old_text, new_text, edited_by) VALUES (?, ?, ?, ?, ?)")
+            ->execute([$msgRow['id'], $waMsgId, $msgRow['text'], $newText, $actor]);
+        @$pdo->prepare("UPDATE message_operations SET status = 'confirmed' WHERE operation_uid = ?")
+            ->execute([$opUid]);
+        $pdo->commit();
+
+        echo json_encode([
+            'status' => 'success',
+            'message_id' => $msgRow['id'],
+            'whatsapp_msg_id' => $waMsgId,
+            'new_text' => $newText,
+            'operation_uid' => $opUid
+        ]);
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        echo json_encode(['status' => 'error', 'message' => $e->getMessage()]);
+    }
+    exit;
+}
+
+if ($action === 'delete_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
+    $data = json_decode(file_get_contents('php://input'), true) ?: $_POST;
+    $msgId = trim((string)($data['message_id'] ?? $data['id'] ?? ''));
+    $phone = trim((string)($data['phone'] ?? ''));
+    $jid = trim((string)($data['jid'] ?? ''));
+    $opUid = trim((string)($data['operation_uid'] ?? ('op_del_' . $msgId)));
+    $actor = $_SESSION['user']['username'] ?? $_SESSION['user']['id'] ?? 'staff';
+
+    if (empty($_SESSION['user']['id'])) {
+        http_response_code(401);
+        echo json_encode(['status' => 'error', 'message' => 'Authentication required']);
+        exit;
+    }
+
+    if ($msgId === '') {
+        echo json_encode(['status' => 'error', 'message' => 'message_id is required']);
+        exit;
+    }
+
+    try {
+        $pdo->exec("CREATE TABLE IF NOT EXISTS `message_operations` (`id` INT AUTO_INCREMENT PRIMARY KEY, `operation_uid` VARCHAR(100) NOT NULL UNIQUE, `message_id` INT NOT NULL, `message_uid` VARCHAR(100) NULL, `operation_type` ENUM('edit', 'delete') NOT NULL, `status` ENUM('pending', 'confirmed', 'failed') NOT NULL DEFAULT 'pending', `account_id` VARCHAR(50) NULL, `remote_jid` VARCHAR(150) NULL, `error_message` TEXT NULL, `requested_by` VARCHAR(50) NULL, `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP, `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, INDEX(`message_id`), INDEX(`status`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+        $stmt = $pdo->prepare("SELECT id, message_uid, customer_id, account_id, sender_jid, direction FROM messages WHERE id = ? OR message_uid = ? LIMIT 1");
+        $stmt->execute([$msgId, $msgId]);
+        $msgRow = $stmt->fetch(PDO::FETCH_ASSOC);
+
+        if (!$msgRow) {
+            echo json_encode(['status' => 'error', 'message' => 'Message not found']);
+            exit;
+        }
+        if (($msgRow['direction'] ?? '') !== 'outbound') {
+            echo json_encode(['status' => 'error', 'message' => 'Only outbound messages can be deleted']);
+            exit;
+        }
+
+        $waMsgId = $msgRow['message_uid'];
+        if (empty($waMsgId)) {
+            echo json_encode(['status' => 'error', 'message' => 'Original WhatsApp message key not found']);
+            exit;
+        }
+
+        $resolvedAccountId = $msgRow['account_id'] ?: trim((string)($data['account_id'] ?? 'account_1'));
+        $resolvedJid = $msgRow['sender_jid'] ?: $jid;
+        if ($resolvedJid === '' && $phone === '' && !empty($msgRow['customer_id'])) {
+            $cStmt = $pdo->prepare("SELECT phone FROM customers WHERE id = ? LIMIT 1");
+            $cStmt->execute([$msgRow['customer_id']]);
+            $phone = trim((string)($cStmt->fetchColumn() ?: ''));
+        }
+
+        @$pdo->prepare("INSERT IGNORE INTO message_operations (operation_uid, message_id, message_uid, operation_type, status, account_id, remote_jid, requested_by) VALUES (?, ?, ?, 'delete', 'pending', ?, ?, ?)")
+            ->execute([$opUid, $msgRow['id'], $waMsgId, $resolvedAccountId, $resolvedJid ?: $phone, $actor]);
+
+        $bridgeBase = defined('BRIDGE_URL') ? rtrim(BRIDGE_URL, '/') : 'http://localhost:3000';
+        $ch = curl_init($bridgeBase . '/api/messages/delete');
+        curl_setopt_array($ch, [
+            CURLOPT_POST => true,
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_HTTPHEADER => ['Content-Type: application/json'],
+            CURLOPT_POSTFIELDS => json_encode([
+                'whatsapp_msg_id' => $waMsgId,
+                'phone' => $phone,
+                'jid' => $resolvedJid,
+                'accountId' => $resolvedAccountId,
+                'operation_uid' => $opUid
+            ]),
+            CURLOPT_TIMEOUT => 10
+        ]);
+        $bridgeResp = curl_exec($ch);
+        $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $curlErr = curl_error($ch);
+        curl_close($ch);
+
+        $bridgeJson = json_decode((string)$bridgeResp, true);
+        if ($curlErr || $httpCode < 200 || $httpCode >= 300 || ($bridgeJson['status'] ?? '') !== 'success') {
+            $errMsg = $curlErr ?: ($bridgeJson['message'] ?? "Bridge ($bridgeBase) returned HTTP $httpCode");
+            @$pdo->prepare("UPDATE message_operations SET status = 'failed', error_message = ? WHERE operation_uid = ?")
+                ->execute([$errMsg, $opUid]);
+            echo json_encode(['status' => 'error', 'message' => 'WhatsApp delete failed: ' . $errMsg]);
+            exit;
+        }
+
+        $deletedPlaceholder = '🚫 This message was deleted';
+        $pdo->beginTransaction();
+        $pdo->prepare("UPDATE messages SET text = ?, message_text = ?, is_deleted = 1, deleted_at = NOW(), deleted_by = ? WHERE id = ?")
+            ->execute([$deletedPlaceholder, $deletedPlaceholder, $actor, $msgRow['id']]);
+        @$pdo->prepare("UPDATE message_operations SET status = 'confirmed' WHERE operation_uid = ?")
+            ->execute([$opUid]);
+        $pdo->commit();
+
+        echo json_encode([
+            'status' => 'success',
+            'message_id' => $msgRow['id'],
+            'whatsapp_msg_id' => $waMsgId,
+            'operation_uid' => $opUid
+        ]);
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        echo json_encode(['status' => 'error', 'message' => $e->getMessage()]);
+    }
+    exit;
+}
+
 if ($action === 'send_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     $input = file_get_contents('php://input');
     $postData = json_decode($input, true);

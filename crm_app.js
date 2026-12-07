@@ -9730,6 +9730,7 @@ function renderChatMessages() {
             </div>
 
             <div class="flex items-center gap-1">
+              ${msg.is_edited ? `<span class="text-[9px] italic text-slate-400 mr-0.5">(edited)</span>` : ''}
               <span>${msg.time}</span>
               ${isOut ? `
                 ${msg.status === 'FAILED' ? `
@@ -9737,13 +9738,23 @@ function renderChatMessages() {
                     <span class="material-symbols-outlined text-[13px]">error</span>
                     <span class="text-[9px]">Failed</span>
                   </span>
-                ` : ((msg.status === 'SENDING' && (Date.now() - (Number(msg.id) || 0)) < 15000) ? `
-                  <span class="inline-flex items-center text-slate-400 font-bold animate-spin" title="Sending to WhatsApp...">
-                    <span class="material-symbols-outlined text-[13px]">progress_activity</span>
+                ` : ((msg.status === 'SENDING' || msg.status === 'pending') && (Date.now() - (Number(msg.id) || 0)) < 15000 ? `
+                  <span class="inline-flex items-center text-slate-400 font-bold animate-spin" title="Sending to WhatsApp..." data-wa-msg-id="${msg.whatsapp_msg_id || ''}">
+                    <span class="material-symbols-outlined text-[13px] wa-tick-icon">progress_activity</span>
+                  </span>
+                ` : (msg.status === 'read' ? `
+                  <span class="inline-flex items-center" data-wa-msg-id="${msg.whatsapp_msg_id || ''}">
+                    <span class="material-symbols-outlined text-[14px] font-bold wa-tick-icon" style="color:#34B7F1" title="Seen by customer">done_all</span>
+                  </span>
+                ` : (msg.status === 'sent' ? `
+                  <span class="inline-flex items-center" data-wa-msg-id="${msg.whatsapp_msg_id || ''}">
+                    <span class="material-symbols-outlined text-[14px] text-slate-400 font-bold wa-tick-icon" title="Sent">done</span>
                   </span>
                 ` : `
-                  <span class="material-symbols-outlined text-[14px] text-brand-wa font-bold" title="Delivered to WhatsApp">done_all</span>
-                `)}
+                  <span class="inline-flex items-center" data-wa-msg-id="${msg.whatsapp_msg_id || ''}">
+                    <span class="material-symbols-outlined text-[14px] text-slate-400 font-bold wa-tick-icon" title="Delivered to WhatsApp">done_all</span>
+                  </span>
+                `)))}
               ` : ''}
             </div>
           </div>
@@ -17348,7 +17359,6 @@ function toggleSelectAllModalProducts(isChecked) {
     }
   });
 
-  clearModalShareAttributeFilters(false);
   renderModalShareAttributeFilters();
   renderModalProductList();
   updateModalShareSelectionUI();
@@ -47885,3 +47895,232 @@ window.deleteBulkBatch = deleteBulkBatch;
     }, 1200);
   });
 })();
+
+
+// === Mobile Chat Actions Drawer Toggle (+ button) ===
+window.toggleMobileChatActions = function (force) {
+  const drawer = document.getElementById('mobile-chat-actions-drawer');
+  if (!drawer) return;
+  const shouldShow = typeof force === 'boolean' ? force : drawer.classList.contains('hidden');
+  drawer.classList.toggle('hidden', !shouldShow);
+};
+
+// === Edit & Delete Sent Messages (CRM + Customer WhatsApp) ===
+window.editCrmMessage = function (msgId, currentText) {
+  const existing = document.getElementById('grm-edit-msg-modal');
+  if (existing) existing.remove();
+
+  const modal = document.createElement('div');
+  modal.id = 'grm-edit-msg-modal';
+  modal.className = 'fixed inset-0 z-[9999] bg-black/60 flex items-center justify-center p-4';
+  modal.innerHTML = `
+    <div class="w-full max-w-md rounded-2xl overflow-hidden shadow-2xl border border-slate-700 text-white" style="background:#111b21;">
+      <div class="flex items-center gap-3 px-4 py-3 border-b border-slate-700" style="background:#202c33;">
+        <button type="button" onclick="document.getElementById('grm-edit-msg-modal')?.remove()" class="text-slate-300 hover:text-white cursor-pointer">
+          <span class="material-symbols-outlined text-[20px]">close</span>
+        </button>
+        <span class="font-semibold text-sm">Edit message</span>
+      </div>
+      <div class="p-6 flex justify-end min-h-[110px] items-center" style="background:#0b141a;">
+        <div class="text-white px-3 py-2 rounded-xl rounded-tr-none text-xs max-w-[85%] shadow" style="background:#005c4b;">
+          <span id="grm-edit-preview-text"></span>
+        </div>
+      </div>
+      <form id="grm-edit-msg-form" class="flex items-center gap-2 p-3" style="background:#202c33;">
+        <input id="grm-edit-msg-input" type="text" class="flex-1 text-white text-sm px-3 py-2 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500" style="background:#2a3942;color:#ffffff;" autocomplete="off" />
+        <button type="submit" class="w-10 h-10 rounded-full text-white flex items-center justify-center shrink-0 cursor-pointer shadow" style="background:#00a884;">
+          <span class="material-symbols-outlined text-[20px]">check</span>
+        </button>
+      </form>
+    </div>
+  `;
+  document.body.appendChild(modal);
+
+  const previewEl = document.getElementById('grm-edit-preview-text');
+  const inputEl = document.getElementById('grm-edit-msg-input');
+  previewEl.textContent = currentText || '';
+  inputEl.value = currentText || '';
+  inputEl.focus();
+  inputEl.addEventListener('input', () => { previewEl.textContent = inputEl.value; });
+
+  document.getElementById('grm-edit-msg-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const submitBtn = e.target.querySelector('button[type="submit"]');
+    if (submitBtn && submitBtn.disabled) return;
+    const updated = inputEl.value.trim();
+    if (!updated || updated === (currentText || '').trim()) {
+      modal.remove();
+      return;
+    }
+    if (submitBtn) {
+      submitBtn.disabled = true;
+      submitBtn.innerHTML = '<span class="material-symbols-outlined text-[18px] animate-spin">progress_activity</span>';
+    }
+    const cust = (window.CRM_STATE?.customers || []).find(c => String(c.id) === String(window.ACTIVE_CUSTOMER_ID));
+    const opUid = 'op_edit_' + msgId + '_' + Date.now();
+    try {
+      const res = await fetch('api.php?action=edit_message', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message_id: msgId,
+          new_text: updated,
+          phone: cust?.phone || '',
+          jid: cust?.jid || '',
+          account_id: cust?.account_id || '',
+          operation_uid: opUid
+        })
+      });
+      const data = await res.json();
+      if (data.status === 'success') {
+        modal.remove();
+        if (typeof window.fetchState === 'function') window.fetchState();
+      } else {
+        alert(data.message || 'Failed to edit message');
+        if (submitBtn) {
+          submitBtn.disabled = false;
+          submitBtn.innerHTML = '<span class="material-symbols-outlined text-[20px]">check</span>';
+        }
+      }
+    } catch (err) {
+      console.error('Edit message error:', err);
+      alert('Network error while editing message');
+      if (submitBtn) {
+        submitBtn.disabled = false;
+        submitBtn.innerHTML = '<span class="material-symbols-outlined text-[20px]">check</span>';
+      }
+    }
+  });
+};
+
+window.deleteCrmMessage = async function (msgId) {
+  if (!confirm('Delete this message for everyone (CRM & Customer WhatsApp)?')) return;
+  const cust = (window.CRM_STATE?.customers || []).find(c => String(c.id) === String(window.ACTIVE_CUSTOMER_ID));
+  try {
+    const res = await fetch('api.php?action=delete_message', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        message_id: msgId,
+        phone: cust?.phone || '',
+        jid: cust?.jid || '',
+        account_id: cust?.account_id || ''
+      })
+    });
+    const data = await res.json();
+    if (data.status === 'success' && typeof window.fetchState === 'function') {
+      window.fetchState();
+    } else if (data.status !== 'success') {
+      alert(data.message || 'Failed to delete message');
+    }
+  } catch (err) {
+    console.error('Delete message error:', err);
+  }
+};
+
+// === Real-Time Read Receipts (Blue Ticks), Edits & Deletes via Socket.IO ===
+document.addEventListener('DOMContentLoaded', () => {
+  const bindSocketExtras = () => {
+    const sock = window.socket || window.bridgeSocket;
+    if (!sock || sock.__grmExtrasBound) return;
+    sock.__grmExtrasBound = true;
+
+    sock.on('message:status', (payload) => {
+      if (!payload?.whatsapp_msg_id) return;
+      const tickEl = document.querySelector(`[data-wa-msg-id="${payload.whatsapp_msg_id}"] .wa-tick-icon`);
+      if (tickEl) {
+        if (payload.status === 'read') {
+          tickEl.textContent = 'done_all';
+          tickEl.style.color = '#34B7F1';
+          tickEl.title = 'Seen by customer';
+        } else if (payload.status === 'delivered') {
+          tickEl.textContent = 'done_all';
+          tickEl.style.color = '#64748b';
+          tickEl.title = 'Delivered';
+        }
+      }
+    });
+
+    sock.on('message:edited', () => { if (typeof window.fetchState === 'function') window.fetchState(); });
+    sock.on('message:deleted', () => { if (typeof window.fetchState === 'function') window.fetchState(); });
+  };
+  setTimeout(bindSocketExtras, 1500);
+});
+
+
+// === WhatsApp-Style Top Selection Bar (Long-Press / Right-Click Outgoing Message) ===
+window.clearCrmMessageSelection = function () {
+  document.getElementById('grm-msg-select-bar')?.remove();
+  document.querySelectorAll('.grm-msg-selected').forEach(el => {
+    el.classList.remove('grm-msg-selected', 'ring-2', 'ring-emerald-500');
+  });
+};
+
+window.selectCrmMessage = function (msgId, currentText, bubbleEl) {
+  window.clearCrmMessageSelection();
+  if (bubbleEl) {
+    bubbleEl.classList.add('grm-msg-selected', 'ring-2', 'ring-emerald-500');
+  }
+
+  const bar = document.createElement('div');
+  bar.id = 'grm-msg-select-bar';
+  bar.className = 'fixed top-0 left-0 right-0 z-[9998] bg-[#075e54] text-white px-4 py-3 flex items-center justify-between shadow-lg';
+  bar.innerHTML = `
+    <div class="flex items-center gap-3">
+      <button type="button" onclick="clearCrmMessageSelection()" class="p-1 rounded-full hover:bg-white/10 cursor-pointer">
+        <span class="material-symbols-outlined text-[22px]">arrow_back</span>
+      </button>
+      <span class="font-bold text-base">1</span>
+    </div>
+    <div class="flex items-center gap-4">
+      ${currentText ? `
+        <button type="button" id="grm-bar-edit-btn" class="p-1.5 rounded-full hover:bg-white/10 cursor-pointer" title="Edit message">
+          <span class="material-symbols-outlined text-[22px]">edit</span>
+        </button>
+      ` : ''}
+      <button type="button" id="grm-bar-delete-btn" class="p-1.5 rounded-full hover:bg-white/10 cursor-pointer" title="Delete message">
+        <span class="material-symbols-outlined text-[22px]">delete</span>
+      </button>
+    </div>
+  `;
+  document.body.appendChild(bar);
+
+  document.getElementById('grm-bar-edit-btn')?.addEventListener('click', () => {
+    window.clearCrmMessageSelection();
+    window.editCrmMessage(msgId, currentText);
+  });
+  document.getElementById('grm-bar-delete-btn')?.addEventListener('click', () => {
+    window.clearCrmMessageSelection();
+    window.deleteCrmMessage(msgId);
+  });
+};
+
+
+// === Hook Edit & Delete into existing Bulk Selection Bar ===
+window.editSelectedBulkMessage = function () {
+  const selected = Array.from(window.SELECTED_CHAT_MESSAGES || []);
+  if (selected.length !== 1) {
+    alert('Please select exactly 1 outgoing message to edit.');
+    return;
+  }
+  const msgId = selected[0];
+  const cust = (window.CRM_STATE?.customers || []).find(c => String(c.id) === String(window.ACTIVE_CUSTOMER_ID));
+  const msg = (cust?.messages || []).find(m => String(m.id) === String(msgId) || String(m.whatsapp_msg_id) === String(msgId));
+  let msgText = msg?.text || '';
+  if (!msgText) {
+    const domTextEl = document.getElementById(`msg-text-${msgId}`) || document.querySelector(`[data-msg-id="${msgId}"] .msg-text-content`);
+    if (domTextEl) msgText = domTextEl.innerText.trim();
+  }
+  if (typeof window.cancelBulkMessageSelect === 'function') window.cancelBulkMessageSelect();
+  window.editCrmMessage(msgId, msgText);
+};
+
+window.deleteSelectedBulkMessages = async function () {
+  const selected = Array.from(window.SELECTED_CHAT_MESSAGES || []);
+  if (selected.length === 0) return;
+  if (!confirm(`Delete ${selected.length} selected message(s) for everyone (CRM & Customer WhatsApp)?`)) return;
+  for (const msgId of selected) {
+    await window.deleteCrmMessage(msgId);
+  }
+  if (typeof window.cancelBulkMessageSelect === 'function') window.cancelBulkMessageSelect();
+};
