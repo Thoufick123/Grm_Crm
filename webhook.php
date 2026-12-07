@@ -44,6 +44,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $input = file_get_contents('php://input');
     $payload = json_decode($input, true);
 
+    // Handle Baileys Bridge Message Status / Read Receipt Updates
+    if (is_array($payload) && ($payload['event'] ?? '') === 'message_status') {
+        $waMsgId = trim((string)($payload['whatsapp_msg_id'] ?? ''));
+        $newStatus = trim((string)($payload['status'] ?? ''));
+        if ($waMsgId !== '' && in_array($newStatus, ['sent', 'delivered', 'read'], true)) {
+            require_once __DIR__ . '/config/db.php';
+            if (isset($pdo)) {
+                $stmt = $pdo->prepare("UPDATE messages SET status = ? WHERE whatsapp_msg_id = ?");
+                $stmt->execute([$newStatus, $waMsgId]);
+            }
+        }
+        echo json_encode(["status" => "success", "event" => "message_status"]);
+        exit;
+    }
+
     // Save raw webhook log
     $logEntry = [
         "timestamp" => date("Y-m-d H:i:s"),

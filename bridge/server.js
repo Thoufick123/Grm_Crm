@@ -1812,6 +1812,42 @@ async function initAccountSession(accountId, label = 'WhatsApp Account') {
             }
         });
 
+        // Listen for WhatsApp Message Status / Read Receipts (Sent, Delivered, Read/Blue Ticks)
+        sock.ev.on('messages.update', async (updates) => {
+            for (const update of updates) {
+                const msgId = update?.key?.id;
+                const statusNum = update?.update?.status;
+                if (!msgId || statusNum === undefined || statusNum === null) continue;
+
+                let statusStr = 'sent';
+                if (statusNum === 3) statusStr = 'delivered';
+                else if (statusNum >= 4) statusStr = 'read'; // 4 = READ, 5 = PLAYED
+
+                io.emit('message:status', {
+                    whatsapp_msg_id: msgId,
+                    remote_jid: update.key.remoteJid || null,
+                    status: statusStr,
+                    status_code: statusNum,
+                    account_id: accountId
+                });
+
+                // Forward to PHP webhook for DB persistence
+                try {
+                    const webhookUrl = `${PHP_API_BASE}/webhook.php`;
+                    fetch(webhookUrl, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            event: 'message_status',
+                            whatsapp_msg_id: msgId,
+                            status: statusStr,
+                            account_id: accountId
+                        })
+                    }).catch(() => {});
+                } catch (_) {}
+            }
+        });
+
         // Listen for Real Inbound Customer Messages on this Account
         sock.ev.on('messages.upsert', async (m) => {
             if (m.type === 'notify') {
@@ -2954,9 +2990,19 @@ async function sendWhatsAppMessage(target, text, accountId = null, mediaUrl = nu
         sent = await activeAcc.sock.sendMessage(jid, { text: finalText });
     }
 
+    const waKey = sent?.key ? {
+        id: sent.key.id || null,
+        remoteJid: sent.key.remoteJid || jid,
+        fromMe: typeof sent.key.fromMe === 'boolean' ? sent.key.fromMe : true,
+        ...(sent.key.participant ? { participant: sent.key.participant } : {})
+    } : null;
+
     return {
         status: 'success',
-        message_id: sent?.key?.id || ('wamid_' + Date.now()),
+        message_id: waKey?.id || null,
+        whatsapp_msg_id: waKey?.id || null,
+        whatsapp_key: waKey,
+        remote_jid: waKey?.remoteJid || jid,
         account_id: activeAcc.id,
         sender_phone: activeAcc.connectedNumber,
         jid: jid,
@@ -3920,6 +3966,82 @@ app.get('/api/health', (req, res) => {
 });
 
 // Broadcast Telephony Call Masking Events (call:incoming, call:claimed, call:ended)
+// Edit a sent WhatsApp message (updates on customer's WhatsApp)
+app.post('/api/messages/edit', async (req, res) => {
+    try {
+        const { whatsapp_msg_id, whatsapp_key, phone, jid, new_text, accountId, operation_uid } = req.body || {};
+        const keyId = whatsapp_key?.id || whatsapp_msg_id;
+        if (!keyId || !new_text || (!phone && !jid && !whatsapp_key?.remoteJid)) {
+            return res.status(400).json({ status: 'error', message: 'whatsapp_msg_id, new_text, and phone/jid are required' });
+        }
+
+        let activeAcc = (accountId && accounts.has(accountId) && accounts.get(accountId).status === 'CONNECTED' && accounts.get(accountId).sock) ? accounts.get(accountId) : null;
+        if (!activeAcc) {
+            for (const acc of accounts.values()) {
+                if (acc.status === 'CONNECTED' && acc.sock) { activeAcc = acc; break; }
+            }
+        }
+        if (!activeAcc || !activeAcc.sock || activeAcc.status !== 'CONNECTED') {
+            return res.status(503).json({ status: 'error', message: 'WhatsApp account is not connected' });
+        }
+
+        const targetJid = whatsapp_key?.remoteJid || jid || `${String(phone).replace(/[^0-9]/g, '')}@s.whatsapp.net`;
+        const key = whatsapp_key && whatsapp_key.id
+            ? {
+                remoteJid: whatsapp_key.remoteJid || targetJid,
+                fromMe: typeof whatsapp_key.fromMe === 'boolean' ? whatsapp_key.fromMe : true,
+                id: whatsapp_key.id,
+                ...(whatsapp_key.participant ? { participant: whatsapp_key.participant } : {})
+            }
+            : { remoteJid: targetJid, fromMe: true, id: keyId };
+        await activeAcc.sock.sendMessage(targetJid, { text: new_text, edit: key });
+
+        io.emit('message:edited', { whatsapp_msg_id: key.id, new_text, remote_jid: targetJid, operation_uid: operation_uid || null });
+        return res.json({ status: 'success', whatsapp_msg_id: key.id, operation_uid: operation_uid || null });
+    } catch (err) {
+        console.error('[Bridge Edit Error]', err);
+        return res.status(500).json({ status: 'error', message: err.message });
+    }
+});
+
+// Delete a sent WhatsApp message for everyone (removes on customer's WhatsApp)
+app.post('/api/messages/delete', async (req, res) => {
+    try {
+        const { whatsapp_msg_id, whatsapp_key, phone, jid, accountId, operation_uid } = req.body || {};
+        const keyId = whatsapp_key?.id || whatsapp_msg_id;
+        if (!keyId || (!phone && !jid && !whatsapp_key?.remoteJid)) {
+            return res.status(400).json({ status: 'error', message: 'whatsapp_msg_id and phone/jid are required' });
+        }
+
+        let activeAcc = (accountId && accounts.has(accountId) && accounts.get(accountId).status === 'CONNECTED' && accounts.get(accountId).sock) ? accounts.get(accountId) : null;
+        if (!activeAcc) {
+            for (const acc of accounts.values()) {
+                if (acc.status === 'CONNECTED' && acc.sock) { activeAcc = acc; break; }
+            }
+        }
+        if (!activeAcc || !activeAcc.sock || activeAcc.status !== 'CONNECTED') {
+            return res.status(503).json({ status: 'error', message: 'WhatsApp account is not connected' });
+        }
+
+        const targetJid = whatsapp_key?.remoteJid || jid || `${String(phone).replace(/[^0-9]/g, '')}@s.whatsapp.net`;
+        const key = whatsapp_key && whatsapp_key.id
+            ? {
+                remoteJid: whatsapp_key.remoteJid || targetJid,
+                fromMe: typeof whatsapp_key.fromMe === 'boolean' ? whatsapp_key.fromMe : true,
+                id: whatsapp_key.id,
+                ...(whatsapp_key.participant ? { participant: whatsapp_key.participant } : {})
+            }
+            : { remoteJid: targetJid, fromMe: true, id: keyId };
+        await activeAcc.sock.sendMessage(targetJid, { delete: key });
+
+        io.emit('message:deleted', { whatsapp_msg_id: key.id, remote_jid: targetJid, operation_uid: operation_uid || null });
+        return res.json({ status: 'success', whatsapp_msg_id: key.id, operation_uid: operation_uid || null });
+    } catch (err) {
+        console.error('[Bridge Delete Error]', err);
+        return res.status(500).json({ status: 'error', message: err.message });
+    }
+});
+
 app.post('/api/calls/event', async (req, res) => {
     try {
         const { event, data } = req.body;
@@ -4001,7 +4123,7 @@ app.post('/api/send', async (req, res) => {
         }
 
         let finalTextToSend = text || '';
-        let activeAcc = (accountId && accounts.has(accountId) && accounts.get(accountId).sock) ? accounts.get(accountId) : null;
+        let activeAcc = (accountId && accounts.has(accountId) && accounts.get(accountId).status === 'CONNECTED' && accounts.get(accountId).sock) ? accounts.get(accountId) : null;
         if (!activeAcc) {
             for (const acc of accounts.values()) {
                 if (acc.status === 'CONNECTED' && acc.sock) {
@@ -4027,12 +4149,17 @@ app.post('/api/send', async (req, res) => {
         callCrmApi('record_outbound_message', {
             phone: phone || '',
             text: finalTextToSend || '',
-            jid: result?.jid || jid || null,
+            jid: result?.remote_jid || result?.jid || jid || null,
+            remote_jid: result?.remote_jid || result?.jid || jid || null,
+            whatsapp_msg_id: result?.whatsapp_msg_id || result?.message_id || null,
+            whatsapp_key: result?.whatsapp_key || null,
             accountId: accountId || 'account_1',
             media_url: persistTarget,
             media_urls: persistMediaList.length > 1 ? persistMediaList : undefined,
             customer_id: req.body?.customerId || null,
-            message_uid: String(req.body?.message_uid || req.body?.messageUid || result?.id || ('msg_out_' + Date.now()))
+            message_uid: req.body?.message_uid || req.body?.messageUid || null,
+            temp_client_id: req.body?.temp_client_id || null,
+            status: 'DELIVERED'
         }).catch(() => {});
         res.json(result);
     } catch (err) {
