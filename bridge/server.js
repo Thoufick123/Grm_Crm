@@ -3235,7 +3235,13 @@ io.on('connection', (socket) => {
             const result = await sendWhatsAppMessage(target, text, accountId, imageTarget, sendMediaList);
 
             if (typeof callback === 'function') {
-                callback({ status: 'success', result });
+                callback({
+                    status: 'success',
+                    result,
+                    whatsapp_msg_id: result?.whatsapp_msg_id || result?.message_id || null,
+                    whatsapp_key: result?.whatsapp_key || null,
+                    remote_jid: result?.remote_jid || result?.jid || null
+                });
             }
 
             const outboundMsgUid = String(message_uid || messageUid || result?.id || ('msg_out_' + Date.now()));
@@ -3244,12 +3250,17 @@ io.on('connection', (socket) => {
             callCrmApi('record_outbound_message', {
                 phone: phone || '',
                 text: text || '',
-                jid: result?.jid || jid || null,
+                jid: result?.remote_jid || result?.jid || jid || null,
+                remote_jid: result?.remote_jid || result?.jid || jid || null,
+                whatsapp_msg_id: result?.whatsapp_msg_id || result?.message_id || null,
+                whatsapp_key: result?.whatsapp_key || null,
                 accountId: accountId || 'account_1',
                 media_url: persistTarget,
                 media_urls: persistMediaList.length > 1 ? persistMediaList : undefined,
                 customer_id: data.customerId || null,
-                message_uid: outboundMsgUid
+                message_uid: outboundMsgUid,
+                temp_client_id: data.temp_client_id || outboundMsgUid,
+                status: 'DELIVERED'
             }).catch(() => {});
 
             const outboundPayload = {
