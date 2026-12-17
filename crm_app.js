@@ -47685,13 +47685,17 @@ window.editCrmMessage = function (msgId, currentText) {
     }
     const stateObj = typeof CRM_STATE !== 'undefined' ? CRM_STATE : (window.CRM_STATE || {});
     const cust = (stateObj.customers || []).find(c => String(c.id) === String(window.ACTIVE_CUSTOMER_ID));
+    const convMsgs = (stateObj.conversations && stateObj.conversations[window.ACTIVE_CUSTOMER_ID]) || [];
+    const msgObj = convMsgs.find(m => m && (String(m.id) === String(msgId) || String(m.message_uid) === String(msgId) || String(m.whatsapp_msg_id) === String(msgId)));
     const opUid = 'op_edit_' + msgId + '_' + Date.now();
     try {
       const res = await fetch('api.php?action=edit_message', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          message_id: msgId,
+          message_id: msgObj?.id || msgId,
+          message_uid: msgObj?.message_uid || '',
+          whatsapp_msg_id: msgObj?.whatsapp_msg_id || '',
           new_text: updated,
           original_text: currentText || '',
           customer_id: cust?.id || window.ACTIVE_CUSTOMER_ID || '',

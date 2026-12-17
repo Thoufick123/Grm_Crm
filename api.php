@@ -4926,8 +4926,21 @@ if ($action === 'edit_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 $pdo->exec("ALTER TABLE `messages` ADD COLUMN `$col` $def");
             }
         }
-        $stmt = $pdo->prepare("SELECT id, message_uid, whatsapp_msg_id, whatsapp_key_json, remote_jid, customer_id, account_id, sender_jid, direction, text, timestamp_epoch FROM messages WHERE id = ? OR message_uid = ? OR whatsapp_msg_id = ? OR temp_client_id = ? LIMIT 1");
-        $stmt->execute([$msgId, $msgId, $msgId, $msgId]);
+        $altUid = trim((string)($data['message_uid'] ?? ''));
+        $altWaId = trim((string)($data['whatsapp_msg_id'] ?? ''));
+        $sql = "SELECT id, message_uid, whatsapp_msg_id, whatsapp_key_json, remote_jid, customer_id, account_id, sender_jid, direction, text, timestamp_epoch FROM messages WHERE id = ? OR message_uid = ? OR whatsapp_msg_id = ? OR temp_client_id = ?";
+        $params = [$msgId, $msgId, $msgId, $msgId];
+        if ($altUid !== '') {
+            $sql .= " OR message_uid = ?";
+            $params[] = $altUid;
+        }
+        if ($altWaId !== '') {
+            $sql .= " OR whatsapp_msg_id = ?";
+            $params[] = $altWaId;
+        }
+        $sql .= " LIMIT 1";
+        $stmt = $pdo->prepare($sql);
+        $stmt->execute($params);
         $msgRow = $stmt->fetch(PDO::FETCH_ASSOC);
 
         if (!$msgRow) {
