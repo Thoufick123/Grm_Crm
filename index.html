@@ -708,10 +708,6 @@
       animation: pulse-ring 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
     }
 
-    #toast-container {
-      pointer-events: none !important;
-    }
-
     @keyframes pulse-ring {
 
       0%,
@@ -1907,7 +1903,6 @@
             <div class="px-4 py-2 border-b border-slate-100 flex items-center justify-between">
               <div>
                 <p class="font-bold text-slate-900 text-xs">Switch WhatsApp Line</p>
-                <p class="text-[10px] text-slate-500">Select active number to view &amp; send chats</p>
               </div>
               <span class="text-[10px] bg-emerald-100 text-emerald-800 font-extrabold px-2 py-0.5 rounded-full"
                 id="dropdown-connected-count">1 Active Line</span>
@@ -6173,7 +6168,7 @@
                   <input type="text" readonly id="cfg-webhook-url" value="http://localhost:8080/webhook.php"
                     class="flex-1 bg-white border border-slate-300 rounded-lg px-3 py-2 font-mono text-xs font-bold text-emerald-800 select-all">
                   <button type="button"
-                    onclick="navigator.clipboard.writeText(document.getElementById('cfg-webhook-url').value); showToast('Copied', 'Webhook URL copied to clipboard', 'content_copy', 'emerald');"
+                    onclick="navigator.clipboard.writeText(document.getElementById('cfg-webhook-url').value);"
                     class="px-3 py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-lg text-xs font-bold transition">Copy</button>
                 </div>
               </div>
@@ -9001,9 +8996,7 @@
 
       toggleAddCustomCourierInput(false);
 
-      if (typeof showToast === 'function') {
-        showToast('Courier Added', '"' + name + '" added and selected.', 'success', 'emerald');
-      }
+
     }
     window.addNewCourierPartnerOption = addNewCourierPartnerOption;
 
@@ -12878,7 +12871,6 @@
   </div>
 
   <!-- NOTIFICATION CONTAINER (Suppressed: All messages/alerts route exclusively into the Notifications Center) -->
-  <div id="toast-container" class="fixed bottom-4 right-4 z-[999999] flex flex-col gap-2 pointer-events-none max-w-sm w-full px-3 sm:px-0"></div>
 
   <!-- AUDIO SOUND ALERT (Web Audio API synthetic notification chime) -->
   <script>
@@ -12913,72 +12905,7 @@
       }
     }
 
-    // Clean, lightweight floating toast notification handler
-    function showToast(title, message, icon = 'info', color = 'emerald', duration = 2800) {
-      if (!title && !message) return;
-      // User Requirement: Suppress intrusive chat delivery & received alert toasts inside CRM software
-      if (title === 'WhatsApp Delivered' || title === 'New WhatsApp Message Received') return;
-      try {
-        const container = document.getElementById('toast-container');
-        if (!container) return;
-        const toast = document.createElement('div');
-        const colorClasses = {
-          emerald: 'border-emerald-200 text-emerald-800',
-          blue: 'border-blue-200 text-blue-800',
-          amber: 'border-amber-200 text-amber-800',
-          rose: 'border-rose-200 text-rose-800',
-          slate: 'border-slate-200 text-slate-800'
-        };
-        const colorClass = colorClasses[color] || colorClasses.emerald;
-        const iconColors = {
-          emerald: 'text-emerald-600',
-          blue: 'text-blue-600',
-          amber: 'text-amber-600',
-          rose: 'text-rose-600',
-          slate: 'text-slate-600'
-        };
-        const iconColor = iconColors[color] || iconColors.emerald;
 
-        toast.className = 'pointer-events-auto flex items-start gap-2.5 px-3.5 py-2.5 rounded-xl shadow-lg border text-xs font-medium bg-white transition-all duration-300 transform translate-y-2 opacity-0 ' + colorClass;
-
-        const iconEl = document.createElement('span');
-        iconEl.className = 'material-symbols-outlined text-[18px] shrink-0 mt-0.5 ' + iconColor;
-        iconEl.textContent = icon || 'info';
-
-        const bodyEl = document.createElement('div');
-        bodyEl.className = 'flex flex-col min-w-0';
-        if (title) {
-          const t = document.createElement('span');
-          t.className = 'font-bold text-slate-900 leading-snug';
-          t.textContent = title;
-          bodyEl.appendChild(t);
-        }
-        if (message) {
-          const m = document.createElement('span');
-          m.className = 'text-slate-600 text-[11px] leading-snug break-words';
-          m.textContent = message;
-          bodyEl.appendChild(m);
-        }
-
-        toast.appendChild(iconEl);
-        toast.appendChild(bodyEl);
-        container.appendChild(toast);
-
-        requestAnimationFrame(() => {
-          toast.classList.remove('translate-y-2', 'opacity-0');
-        });
-
-        setTimeout(() => {
-          toast.classList.add('opacity-0', 'translate-y-2');
-          setTimeout(() => {
-            if (toast.parentNode) toast.remove();
-          }, 300);
-        }, duration);
-      } catch (e) {
-        console.log('[Toast]', title, message);
-      }
-    }
-    window.showToast = showToast;
   </script>
 
   <!-- LOAD WEBSOCKET (SOCKET.IO) CLIENT (Local zero-latency copy) -->
