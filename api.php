@@ -5133,7 +5133,7 @@ if ($action === 'delete_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         $pdo->beginTransaction();
         @$pdo->prepare("INSERT INTO message_deletion_history (message_id, message_uid, original_text, deleted_by, operation_uid) SELECT id, message_uid, text, ?, ? FROM messages WHERE id = ?")
             ->execute([$actor, $opUid, $msgRow['id']]);
-        $pdo->prepare("UPDATE messages SET text = ?, message_text = ?, is_deleted = 1, deleted_at = NOW(), deleted_by = ? WHERE id = ?")
+        $pdo->prepare("UPDATE messages SET text = ?, message_text = ?, media_url = NULL, is_deleted = 1, deleted_at = NOW(), deleted_by = ? WHERE id = ?")
             ->execute([$deletedPlaceholder, $deletedPlaceholder, $actor, $msgRow['id']]);
         @$pdo->prepare("UPDATE message_operations SET status = 'confirmed', completed_at = NOW() WHERE operation_uid = ?")
             ->execute([$opUid]);

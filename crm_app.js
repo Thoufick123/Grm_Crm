@@ -14881,6 +14881,9 @@ window.translateOutboundText = translateOutboundText;
 
 async function handleSendMessage(event) {
   event.preventDefault();
+  if (window._isSendingChatMessage) return;
+  window._isSendingChatMessage = true;
+  setTimeout(() => { window._isSendingChatMessage = false; }, 1500);
   // RBAC Guard: Only users with inbox.create permission can send messages
   const _isSuperAdminSend = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER &&
     (CURRENT_USER.role === 'admin' || CURRENT_USER.role === 'Super Admin'));
