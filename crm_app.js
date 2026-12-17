@@ -47708,8 +47708,15 @@ window.editCrmMessage = function (msgId, currentText) {
       const data = await res.json();
       console.log('[GRM Edit] API response:', data);
       if (data.status === 'success') {
+        if (msgObj) {
+          msgObj.text = updated;
+          msgObj.message_text = updated;
+          msgObj.is_edited = 1;
+        }
         modal.remove();
         if (typeof window.cancelBulkMessageSelect === 'function') window.cancelBulkMessageSelect();
+        if (typeof saveCRMState === 'function') saveCRMState();
+        if (typeof renderInbox === 'function') renderInbox();
         // Immediately update DOM bubble text & Edited indicator
         const textEl = document.getElementById(`msg-text-${msgId}`) || document.querySelector(`[data-msg-id="${msgId}"] .msg-text-content`);
         if (textEl) textEl.textContent = updated;
