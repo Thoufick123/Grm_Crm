@@ -5051,8 +5051,19 @@ if ($action === 'delete_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         }
         $altUid = trim((string)($data['message_uid'] ?? ''));
         $altWaId = trim((string)($data['whatsapp_msg_id'] ?? ''));
-        $stmt = $pdo->prepare("SELECT id, message_uid, whatsapp_msg_id, whatsapp_key_json, remote_jid, customer_id, account_id, sender_jid, direction FROM messages WHERE id = ? OR message_uid = ? OR whatsapp_msg_id = ? OR temp_client_id = ? OR (? != '' AND message_uid = ?) OR (? != '' AND whatsapp_msg_id = ?) LIMIT 1");
-        $stmt->execute([$msgId, $msgId, $msgId, $msgId, $altUid, $altUid, $altWaId, $altWaId]);
+        $sql = "SELECT id, message_uid, whatsapp_msg_id, whatsapp_key_json, remote_jid, customer_id, account_id, sender_jid, direction FROM messages WHERE id = ? OR message_uid = ? OR whatsapp_msg_id = ? OR temp_client_id = ?";
+        $params = [$msgId, $msgId, $msgId, $msgId];
+        if ($altUid !== '') {
+            $sql .= " OR message_uid = ?";
+            $params[] = $altUid;
+        }
+        if ($altWaId !== '') {
+            $sql .= " OR whatsapp_msg_id = ?";
+            $params[] = $altWaId;
+        }
+        $sql .= " LIMIT 1";
+        $stmt = $pdo->prepare($sql);
+        $stmt->execute($params);
         $msgRow = $stmt->fetch(PDO::FETCH_ASSOC);
 
         if (!$msgRow) {
@@ -5060,7 +5071,9 @@ if ($action === 'delete_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
             exit;
         }
         if (($msgRow['direction'] ?? '') !== 'outbound') {
-            echo json_encode(['status' => 'error', 'message' => 'Only outbound messages can be deleted']);
+            $delStmt = $pdo->prepare("DELETE FROM `messages` WHERE `id` = ?");
+            $delStmt->execute([$msgRow['id']]);
+            echo json_encode(['status' => 'success', 'message' => 'Inbound message deleted from CRM']);
             exit;
         }
 

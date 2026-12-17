@@ -47778,7 +47778,19 @@ window.deleteCrmMessage = async function (msgId) {
   const stateObj = typeof CRM_STATE !== 'undefined' ? CRM_STATE : (window.CRM_STATE || {});
   const cust = (stateObj.customers || []).find(c => String(c.id) === String(window.ACTIVE_CUSTOMER_ID));
   const convMsgs = (stateObj.conversations && stateObj.conversations[window.ACTIVE_CUSTOMER_ID]) || [];
+  const prevMsgs = [...convMsgs];
   const msgObj = convMsgs.find(m => m && (String(m.id) === String(msgId) || String(m.message_uid) === String(msgId) || String(m.whatsapp_msg_id) === String(msgId)));
+
+  // Optimistic instant UI removal so first click responds immediately
+  if (stateObj.conversations && Array.isArray(stateObj.conversations[window.ACTIVE_CUSTOMER_ID])) {
+    stateObj.conversations[window.ACTIVE_CUSTOMER_ID] = stateObj.conversations[window.ACTIVE_CUSTOMER_ID].filter(
+      m => m && String(m.id) !== String(msgId) && String(m.message_uid) !== String(msgId) && String(m.whatsapp_msg_id) !== String(msgId)
+    );
+  }
+  if (window.SELECTED_CHAT_MESSAGES) window.SELECTED_CHAT_MESSAGES.clear();
+  if (typeof saveCRMState === 'function') saveCRMState();
+  if (typeof renderInbox === 'function') renderInbox();
+
   try {
     const res = await fetch('api.php?action=delete_message', {
       method: 'POST',
@@ -47814,9 +47826,19 @@ window.deleteCrmMessage = async function (msgId) {
       if (typeof saveCRMState === 'function') saveCRMState();
       if (typeof renderInbox === 'function') renderInbox();
     } else if (data.status !== 'success') {
+      if (stateObj.conversations) {
+        stateObj.conversations[window.ACTIVE_CUSTOMER_ID] = prevMsgs;
+        if (typeof saveCRMState === 'function') saveCRMState();
+        if (typeof renderInbox === 'function') renderInbox();
+      }
       alert(data.message || 'Failed to delete message');
     }
   } catch (err) {
+    if (stateObj.conversations) {
+      stateObj.conversations[window.ACTIVE_CUSTOMER_ID] = prevMsgs;
+      if (typeof saveCRMState === 'function') saveCRMState();
+      if (typeof renderInbox === 'function') renderInbox();
+    }
     console.error('Delete message error:', err);
   }
 };
