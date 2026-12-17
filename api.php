@@ -2311,6 +2311,33 @@ if ($action === 'clear_inbox' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
+if ($action === 'delete_customer' && $_SERVER['REQUEST_METHOD'] === 'POST') {
+    if (empty($_SESSION['user']['id'])) {
+        http_response_code(401);
+        echo json_encode(['status' => 'error', 'message' => 'Authentication required']);
+        exit;
+    }
+    $data = json_decode(file_get_contents('php://input'), true) ?: $_POST;
+    $custId = trim((string)($data['customer_id'] ?? $data['id'] ?? ''));
+    if ($custId === '') {
+        echo json_encode(['status' => 'error', 'message' => 'customer_id is required']);
+        exit;
+    }
+    try {
+        if ($pdo) {
+            $pdo->prepare("DELETE FROM `messages` WHERE `customer_id` = ?")->execute([$custId]);
+            $pdo->prepare("DELETE FROM `queries` WHERE `customer_id` = ?")->execute([$custId]);
+            $pdo->prepare("DELETE FROM `customers` WHERE `id` = ?")->execute([$custId]);
+        }
+        echo json_encode(['status' => 'success', 'message' => 'Customer deleted', 'customer_id' => $custId]);
+        exit;
+    } catch (Exception $e) {
+        http_response_code(500);
+        echo json_encode(['status' => 'error', 'message' => $e->getMessage()]);
+        exit;
+    }
+}
+
 if ($action === 'update_message_status' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     $rawInput = file_get_contents('php://input');
     $postData = json_decode($rawInput, true) ?: $_POST;
@@ -5567,6 +5594,33 @@ if ($action === 'record_outbound_message' && $_SERVER['REQUEST_METHOD'] === 'POS
 }
 
 // 4.2 UPDATE OUTBOUND MESSAGE STATUS (Marks message DELIVERED or FAILED based on Baileys receipt)
+if ($action === 'delete_customer' && $_SERVER['REQUEST_METHOD'] === 'POST') {
+    if (empty($_SESSION['user']['id'])) {
+        http_response_code(401);
+        echo json_encode(['status' => 'error', 'message' => 'Authentication required']);
+        exit;
+    }
+    $data = json_decode(file_get_contents('php://input'), true) ?: $_POST;
+    $custId = trim((string)($data['customer_id'] ?? $data['id'] ?? ''));
+    if ($custId === '') {
+        echo json_encode(['status' => 'error', 'message' => 'customer_id is required']);
+        exit;
+    }
+    try {
+        if ($pdo) {
+            $pdo->prepare("DELETE FROM `messages` WHERE `customer_id` = ?")->execute([$custId]);
+            $pdo->prepare("DELETE FROM `queries` WHERE `customer_id` = ?")->execute([$custId]);
+            $pdo->prepare("DELETE FROM `customers` WHERE `id` = ?")->execute([$custId]);
+        }
+        echo json_encode(['status' => 'success', 'message' => 'Customer deleted', 'customer_id' => $custId]);
+        exit;
+    } catch (Exception $e) {
+        http_response_code(500);
+        echo json_encode(['status' => 'error', 'message' => $e->getMessage()]);
+        exit;
+    }
+}
+
 if ($action === 'update_message_status' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     $input = file_get_contents('php://input');
     $payload = json_decode($input, true) ?: [];

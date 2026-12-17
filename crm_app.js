@@ -33442,10 +33442,16 @@ function renderCustomersGrid(searchFilter = '') {
       </div>
       <div class="pt-2 border-t border-slate-100 flex items-center justify-between text-xs">
         <span class="text-slate-500 font-medium">${c.totalOrders || 0} Orders &bull; ₹${(c.totalSpend || 0).toLocaleString('en-IN')} Spend</span>
-        <button onclick="selectCustomerChat('${c.id}'); switchView('inbox');" class="text-brand-wa font-bold hover:underline cursor-pointer flex items-center gap-1">
-          <span>Chat</span>
-          <span class="material-symbols-outlined text-[14px]">arrow_forward</span>
-        </button>
+        <div class="flex items-center gap-3">
+          <button onclick="deleteCustomerFromDirectory('${c.id}')" class="text-rose-600 font-bold hover:underline cursor-pointer flex items-center gap-0.5" title="Delete customer from CRM & WhatsApp Inbox">
+            <span class="material-symbols-outlined text-[14px]">delete</span>
+            <span>Delete</span>
+          </button>
+          <button onclick="selectCustomerChat('${c.id}'); switchView('inbox');" class="text-brand-wa font-bold hover:underline cursor-pointer flex items-center gap-1">
+            <span>Chat</span>
+            <span class="material-symbols-outlined text-[14px]">arrow_forward</span>
+          </button>
+        </div>
       </div>
     </div>
   `).join('');
@@ -47729,6 +47735,42 @@ window.editCrmMessage = function (msgId, currentText) {
       }
     }
   });
+};
+
+window.deleteCustomerFromDirectory = async function (customerId) {
+  if (!customerId) return;
+  if (!confirm('Delete this customer and all their WhatsApp Inbox chats from CRM?')) return;
+  try {
+    const res = await fetch('api.php?action=delete_customer', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ customer_id: customerId })
+    });
+    const data = await res.json();
+    if (data.status === 'success') {
+      if (typeof CRM_STATE !== 'undefined' && CRM_STATE) {
+        if (Array.isArray(CRM_STATE.customers)) {
+          CRM_STATE.customers = CRM_STATE.customers.filter(c => String(c.id) !== String(customerId));
+        }
+        if (Array.isArray(CRM_STATE.queries)) {
+          CRM_STATE.queries = CRM_STATE.queries.filter(q => String(q.customerId || q.customer_id) !== String(customerId));
+        }
+        if (CRM_STATE.conversations && CRM_STATE.conversations[customerId]) {
+          delete CRM_STATE.conversations[customerId];
+        }
+      }
+      if (String(window.ACTIVE_CUSTOMER_ID) === String(customerId)) {
+        window.ACTIVE_CUSTOMER_ID = null;
+      }
+      if (typeof saveCRMState === 'function') saveCRMState();
+      if (typeof renderCustomersDirectory === 'function') renderCustomersDirectory();
+      if (typeof renderInbox === 'function') renderInbox();
+    } else {
+      alert(data.message || 'Failed to delete customer');
+    }
+  } catch (err) {
+    alert('Failed to delete customer');
+  }
 };
 
 window.deleteCrmMessage = async function (msgId) {

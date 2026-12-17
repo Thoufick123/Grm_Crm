@@ -11,7 +11,7 @@
     "webhook_verify_token": "GRM_WHATSAPP_SECRET_VERIFY_TOKEN_2026",
     "provider": "QR_CODE_BRIDGE",
     "status": "DISCONNECTED",
-    "last_sync": "2026-12-17 16:10:45",
+    "last_sync": "2026-12-17 16:19:46",
     "connected_lines": [
         {
             "id": "account_1",
