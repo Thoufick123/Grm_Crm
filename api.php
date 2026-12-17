@@ -4959,7 +4959,9 @@ if ($action === 'edit_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         $waKey = !empty($msgRow['whatsapp_key_json']) ? json_decode($msgRow['whatsapp_key_json'], true) : null;
         $waMsgId = (is_array($waKey) && !empty($waKey['id'])) ? $waKey['id'] : ($msgRow['whatsapp_msg_id'] ?? null);
         if (empty($waMsgId) || preg_match('/^\d{13}$/', (string)$waMsgId) || strpos((string)$waMsgId, 'wamid_') === 0 || strpos((string)$waMsgId, 'msg_') === 0) {
-            echo json_encode(['status' => 'error', 'message' => 'Original WhatsApp message key not found or invalid for native edit']);
+            $pdo->prepare("UPDATE messages SET text = ?, message_text = ?, is_edited = 1, edited_at = NOW(), edited_by = ? WHERE id = ?")
+                ->execute([$newText, $newText, $actor, $msgRow['id']]);
+            echo json_encode(['status' => 'success', 'message' => 'Message edited in CRM', 'message_id' => $msgRow['id'], 'new_text' => $newText]);
             exit;
         }
         if (!empty($msgRow['timestamp_epoch']) && (time() - (int)$msgRow['timestamp_epoch']) > 900) {
