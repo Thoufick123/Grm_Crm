@@ -47717,6 +47717,7 @@ window.editCrmMessage = function (msgId, currentText) {
         if (typeof window.cancelBulkMessageSelect === 'function') window.cancelBulkMessageSelect();
         if (typeof saveCRMState === 'function') saveCRMState();
         if (typeof renderInbox === 'function') renderInbox();
+        if (typeof renderActiveChat === 'function') renderActiveChat();
         // Immediately update DOM bubble text & Edited indicator
         const textEl = document.getElementById(`msg-text-${msgId}`) || document.querySelector(`[data-msg-id="${msgId}"] .msg-text-content`);
         if (textEl) textEl.textContent = updated;
@@ -47844,6 +47845,7 @@ window.deleteCrmMessage = async function (msgId) {
         stateObj.conversations[window.ACTIVE_CUSTOMER_ID] = prevMsgs;
         if (typeof saveCRMState === 'function') saveCRMState();
         if (typeof renderInbox === 'function') renderInbox();
+        if (typeof renderActiveChat === 'function') renderActiveChat();
       }
       alert(data.message || 'Failed to delete message');
     }
