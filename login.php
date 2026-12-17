@@ -25,11 +25,6 @@ if (!empty($_SESSION['user'])) {
 $errorMessage = '';
 $successMessage = '';
 
-// Pre-defined built-in accounts fallback
-$defaultAccounts = [
-    'admin' => ['id' => 'admin', 'username' => 'admin', 'password' => 'admin123', 'name' => 'Super Admin', 'role' => 'admin', 'title' => 'Admin Manager (Full Control)', 'avatar' => 'SA', 'staff_id' => 'admin']
-];
-
 $pdo = getDBConnection();
 $dbStaffList = [];
 if ($pdo) {
@@ -89,14 +84,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
         }
 
-        // 2. Fallback to default dictionary
-        if (!$matchedUser) {
-            $uLower = strtolower($username);
-            if (isset($defaultAccounts[$uLower]) && $defaultAccounts[$uLower]['password'] === $password) {
-                $matchedUser = $defaultAccounts[$uLower];
-            }
-        }
-
         if ($matchedUser) {
             $_SESSION['user'] = $matchedUser;
             $_SESSION['logged_in_at'] = time();
@@ -124,34 +111,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
   <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet" />
-  <script src="https://cdn.tailwindcss.com"></script>
-  <script>
-    tailwind.config = {
-      theme: {
-        extend: {
-          colors: {
-            brand: {
-              50: '#f0fdf4',
-              500: '#22c55e',
-              600: '#16a34a',
-              700: '#15803d',
-              dark: '#061a11',
-              wa: '#00a884',
-              waDark: '#128c7e'
-            }
-          },
-          fontFamily: {
-            sans: ['"Plus Jakarta Sans"', 'sans-serif'],
-            mono: ['"JetBrains Mono"', 'monospace']
-          },
-          boxShadow: {
-            'glow': '0 0 30px -5px rgba(0, 168, 132, 0.35)',
-            'card': '0 20px 40px -15px rgba(0, 0, 0, 0.2)'
-          }
-        }
-      }
-    }
-  </script>
+  <link rel="stylesheet" href="css/style.min.css">
   <style>
     @keyframes shake {
       0%, 100% { transform: translateX(0); }
@@ -171,31 +131,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 </head>
 <body class="mesh-gradient min-h-screen font-sans text-slate-800 antialiased flex flex-col justify-between p-4 sm:p-6 select-none">
 
-  <!-- Top Navigation Header -->
-  <header class="w-full max-w-6xl mx-auto flex items-center justify-between py-2">
-    <div class="flex items-center gap-3">
-      <div class="w-10 h-10 rounded-2xl bg-gradient-to-tr from-brand-wa to-emerald-500 flex items-center justify-center text-white shadow-glow">
-        <span class="material-symbols-outlined text-[24px]">chat</span>
-      </div>
-      <div>
-        <h1 class="font-bold text-base text-white flex items-center gap-2">
-          GRM CRM <span class="text-[10px] bg-brand-wa/30 text-emerald-300 font-mono px-2 py-0.5 rounded-full border border-emerald-400/30">PHP Backend</span>
-        </h1>
-        <p class="text-xs text-emerald-400/90 font-medium">WhatsApp Business & Staff Workstation</p>
-      </div>
-    </div>
-
-    <div class="hidden sm:flex items-center gap-2 bg-white/5 border border-white/10 px-3 py-1.5 rounded-xl backdrop-blur-md text-white text-xs">
-      <span class="relative flex h-2 w-2">
-        <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-        <span class="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
-      </span>
-      <span class="text-slate-300">XAMPP PHP & MySQL Active</span>
-    </div>
-  </header>
-
   <!-- Central Login Card Container -->
-  <main class="w-full max-w-md mx-auto my-6">
+  <main class="w-full max-w-md mx-auto my-auto">
     <div class="bg-white rounded-3xl shadow-card overflow-hidden border border-slate-200/80">
       
       <!-- Top Brand Header Banner -->
@@ -276,7 +213,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
   <!-- Footer -->
   <footer class="w-full max-w-md mx-auto text-center text-xs text-slate-400 py-2">
-    &copy; 2026 GRM WhatsApp CRM &bull; Powered by XAMPP PHP & MySQL
+    &copy; 2026 GRM WhatsApp CRM
   </footer>
 
   <script>

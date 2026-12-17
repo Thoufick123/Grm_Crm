@@ -4949,7 +4949,8 @@ function syncLiveCRMData(force = false) {
   _lastSyncTimestamp = now;
 
   const activeScope = (typeof ACTIVE_VIEW !== 'undefined' && ACTIVE_VIEW) ? ACTIVE_VIEW : 'dashboard';
-  fetch(`api.php?action=get_all&scope=${activeScope}&_t=${now}`, {
+  const activeAccount = window.ACTIVE_SEND_ACCOUNT_ID || 'all';
+  fetch(`api.php?action=get_all&scope=${activeScope}&account_id=${encodeURIComponent(activeAccount)}&_t=${now}`, {
     cache: 'no-store',
     headers: { 'Cache-Control': 'no-cache', 'Pragma': 'no-cache' }
   })
@@ -16643,6 +16644,12 @@ window.handleConfirmAssignment = handleConfirmAssignment;
 // =========================================================================
 function resetInboxViewFilters() {
   try {
+    const activeAccount = window.ACTIVE_SEND_ACCOUNT_ID || 'all';
+    if (activeAccount !== 'all' && typeof resetInboxMessages === 'function') {
+      resetInboxMessages(false, activeAccount);
+      return;
+    }
+
     const curView = (typeof ACTIVE_VIEW !== 'undefined' && ACTIVE_VIEW) ? ACTIVE_VIEW : 'inbox';
 
     // Visual Feedback: Spin refresh icon on header reset button
@@ -16794,29 +16801,53 @@ function confirmResetInboxMessages() {
 }
 window.confirmResetInboxMessages = confirmResetInboxMessages;
 
-async function resetInboxMessages(skipAlert) {
+async function resetInboxMessages(skipAlert, targetAccountId) {
+  const accountId = targetAccountId || 'all';
+  const isDeviceScoped = accountId !== 'all';
   try {
     const res = await fetch('api.php?action=clear_inbox', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ maintenance_token: 'GRM_SECURITY_HARD_RESET_CONFIRMED_2026' })
+      body: JSON.stringify({
+        maintenance_token: 'GRM_SECURITY_HARD_RESET_CONFIRMED_2026',
+        account_id: accountId
+      })
     });
     const data = await res.json();
     if (data.status === 'success') {
       if (CRM_STATE) {
-        CRM_STATE.queries = [];
-        CRM_STATE.conversations = {};
-        if (Array.isArray(CRM_STATE.customers)) {
-          CRM_STATE.customers.forEach(c => {
-            if (c) {
-              c.lastMessage = '';
-              c.last_message = '';
-              c.lastMessageAt = '';
-              c.last_message_at = '';
-              c.unreadCount = 0;
-              c.unread_count = 0;
-            }
-          });
+        if (isDeviceScoped) {
+          if (Array.isArray(CRM_STATE.queries)) {
+            CRM_STATE.queries = CRM_STATE.queries.filter(q => (q.account_id || 'account_1') !== accountId);
+          }
+          if (Array.isArray(CRM_STATE.customers)) {
+            CRM_STATE.customers = CRM_STATE.customers.filter(c => {
+              if (!c) return false;
+              const cAcc = c.account_id || 'account_1';
+              if (cAcc === accountId) {
+                if (CRM_STATE.conversations && CRM_STATE.conversations[c.id]) {
+                  delete CRM_STATE.conversations[c.id];
+                }
+                return false;
+              }
+              return true;
+            });
+          }
+        } else {
+          CRM_STATE.queries = [];
+          CRM_STATE.conversations = {};
+          if (Array.isArray(CRM_STATE.customers)) {
+            CRM_STATE.customers.forEach(c => {
+              if (c) {
+                c.lastMessage = '';
+                c.last_message = '';
+                c.lastMessageAt = '';
+                c.last_message_at = '';
+                c.unreadCount = 0;
+                c.unread_count = 0;
+              }
+            });
+          }
         }
       }
       try {

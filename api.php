@@ -1433,14 +1433,28 @@ if ($action === 'get_state' || $action === 'get_all') {
 
         $limitParam = isset($_GET['limit']) ? trim($_GET['limit']) : '';
         $queryLimit = ($limitParam === 'all' || !empty($_GET['export'])) ? 2000 : 150;
+        $accountFilter = isset($_GET['account_id']) ? trim($_GET['account_id']) : 'all';
+        $hasAccountFilter = ($accountFilter !== '' && strtolower($accountFilter) !== 'all');
 
         try {
-            $cStmt = $pdo->prepare("SELECT * FROM `customers` ORDER BY COALESCE(`last_message_at`, `created_at`) DESC, `id` DESC LIMIT ?");
-            $cStmt->bindValue(1, $queryLimit, PDO::PARAM_INT);
+            if ($hasAccountFilter) {
+                $cStmt = $pdo->prepare("SELECT * FROM `customers` WHERE `account_id` = ? ORDER BY COALESCE(`last_message_at`, `created_at`) DESC, `id` DESC LIMIT ?");
+                $cStmt->bindValue(1, $accountFilter, PDO::PARAM_STR);
+                $cStmt->bindValue(2, $queryLimit, PDO::PARAM_INT);
+            } else {
+                $cStmt = $pdo->prepare("SELECT * FROM `customers` ORDER BY COALESCE(`last_message_at`, `created_at`) DESC, `id` DESC LIMIT ?");
+                $cStmt->bindValue(1, $queryLimit, PDO::PARAM_INT);
+            }
             $cStmt->execute();
         } catch (Exception $eOrder) {
-            $cStmt = $pdo->prepare("SELECT * FROM `customers` ORDER BY `created_at` DESC LIMIT ?");
-            $cStmt->bindValue(1, $queryLimit, PDO::PARAM_INT);
+            if ($hasAccountFilter) {
+                $cStmt = $pdo->prepare("SELECT * FROM `customers` WHERE `account_id` = ? ORDER BY `created_at` DESC LIMIT ?");
+                $cStmt->bindValue(1, $accountFilter, PDO::PARAM_STR);
+                $cStmt->bindValue(2, $queryLimit, PDO::PARAM_INT);
+            } else {
+                $cStmt = $pdo->prepare("SELECT * FROM `customers` ORDER BY `created_at` DESC LIMIT ?");
+                $cStmt->bindValue(1, $queryLimit, PDO::PARAM_INT);
+            }
             $cStmt->execute();
         }
         $rawCustomers = $cStmt->fetchAll();
@@ -1566,8 +1580,14 @@ if ($action === 'get_state' || $action === 'get_all') {
         }
 
         // 5. Queries (Bounded limit for high performance and zero memory bloat)
-        $qStmt = $pdo->prepare("SELECT * FROM `queries` ORDER BY `created_at` DESC LIMIT ?");
-        $qStmt->bindValue(1, $queryLimit, PDO::PARAM_INT);
+        if ($hasAccountFilter) {
+            $qStmt = $pdo->prepare("SELECT * FROM `queries` WHERE `account_id` = ? ORDER BY `created_at` DESC LIMIT ?");
+            $qStmt->bindValue(1, $accountFilter, PDO::PARAM_STR);
+            $qStmt->bindValue(2, $queryLimit, PDO::PARAM_INT);
+        } else {
+            $qStmt = $pdo->prepare("SELECT * FROM `queries` ORDER BY `created_at` DESC LIMIT ?");
+            $qStmt->bindValue(1, $queryLimit, PDO::PARAM_INT);
+        }
         $qStmt->execute();
         $rawQueries = $qStmt->fetchAll();
         $queries = [];
@@ -2251,17 +2271,38 @@ if ($action === 'clear_inbox' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         exit;
     }
 
+    $accountId = trim($postData['account_id'] ?? '');
+    $isDeviceScoped = ($accountId !== '' && strtolower($accountId) !== 'all');
+
     try {
         if ($pdo) {
-            $pdo->exec("DELETE FROM `messages`");
-            $pdo->exec("DELETE FROM `queries`");
-            $pdo->exec("UPDATE `customers` SET `last_message` = NULL, `last_message_at` = NULL, `unread_count` = 0");
-            $pdo->exec("DELETE FROM `customers` WHERE `customer_type` = 'New WhatsApp Customer' OR `tags` LIKE '%Live Inbound%' OR `name` LIKE 'Customer (%'");
+            if ($isDeviceScoped) {
+                $pdo->prepare("DELETE FROM `messages` WHERE `account_id` = ?")->execute([$accountId]);
+                $pdo->prepare("DELETE FROM `queries` WHERE `account_id` = ?")->execute([$accountId]);
+                $pdo->prepare("UPDATE `customers` SET `last_message` = NULL, `last_message_at` = NULL, `unread_count` = 0 WHERE `account_id` = ?")->execute([$accountId]);
+                $pdo->prepare("DELETE FROM `customers` WHERE `account_id` = ? AND (`customer_type` = 'New WhatsApp Customer' OR `tags` LIKE '%Live Inbound%' OR `name` LIKE 'Customer (%')")->execute([$accountId]);
+            } else {
+                $pdo->exec("DELETE FROM `messages`");
+                $pdo->exec("DELETE FROM `queries`");
+                $pdo->exec("UPDATE `customers` SET `last_message` = NULL, `last_message_at` = NULL, `unread_count` = 0");
+                $pdo->exec("DELETE FROM `customers` WHERE `customer_type` = 'New WhatsApp Customer' OR `tags` LIKE '%Live Inbound%' OR `name` LIKE 'Customer (%'");
+            }
         }
         if (file_exists($messagesFile)) {
-            file_put_contents($messagesFile, json_encode([]));
+            if ($isDeviceScoped) {
+                $existingQueue = json_decode(file_get_contents($messagesFile), true) ?: [];
+                $filteredQueue = array_values(array_filter($existingQueue, function($item) use ($accountId) {
+                    return ($item['account_id'] ?? '') !== $accountId;
+                }));
+                file_put_contents($messagesFile, json_encode($filteredQueue));
+            } else {
+                file_put_contents($messagesFile, json_encode([]));
+            }
         }
-        echo json_encode(["status" => "success", "message" => "All inbox chat messages and active inquiries cleared."]);
+        $msg = $isDeviceScoped
+            ? "Inbox chat messages and active inquiries cleared for device {$accountId}."
+            : "All inbox chat messages and active inquiries cleared.";
+        echo json_encode(["status" => "success", "message" => $msg, "account_id" => $accountId ?: 'all']);
         exit;
     } catch (Exception $e) {
         http_response_code(500);
