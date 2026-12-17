@@ -100,7 +100,9 @@ const io = new Server(server, {
         methods: ["GET", "POST"]
     },
     transports: ['websocket', 'polling'],
-    allowEIO3: true
+    allowEIO3: true,
+    pingTimeout: 60000,
+    pingInterval: 25000
 });
 
 // --- Server-Sent Events (SSE) Client Registry & Broadcaster ---
@@ -1815,36 +1817,43 @@ async function initAccountSession(accountId, label = 'WhatsApp Account') {
         // Listen for WhatsApp Message Status / Read Receipts (Sent, Delivered, Read/Blue Ticks)
         sock.ev.on('messages.update', async (updates) => {
             for (const update of updates) {
+                if (!update?.key?.fromMe) continue;
                 const msgId = update?.key?.id;
                 const statusNum = update?.update?.status;
                 if (!msgId || statusNum === undefined || statusNum === null) continue;
 
-                let statusStr = 'sent';
-                if (statusNum === 3) statusStr = 'delivered';
-                else if (statusNum >= 4) statusStr = 'read'; // 4 = READ, 5 = PLAYED
+                let statusUpper = 'SENT';
+                if (statusNum === 3) statusUpper = 'DELIVERED';
+                else if (statusNum === 4) statusUpper = 'READ';
+                else if (statusNum === 5) statusUpper = 'PLAYED';
+                else if (statusNum !== 2) continue;
+
+                try {
+                    const apiUrl = `${PHP_API_BASE}/api.php?action=update_message_status`;
+                    await fetch(apiUrl, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            message_uid: msgId,
+                            status: statusUpper,
+                            account_id: accountId
+                        })
+                    });
+                } catch (_) {}
+
+                io.emit('message_status_update', {
+                    message_uid: msgId,
+                    account_id: accountId,
+                    status: statusUpper
+                });
 
                 io.emit('message:status', {
                     whatsapp_msg_id: msgId,
                     remote_jid: update.key.remoteJid || null,
-                    status: statusStr,
+                    status: statusUpper.toLowerCase(),
                     status_code: statusNum,
                     account_id: accountId
                 });
-
-                // Forward to PHP webhook for DB persistence
-                try {
-                    const webhookUrl = `${PHP_API_BASE}/webhook.php`;
-                    fetch(webhookUrl, {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({
-                            event: 'message_status',
-                            whatsapp_msg_id: msgId,
-                            status: statusStr,
-                            account_id: accountId
-                        })
-                    }).catch(() => {});
-                } catch (_) {}
             }
         });
 

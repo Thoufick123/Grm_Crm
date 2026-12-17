@@ -2311,6 +2311,72 @@ if ($action === 'clear_inbox' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
+if ($action === 'update_message_status' && $_SERVER['REQUEST_METHOD'] === 'POST') {
+    $rawInput = file_get_contents('php://input');
+    $postData = json_decode($rawInput, true) ?: $_POST;
+
+    $messageUid = trim($postData['message_uid'] ?? '');
+    $newStatus = strtoupper(trim($postData['status'] ?? ''));
+    $accountId = trim($postData['account_id'] ?? '');
+
+    $allowedStatuses = ['SENT', 'DELIVERED', 'READ', 'PLAYED'];
+    if ($messageUid === '' || $accountId === '' || !in_array($newStatus, $allowedStatuses, true)) {
+        http_response_code(400);
+        echo json_encode(["status" => "error", "message" => "Invalid message_uid, account_id, or status"]);
+        exit;
+    }
+
+    try {
+        if (!$pdo) {
+            throw new Exception("Database connection unavailable");
+        }
+
+        // Prevent status downgrade (SENT -> DELIVERED -> READ -> PLAYED)
+        $rank = ['SENT' => 1, 'DELIVERED' => 2, 'READ' => 3, 'PLAYED' => 4];
+        $curStmt = $pdo->prepare("SELECT `id`, `message_uid`, `whatsapp_msg_id`, `status` FROM `messages` WHERE (`message_uid` = ? OR `whatsapp_msg_id` = ?) AND `account_id` = ? LIMIT 1");
+        $curStmt->execute([$messageUid, $messageUid, $accountId]);
+        $row = $curStmt->fetch();
+
+        if ($row) {
+            $curStatus = strtoupper(trim($row['status'] ?? 'SENT'));
+            $curRank = $rank[$curStatus] ?? 1;
+            $newRank = $rank[$newStatus] ?? 1;
+            if ($newRank > $curRank) {
+                $upStmt = $pdo->prepare("UPDATE `messages` SET `status` = ? WHERE `id` = ?");
+                $upStmt->execute([$newStatus, $row['id']]);
+
+                // Publish to live_status_updates.json for SSE broadcast
+                $statusQueueFile = __DIR__ . '/live_status_updates.json';
+                $statusQueue = file_exists($statusQueueFile) ? (json_decode(@file_get_contents($statusQueueFile), true) ?: []) : [];
+                $statusQueue[] = [
+                    'message_uid' => $row['message_uid'] ?: $messageUid,
+                    'whatsapp_msg_id' => $row['whatsapp_msg_id'] ?: $messageUid,
+                    'account_id' => $accountId,
+                    'status' => $newStatus,
+                    'timestamp_epoch' => time()
+                ];
+                if (count($statusQueue) > 200) {
+                    $statusQueue = array_slice($statusQueue, -200);
+                }
+                @file_put_contents($statusQueueFile, json_encode($statusQueue), LOCK_EX);
+            }
+        }
+
+        echo json_encode([
+            "status" => "success",
+            "message" => "Message status updated",
+            "message_uid" => $messageUid,
+            "account_id" => $accountId,
+            "message_status" => $newStatus
+        ]);
+        exit;
+    } catch (Exception $e) {
+        http_response_code(500);
+        echo json_encode(["status" => "error", "message" => $e->getMessage()]);
+        exit;
+    }
+}
+
 // =========================================================================
 // 3. WHATSAPP ACCOUNT CONFIGURATION & BRAND BANNER
 // =========================================================================

@@ -350,6 +350,28 @@ while (true) {
         }
     }
 
+    // --- CHECK 6: Message Status / Read Receipt Updates ---
+    $statusQueueFile = __DIR__ . '/live_status_updates.json';
+    if (file_exists($statusQueueFile)) {
+        $sq = json_decode(@file_get_contents($statusQueueFile), true) ?: [];
+        foreach ($sq as $su) {
+            $suEpoch = (int)($su['timestamp_epoch'] ?? 0);
+            if ($suEpoch > $since) {
+                echo "id: {$suEpoch}\n";
+                echo "event: message_status_update\n";
+                echo "data: " . json_encode([
+                    'type' => 'message_status_update',
+                    'data' => [
+                        'message_uid' => $su['message_uid'] ?? '',
+                        'account_id' => $su['account_id'] ?? 'account_1',
+                        'status' => $su['status'] ?? 'SENT'
+                    ]
+                ], JSON_UNESCAPED_UNICODE) . "\n\n";
+                if ($suEpoch > $since) $since = $suEpoch;
+            }
+        }
+    }
+
     // --- EMIT REAL-TIME SSE EVENT WHEN NEW DATA ARRIVES ---
     if (!empty($newMessages) || !empty($assignments) || !empty($incomingCalls) || !empty($updatedCustomers) || !empty($updatedAccounts)) {
         echo "id: {$since}\n";

@@ -3602,6 +3602,57 @@ function initSSEStream() {
       console.log('⚡ [SSE Stream Active]: Real-time event pipeline connected (0% idle CPU, <50ms push)');
     };
 
+    es.addEventListener('message_status_update', function (event) {
+      if (window.CRM_SSE_INSTANCE !== es) return;
+      if (!event || !event.data) return;
+      try {
+        const parsed = JSON.parse(event.data);
+        const d = parsed?.data || parsed;
+        const msgUid = d?.message_uid;
+        const accId = d?.account_id;
+        const rawStatus = d?.status;
+        if (!msgUid || !rawStatus) return;
+
+        const st = String(rawStatus).toUpperCase();
+        if (typeof CRM_STATE !== 'undefined' && CRM_STATE && CRM_STATE.conversations) {
+          Object.values(CRM_STATE.conversations).forEach(list => {
+            if (!Array.isArray(list)) return;
+            list.forEach(m => {
+              if (m && (m.message_uid === msgUid || m.whatsapp_msg_id === msgUid)) {
+                if (!accId || !m.account_id || m.account_id === accId) {
+                  m.status = st;
+                }
+              }
+            });
+          });
+        }
+
+        const safeId = (typeof CSS !== 'undefined' && CSS.escape) ? CSS.escape(msgUid) : msgUid;
+        const wrapper = document.querySelector(`[data-wa-msg-id="${safeId}"]`);
+        if (wrapper) {
+          const domAcc = wrapper.getAttribute('data-wa-account-id');
+          if (!accId || !domAcc || domAcc === accId) {
+            const tickEl = wrapper.querySelector('.wa-tick-icon');
+            if (tickEl) {
+              if (st === 'READ' || st === 'PLAYED') {
+                tickEl.textContent = 'done_all';
+                tickEl.style.color = '#34B7F1';
+                tickEl.title = 'Seen by customer';
+              } else if (st === 'DELIVERED') {
+                tickEl.textContent = 'done_all';
+                tickEl.style.color = '#64748b';
+                tickEl.title = 'Delivered to WhatsApp';
+              } else if (st === 'SENT') {
+                tickEl.textContent = 'done';
+                tickEl.style.color = '#64748b';
+                tickEl.title = 'Sent';
+              }
+            }
+          }
+        }
+      } catch (e) {}
+    });
+
     es.onmessage = function (event) {
       if (window.CRM_SSE_INSTANCE !== es) return;
       if (!event || !event.data) return;
@@ -9655,19 +9706,19 @@ function renderChatMessages() {
                     <span class="text-[9px]">Failed</span>
                   </span>
                 ` : ((msg.status === 'SENDING' || msg.status === 'pending') && (Date.now() - (Number(msg.id) || 0)) < 15000 ? `
-                  <span class="inline-flex items-center text-slate-400 font-bold animate-spin" title="Sending to WhatsApp..." data-wa-msg-id="${msg.whatsapp_msg_id || ''}">
+                  <span class="inline-flex items-center text-slate-400 font-bold animate-spin" title="Sending to WhatsApp..." data-wa-msg-id="${msg.message_uid || msg.whatsapp_msg_id || ''}" data-wa-account-id="${msg.account_id || 'account_1'}">
                     <span class="material-symbols-outlined text-[13px] wa-tick-icon">progress_activity</span>
                   </span>
-                ` : (msg.status === 'read' ? `
-                  <span class="inline-flex items-center" data-wa-msg-id="${msg.whatsapp_msg_id || ''}">
+                ` : (['READ', 'PLAYED'].includes(String(msg.status || '').toUpperCase()) ? `
+                  <span class="inline-flex items-center" data-wa-msg-id="${msg.message_uid || msg.whatsapp_msg_id || ''}" data-wa-account-id="${msg.account_id || 'account_1'}">
                     <span class="material-symbols-outlined text-[14px] font-bold wa-tick-icon" style="color:#34B7F1" title="Seen by customer">done_all</span>
                   </span>
-                ` : (msg.status === 'sent' ? `
-                  <span class="inline-flex items-center" data-wa-msg-id="${msg.whatsapp_msg_id || ''}">
+                ` : (String(msg.status || '').toUpperCase() === 'SENT' ? `
+                  <span class="inline-flex items-center" data-wa-msg-id="${msg.message_uid || msg.whatsapp_msg_id || ''}" data-wa-account-id="${msg.account_id || 'account_1'}">
                     <span class="material-symbols-outlined text-[14px] text-slate-400 font-bold wa-tick-icon" title="Sent">done</span>
                   </span>
                 ` : `
-                  <span class="inline-flex items-center" data-wa-msg-id="${msg.whatsapp_msg_id || ''}">
+                  <span class="inline-flex items-center" data-wa-msg-id="${msg.message_uid || msg.whatsapp_msg_id || ''}" data-wa-account-id="${msg.account_id || 'account_1'}">
                     <span class="material-symbols-outlined text-[14px] text-slate-400 font-bold wa-tick-icon" title="Delivered to WhatsApp">done_all</span>
                   </span>
                 `)))}
@@ -47961,20 +48012,43 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!sock || sock.__grmExtrasBound) return;
     sock.__grmExtrasBound = true;
 
-    sock.on('message:status', (payload) => {
-      if (!payload?.whatsapp_msg_id) return;
-      const tickEl = document.querySelector(`[data-wa-msg-id="${payload.whatsapp_msg_id}"] .wa-tick-icon`);
+    const applyTickUpdate = (msgId, rawStatus) => {
+      if (!msgId || !rawStatus) return;
+      const st = String(rawStatus).toUpperCase();
+      if (typeof CRM_STATE !== 'undefined' && CRM_STATE && CRM_STATE.conversations) {
+        Object.values(CRM_STATE.conversations).forEach(list => {
+          if (!Array.isArray(list)) return;
+          list.forEach(m => {
+            if (m && (m.message_uid === msgId || m.whatsapp_msg_id === msgId || m.id === msgId)) {
+              m.status = st;
+            }
+          });
+        });
+      }
+      const tickEl = document.querySelector(`[data-wa-msg-id="${msgId}"] .wa-tick-icon`);
       if (tickEl) {
-        if (payload.status === 'read') {
+        if (st === 'READ' || st === 'PLAYED') {
           tickEl.textContent = 'done_all';
           tickEl.style.color = '#34B7F1';
           tickEl.title = 'Seen by customer';
-        } else if (payload.status === 'delivered') {
+        } else if (st === 'DELIVERED') {
           tickEl.textContent = 'done_all';
           tickEl.style.color = '#64748b';
-          tickEl.title = 'Delivered';
+          tickEl.title = 'Delivered to WhatsApp';
+        } else if (st === 'SENT') {
+          tickEl.textContent = 'done';
+          tickEl.style.color = '#64748b';
+          tickEl.title = 'Sent';
         }
       }
+    };
+
+    sock.on('message_status_update', (payload) => {
+      applyTickUpdate(payload?.message_uid, payload?.status);
+    });
+
+    sock.on('message:status', (payload) => {
+      applyTickUpdate(payload?.whatsapp_msg_id, payload?.status);
     });
 
     sock.on('message:edited', () => { if (typeof window.fetchState === 'function') window.fetchState(); });
