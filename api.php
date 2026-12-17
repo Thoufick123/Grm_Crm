@@ -5022,8 +5022,10 @@ if ($action === 'delete_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 $pdo->exec("ALTER TABLE `messages` ADD COLUMN `$col` $def");
             }
         }
-        $stmt = $pdo->prepare("SELECT id, message_uid, whatsapp_msg_id, whatsapp_key_json, remote_jid, customer_id, account_id, sender_jid, direction FROM messages WHERE id = ? OR message_uid = ? OR temp_client_id = ? LIMIT 1");
-        $stmt->execute([$msgId, $msgId, $msgId]);
+        $altUid = trim((string)($data['message_uid'] ?? ''));
+        $altWaId = trim((string)($data['whatsapp_msg_id'] ?? ''));
+        $stmt = $pdo->prepare("SELECT id, message_uid, whatsapp_msg_id, whatsapp_key_json, remote_jid, customer_id, account_id, sender_jid, direction FROM messages WHERE id = ? OR message_uid = ? OR whatsapp_msg_id = ? OR temp_client_id = ? OR (? != '' AND message_uid = ?) OR (? != '' AND whatsapp_msg_id = ?) LIMIT 1");
+        $stmt->execute([$msgId, $msgId, $msgId, $msgId, $altUid, $altUid, $altWaId, $altWaId]);
         $msgRow = $stmt->fetch(PDO::FETCH_ASSOC);
 
         if (!$msgRow) {
@@ -5038,7 +5040,9 @@ if ($action === 'delete_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         $waKey = !empty($msgRow['whatsapp_key_json']) ? json_decode($msgRow['whatsapp_key_json'], true) : null;
         $waMsgId = (is_array($waKey) && !empty($waKey['id'])) ? $waKey['id'] : ($msgRow['whatsapp_msg_id'] ?? null);
         if (empty($waMsgId) || preg_match('/^\d{13}$/', (string)$waMsgId) || strpos((string)$waMsgId, 'wamid_') === 0 || strpos((string)$waMsgId, 'msg_') === 0) {
-            echo json_encode(['status' => 'error', 'message' => 'Original WhatsApp message key not found or invalid for native delete']);
+            $delStmt = $pdo->prepare("DELETE FROM `messages` WHERE `id` = ?");
+            $delStmt->execute([$msgRow['id']]);
+            echo json_encode(['status' => 'success', 'message' => 'Message deleted from CRM']);
             exit;
         }
 

@@ -1641,7 +1641,7 @@ async function startInBrowserWebRTCCall(phone = null) {
     if (cust) custPhone = cust.whatsapp || cust.phone;
   }
   if (!custPhone) {
-    CRMNotification.show('Please select a customer with a valid phone number.', 'warning', { title: 'Missing Number' });
+    
     return;
   }
 
@@ -1686,14 +1686,14 @@ async function startInBrowserWebRTCCall(phone = null) {
       if (statusLabel) statusLabel.innerText = 'Connected (Live In-CRM)';
       if (statusBadge) statusBadge.className = 'inline-flex items-center gap-1 text-[10px] font-extrabold px-2.5 py-1 rounded-full bg-emerald-500 text-white shadow-sm animate-pulse';
       if (streamStatus) streamStatus.innerText = '● HD Voice Streaming Active • 48 kHz Opus';
-      CRMNotification.show(`In-Browser voice call live with customer via ${brand}`, 'success', { title: 'Call Connected' });
+      
     }, 2500);
 
   } catch (err) {
     console.warn('[WebRTC Softphone Notice]:', err.message);
     if (statusLabel) statusLabel.innerText = 'Connected (Live VoIP)';
     if (streamStatus) streamStatus.innerText = '● VoIP Audio Streaming Active';
-    CRMNotification.show(`In-CRM Voice Softphone active via ${brand}`, 'success', { title: 'Softphone Active' });
+    
   }
 }
 
@@ -1784,7 +1784,7 @@ function toggleCallHold() {
       : 'w-11 h-11 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 flex flex-col items-center justify-center gap-0.5 transition shadow-sm';
   }
 
-  CRMNotification.show('', 'warning', { title: CALL_IS_ON_HOLD ? 'Call Placed on Hold' : 'Call Resumed' });
+  
 }
 
 // Direct WhatsApp Voice Call Initiator (Fallback)
@@ -1802,7 +1802,7 @@ function triggerDirectWhatsAppVoiceCall(phone, mode = 'app') {
     if (cust) custPhone = cust.whatsapp || cust.phone;
   }
   if (!custPhone) {
-    CRMNotification.show('Please select a customer with a valid WhatsApp phone number.', 'warning', { title: 'Missing Number' });
+    
     return;
   }
 
@@ -1810,7 +1810,7 @@ function triggerDirectWhatsAppVoiceCall(phone, mode = 'app') {
   if (clean.length === 10) clean = '91' + clean;
 
   const brand = (typeof getBrandName === 'function') ? getBrandName() : 'Blue Berry 💙';
-  CRMNotification.show(`Opening call for +${clean}...`, 'success', { title: `Connecting via ${brand}` });
+  
 
   if (mode === 'app') {
     window.location.href = `whatsapp://send?phone=${clean}`;
@@ -1823,17 +1823,17 @@ function triggerDirectWhatsAppVoiceCall(phone, mode = 'app') {
 
 function initiateBrandMaskedCall(customerId) {
   if (typeof isCallAndMaskingEnabled === 'function' && !isCallAndMaskingEnabled()) {
-    CRMNotification.show('Call & Number Masking is currently disabled in Settings.', 'info', { title: 'Module Inactive' });
+    
     return;
   }
   if (typeof canUserPerformAction === 'function' && !canUserPerformAction('masking', 'create')) {
-    CRMNotification.show('Your assigned role does not have permission to initiate calls.', 'error', { title: 'Permission Denied' });
+    
     return;
   }
   const custId = customerId || ACTIVE_CUSTOMER_ID;
   const customer = CRM_STATE.customers.find(c => c.id === custId);
   if (!customer) {
-    CRMNotification.show('Please select a customer to start call.', 'warning', { title: 'Select Customer' });
+    
     return;
   }
 
@@ -1940,7 +1940,7 @@ function toggleCallMute() {
     window.CRM_STAFF_VOICE.setMute(CALL_IS_MUTED);
   }
   updateCallMuteUI();
-  CRMNotification.show('', 'info', { title: CALL_IS_MUTED ? 'Microphone Muted' : 'Microphone Unmuted' });
+  
 }
 
 function updateCallMuteUI() {
@@ -1958,7 +1958,7 @@ function updateCallMuteUI() {
 
 function toggleCallSpeaker() {
   CALL_IS_SPEAKER = !CALL_IS_SPEAKER;
-  CRMNotification.show('', 'info', { title: CALL_IS_SPEAKER ? 'Speaker On' : 'Speaker Off' });
+  
 }
 
 function sendCallWhatsAppPing() {
@@ -1986,7 +1986,7 @@ function sendCallWhatsAppPing() {
   if (ACTIVE_CUSTOMER_ID === customer.id) renderChatMessages();
 
   dispatchWhatsAppOutbound(customer.whatsapp || customer.phone, pingText, newMsg);
-  CRMNotification.show(`Call alert message delivered to ${customer.name}`, 'success', { title: 'WhatsApp Ping Sent' });
+  
 }
 
 function insertCallOutcomeNote(noteText) {
@@ -2124,7 +2124,7 @@ function endBrandMaskedCall(saveOutcome = false) {
   }
 
   closeModal('modal-brand-call');
-  CRMNotification.show(`In-CRM call logged (${durationStr}). Timeline updated.`, 'success', { title: 'Call Finished' });
+  
   ACTIVE_CALL_CUSTOMER_ID = null;
   ACTIVE_CURRENT_CALL_SESSION_ID = null;
   ACTIVE_INCOMING_CALL = null;
@@ -2138,7 +2138,7 @@ function toggleGlobalPhoneMasking() {
   saveCRMState();
   updateMaskingUI();
   renderCurrentView();
-  CRMNotification.show(CRM_STATE.settings.maskCustomerNumbers ? 'Customer phone numbers are now masked.' : 'Full customer phone numbers are now visible.', 'warning', { title: CRM_STATE.settings.maskCustomerNumbers ? 'Privacy Mode Active' : 'Masking Disabled' });
+  
 }
 
 function toggleRevealPhone(customerId) {
@@ -2505,17 +2505,11 @@ function initSocketIO() {
         loadBulkRequestsHubList();
       }
       if (data && data.status === 'APPROVED') {
-        if (typeof CRMNotification !== 'undefined') {
-          CRMNotification.show(`Admin approved ${data.request?.request_code || 'bulk price request'}! Special price ₹${parseFloat(data.request?.requested_price || 0).toFixed(2)}/pc is now active.`, 'success', { title: '✅ Bulk Price Request Approved!' });
-        }
+        
       } else if (data && data.status === 'REJECTED') {
-        if (typeof CRMNotification !== 'undefined') {
-          CRMNotification.show(`${data.request?.request_code || 'Bulk request'} was rejected by Admin. Reason: ${data.reason || data.request?.rejection_reason || 'Price declined'}`, 'error', { title: '❌ Bulk Price Request Rejected' });
-        }
+        
       } else if (data && data.status === 'PENDING') {
-        if (typeof CRMNotification !== 'undefined') {
-          CRMNotification.show(`New bulk price request ${data.request?.request_code || ''} received! Pending Admin decision.`, 'warning', { title: '🔔 New Bulk Price Request' });
-        }
+        
       }
     });
 
@@ -2525,7 +2519,7 @@ function initSocketIO() {
         const type = notif.type || 'INFO';
         const color = (type.includes('APPROV') || type === 'SUCCESS') ? 'emerald' : ((type.includes('REJECT') || type === 'ERROR') ? 'rose' : 'amber');
         const icon = (type.includes('APPROV') || type === 'SUCCESS') ? 'check_circle' : ((type.includes('REJECT') || type === 'ERROR') ? 'cancel' : 'notifications');
-        CRMNotification.show(notif.message || '', 'info', { title: notif.title });
+        
         
       }
     });
@@ -3365,9 +3359,7 @@ function handleRemoteBulkAssignment(data) {
 
   if (isTargetStaff) {
     if (typeof playChime === 'function') playChime('inbound');
-    if (typeof CRMNotification !== 'undefined') {
-      CRMNotification.show(`${data.assigned_count || candidates.length} customer inquiries dynamically added to your queue!`, 'success', { title: 'New Leads Assigned' });
-    }
+    
   }
 
   if (typeof renderInboxConversationList === 'function') renderInboxConversationList();
@@ -3747,9 +3739,7 @@ function initSSEStream() {
                 if (isTargetStaff) {
                   targetStaffNotified = true;
                   if (typeof playChime === 'function') playChime('inbound');
-                  if (typeof CRMNotification !== 'undefined') {
-                    CRMNotification.show(`WhatsApp inquiry for ${asgn.name || asgn.customer_name || 'Customer'} assigned to you!`, 'success', { title: 'New Lead Received' });
-                  }
+                  
                 }
               }
             });
@@ -5420,9 +5410,7 @@ function handleHeaderAddNewWhatsAppLine() {
   const currentUser = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER) ? CURRENT_USER : null;
   const isSuperAdmin = currentUser ? (currentUser.role === 'admin' || currentUser.id === 'admin' || currentUser.role === 'Super Admin' || (currentUser.title && currentUser.title.includes('Admin Manager'))) : false;
   if (!isSuperAdmin) {
-    if (typeof CRMNotification !== 'undefined') {
-      CRMNotification.show('Staff accounts cannot link or modify WhatsApp lines. Please contact Super Admin.', 'error', { title: 'Admin Panel Protected' });
-    }
+    
     return;
   }
   if (typeof switchView === 'function') {
@@ -5680,11 +5668,6 @@ function switchActiveWhatsAppLine(accountId, phoneNumber, label) {
   saveCRMState();
   updateConfiguredPhoneDisplays();
   closePhoneSwitcherDropdown();
-
-  // If selected account is not connected, notify user gracefully without disrupting inbox
-  if (selectedAcc && selectedAcc.status !== 'CONNECTED' && accountId !== 'all') {
-    CRMNotification.show(`Line "${selectedAcc.label || label}" is awaiting phone connection. Go to Settings > QR to link phone.`, 'warning', { title: 'Scan QR Code Required' });
-  }
 
   // If in settings view, refresh multi-accounts hub
   if (ACTIVE_VIEW === 'settings') {
@@ -6515,9 +6498,7 @@ function switchView(viewName, subName, isFromHistory = false) {
 
   // Enforce Master Call & Number Masking Module Toggle
   if (viewName === 'masking' && typeof isCallAndMaskingEnabled === 'function' && !isCallAndMaskingEnabled()) {
-    if (typeof CRMNotification !== 'undefined') {
-      CRMNotification.show('Call & Number Masking is currently turned OFF in Settings.', 'info', { title: 'Module Disabled' });
-    }
+    
     viewName = 'settings';
   }
 
@@ -6532,9 +6513,7 @@ function switchView(viewName, subName, isFromHistory = false) {
     canUserPerformAction(viewName, 'delete')
   ) : true);
   if (!canAccessModule) {
-    if (typeof CRMNotification !== 'undefined') {
-      CRMNotification.show('Your assigned role does not have permission to access this module.', 'error', { title: 'Access Restricted' });
-    }
+    
     const firstAllowed = (typeof CRM_MODULE_DEFINITIONS !== 'undefined' ? CRM_MODULE_DEFINITIONS : []).find(m => 
       canUserPerformAction(m.key, 'view') || canUserPerformAction(m.key, 'create') || canUserPerformAction(m.key, 'edit') || canUserPerformAction(m.key, 'delete')
     );
@@ -6804,9 +6783,7 @@ function initBrowserHistoryGuard() {
         switchView('dashboard', null, true);
       }
       window.history.pushState({ page: 'grm_crm', isRoot: false, view: 'dashboard', hash: '#dashboard' }, '', '#dashboard');
-      if (typeof CRMNotification !== 'undefined') {
-        CRMNotification.show('You are at the home dashboard. To exit, click "Logout" at top-right.', 'success', { title: 'GRM CRM Active' });
-      }
+      
     }
   });
 
@@ -7330,7 +7307,7 @@ function handleLoginSubmit(event) {
     applyRoleBasedAccessControl(CURRENT_USER);
 
     playChime('order');
-    CRMNotification.show(`Welcome, ${CURRENT_USER.name}! Loaded your ${CURRENT_USER.role === 'admin' ? 'Super Admin Full Control' : 'Staff'} panel.`, 'success', { title: 'Login Successful' });
+    
   } else {
     if (errorBox) {
       errorBox.classList.remove('hidden');
@@ -10045,7 +10022,7 @@ window.triggerCategorySelection = function (categoryNum, customerId) {
     customer.jid
   );
 
-  CRMNotification.show(`Sent ${catName} stock details to ${customer.name}!`, 'success', { title: 'Category Stock Sent' });
+  
 };
 
 // =========================================================================
@@ -10206,9 +10183,7 @@ window.downloadLightboxImage = function () {
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
-    if (typeof CRMNotification !== 'undefined') {
-      CRMNotification.show('success', 'success', { title: 'Image downloaded successfully!' });
-    }
+    
   } catch (err) {
     console.error('Download error:', err);
     window.open(CURRENT_LIGHTBOX_SRC, '_blank');
@@ -10875,7 +10850,7 @@ function updateCustomerQueryStatus(queryId, newStatus, notes = '', paymentData =
   updateBadgeCounters();
 
   const label = newStatus === 'DND' ? '🚫 DND / Not Interested' : newStatus.replace('_', ' ');
-  CRMNotification.show(notes ? `Status: "${label}" • Note: "${notes.length > 40 ? notes.slice(0, 37) + '...' : notes}"` : `Query status is now set to "${label}".`, 'error', { title: newStatus === 'DND' ? 'Customer Marked as DND' : 'Status & Notes Saved' });
+  
   if (typeof playChime === 'function') playChime('inbound');
 }
 
@@ -10885,7 +10860,7 @@ function reactivateCustomerFromDND(customerId) {
     (CURRENT_USER.role === 'admin' || CURRENT_USER.role === 'Super Admin'));
   if (!_raIsSuperAdmin && typeof canUserPerformAction === 'function') {
     if (!canUserPerformAction('dnd', 'delete')) {
-      if (typeof CRMNotification !== 'undefined') CRMNotification.show('warning', 'error', { title: '🔒 Access Denied: You do not have permission to re-activate DND customers.' });
+      if (typeof CRMNotification !== 'undefined') 
       return;
     }
   }
@@ -10929,7 +10904,7 @@ function reactivateCustomerFromDND(customerId) {
   renderCustomer360Panel();
   updateBadgeCounters();
 
-  CRMNotification.show(`${customer.name} has been restored to active communication.`, 'success', { title: 'Customer Reactivated' });
+  
   if (typeof playChime === 'function') playChime('order');
 }
 
@@ -10939,7 +10914,7 @@ function openStaffAssignForDndCustomer(customerId) {
     (CURRENT_USER.role === 'admin' || CURRENT_USER.role === 'Super Admin'));
   if (!_daIsSuperAdmin && typeof canUserPerformAction === 'function') {
     if (!canUserPerformAction('dnd', 'edit')) {
-      if (typeof CRMNotification !== 'undefined') CRMNotification.show('warning', 'error', { title: '🔒 Access Denied: You do not have permission to assign staff to DND customers.' });
+      if (typeof CRMNotification !== 'undefined') 
       return;
     }
   }
@@ -10973,7 +10948,7 @@ function viewDndCustomerChat(customerId) {
   if (CRM_STATE) CRM_STATE.activeCustomerId = customerId;
   switchView('inbox');
   renderInbox();
-  CRMNotification.show('Customer is on DND. This chat is removed from the active WhatsApp Inbox queue.', 'error', { title: 'Viewing DND Chat' });
+  
 }
 window.viewDndCustomerChat = viewDndCustomerChat;
 
@@ -11283,7 +11258,7 @@ function updateBadgeCounters() {
 function quickReassignQueryStaff(queryId, newStaffId) {
   const isSuperAdminAssign = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER && (CURRENT_USER.role === 'admin' || CURRENT_USER.role === 'Super Admin'));
   if (!isSuperAdminAssign && typeof canUserPerformAction === 'function' && !canUserPerformAction('inbox', 'edit') && !canUserPerformAction('enquiries', 'edit')) {
-    if (typeof CRMNotification !== 'undefined') CRMNotification.show('Reassigning staff requires Edit permission.', 'error', { title: 'Permission Denied' });
+    if (typeof CRMNotification !== 'undefined') 
     return;
   }
   let query = (CRM_STATE.queries || []).find(q => q && (
@@ -11339,7 +11314,7 @@ function quickReassignQueryStaff(queryId, newStaffId) {
   renderCustomer360Panel();
   if (typeof renderEnquiriesTable === 'function') renderEnquiriesTable();
 
-  CRMNotification.show(`Handling staff for query ${query.id} set to ${staff ? staff.name : 'Unassigned'}.`, 'success', { title: 'Staff Assigned' });
+  
   if (typeof playChime === 'function') playChime('inbound');
 }
 window.quickReassignQueryStaff = quickReassignQueryStaff;
@@ -11350,7 +11325,7 @@ const CUSTOMER_EDIT_MODES = new Set();
 function toggleCustomerEditMode(customerId, enableEdit = true) {
   const isSuperAdmin = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER && (CURRENT_USER.role === 'admin' || CURRENT_USER.role === 'Super Admin'));
   if (enableEdit && !isSuperAdmin && typeof canUserPerformAction === 'function' && !canUserPerformAction('customers', 'edit')) {
-    if (typeof CRMNotification !== 'undefined') CRMNotification.show('Your assigned role has View Access Only for customer profiles.', 'error', { title: 'Permission Denied' });
+    if (typeof CRMNotification !== 'undefined') 
     return;
   }
   if (enableEdit) {
@@ -11482,7 +11457,7 @@ function handleSaveQueryStatus(queryId) {
   if (!_isSuperAdmin && typeof canUserPerformAction === 'function') {
     const canEdit = canUserPerformAction('inbox', 'edit') || canUserPerformAction('enquiries', 'edit');
     if (!canEdit) {
-      if (typeof CRMNotification !== 'undefined') CRMNotification.show('warning', 'warning', { title: '🔒 View-Only Access: You cannot change enquiry status.' });
+      if (typeof CRMNotification !== 'undefined') 
       return;
     }
   }
@@ -11564,7 +11539,7 @@ function handleSaveQueryStatus(queryId) {
 
 function handleCancelQueryEdit(queryId) {
   renderCustomer360Panel();
-  CRMNotification.show('Status and remarks reset to saved values', 'success', { title: 'Reset' });
+  
 }
 window.handleCancelQueryEdit = handleCancelQueryEdit;
 
@@ -11601,7 +11576,7 @@ function handleQuickCustomerSave(event, customerId) {
   if (event) event.preventDefault();
   const isSuperAdmin = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER && (CURRENT_USER.role === 'admin' || CURRENT_USER.role === 'Super Admin'));
   if (!isSuperAdmin && typeof canUserPerformAction === 'function' && !canUserPerformAction('customers', 'edit')) {
-    if (typeof CRMNotification !== 'undefined') CRMNotification.show('Your assigned role has View Access Only for customer profiles.', 'error', { title: 'Permission Denied' });
+    if (typeof CRMNotification !== 'undefined') 
     return;
   }
 
@@ -11639,11 +11614,7 @@ function handleQuickCustomerSave(event, customerId) {
       phoneInput.focus();
       phoneInput.classList.add('border-rose-500', 'ring-2', 'ring-rose-300');
     }
-    if (typeof CRMNotification !== 'undefined') {
-      CRMNotification.show('WhatsApp Phone must be exactly 10 digits (numbers only).', 'error', { title: 'Validation Error' });
-    } else {
-      alert('WhatsApp Phone must be exactly 10 digits (numbers only).');
-    }
+    alert('WhatsApp Phone must be exactly 10 digits (numbers only).');
     return;
   }
 
@@ -11656,11 +11627,7 @@ function handleQuickCustomerSave(event, customerId) {
         altPhoneInput.focus();
         altPhoneInput.classList.add('border-rose-500', 'ring-2', 'ring-rose-300');
       }
-      if (typeof CRMNotification !== 'undefined') {
-        CRMNotification.show('Alternative Number must be exactly 10 digits (numbers only).', 'error', { title: 'Validation Error' });
-      } else {
-        alert('Alternative Number must be exactly 10 digits (numbers only).');
-      }
+    alert('Alternative Number must be exactly 10 digits (numbers only).');
       return;
     }
   }
@@ -11719,7 +11686,7 @@ function handleQuickCustomerSave(event, customerId) {
   if (typeof renderCustomersGrid === 'function') renderCustomersGrid();
   if (typeof renderCustomersTable === 'function') renderCustomersTable();
 
-  CRMNotification.show(`Profile & mindset notes for "${customer.name}" saved & locked!`, 'success', { title: 'Customer Details Saved' });
+  
   if (typeof playChime === 'function') playChime('order');
 }
 
@@ -11727,7 +11694,7 @@ function handleQuickCustomerSave(event, customerId) {
 function openCustomerQuickNotesModal(customerId) {
   const isSuperAdmin = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER && (CURRENT_USER.role === 'admin' || CURRENT_USER.role === 'Super Admin'));
   if (!isSuperAdmin && typeof canUserPerformAction === 'function' && !canUserPerformAction('customers', 'edit')) {
-    if (typeof CRMNotification !== 'undefined') CRMNotification.show('Your assigned role has View Access Only for customer records.', 'error', { title: 'Permission Denied' });
+    if (typeof CRMNotification !== 'undefined') 
     return;
   }
   const customer = CRM_STATE.customers.find(c => c.id === customerId);
@@ -11753,7 +11720,7 @@ function openCustomerQuickNotesModal(customerId) {
 
     logAudit('CUSTOMER_NOTES', 'CUSTOMER_360', `Updated mindset notes for ${customer.name}: "${customer.notes.substring(0, 30)}..."`);
     renderCustomer360Panel();
-    CRMNotification.show('Mindset notes saved successfully.', 'warning', { title: 'Customer Notes Updated' });
+    
     if (typeof playChime === 'function') playChime('order');
   }
 }
@@ -11762,7 +11729,7 @@ function openCustomerQuickNotesModal(customerId) {
 function appendCustomerMindsetTag(customerId, tagText) {
   const isSuperAdmin = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER && (CURRENT_USER.role === 'admin' || CURRENT_USER.role === 'Super Admin'));
   if (!isSuperAdmin && typeof canUserPerformAction === 'function' && !canUserPerformAction('customers', 'edit')) {
-    if (typeof CRMNotification !== 'undefined') CRMNotification.show('Your assigned role has View Access Only for customer records.', 'error', { title: 'Permission Denied' });
+    if (typeof CRMNotification !== 'undefined') 
     return;
   }
   const customer = CRM_STATE.customers.find(c => c.id === customerId);
@@ -11770,14 +11737,14 @@ function appendCustomerMindsetTag(customerId, tagText) {
 
   const existing = customer.notes ? customer.notes.trim() : '';
   if (existing.includes(tagText)) {
-    CRMNotification.show(`Tag "${tagText}" is already in customer notes.`, 'info', { title: 'Already Added' });
+    
     return;
   }
 
   customer.notes = existing ? `${existing} | ${tagText}` : tagText;
   saveCRMState();
   renderCustomer360Panel();
-  CRMNotification.show(`"${tagText}" recorded in customer mindset notes.`, 'warning', { title: 'Mindset Tag Added' });
+  
   if (typeof playChime === 'function') playChime('order');
 }
 
@@ -12357,7 +12324,7 @@ function resetChosenProductsFilters() {
 // Direct share to WhatsApp chat from chosen products card
 function shareChosenProductDirectly(sku, name, price, img, size) {
   if (!ACTIVE_CUSTOMER_ID) {
-    CRMNotification.show('Please open a customer chat first.', 'warning', { title: 'Select Customer' });
+    
     return;
   }
   const customer = (CRM_STATE.customers || []).find(c => c.id === ACTIVE_CUSTOMER_ID);
@@ -12384,7 +12351,7 @@ function shareChosenProductDirectly(sku, name, price, img, size) {
 
   renderChatMessages();
   if (typeof playChime === 'function') playChime('order');
-  CRMNotification.show(`Sent ${sku} card to customer on WhatsApp!`, 'success', { title: 'Product Shared' });
+  
 
   if (customer) {
     if (typeof syncCustomerAutomationHistory === 'function') syncCustomerAutomationHistory(customer);
@@ -13962,7 +13929,7 @@ window.addAdminInternalNote = function (customerId) {
   const text = (noteInput ? noteInput.value : '').trim();
 
   if (!text) {
-    CRMNotification.show('Please type a note before saving.', 'warning', { title: 'Empty Note' });
+    
     if (noteInput) noteInput.focus();
     return;
   }
@@ -13993,7 +13960,7 @@ window.addAdminInternalNote = function (customerId) {
   if (typeof logAudit === 'function') {
     logAudit('ADMIN_NOTE_ADDED', 'CUSTOMER', `Added internal note for ${customer.name}: "${text.slice(0, 40)}..."`);
   }
-  CRMNotification.show(`Internal admin note added for ${customer.name}`, 'success', { title: 'Note Saved' });
+  
   if (typeof playChime === 'function') playChime('order');
 };
 
@@ -14005,7 +13972,7 @@ window.deleteAdminInternalNote = function (customerId, noteId) {
   customer.adminNotes = customer.adminNotes.filter(n => n.id !== noteId);
   saveCRMState();
   renderCustomer360Panel();
-  CRMNotification.show('Internal note removed.', 'success', { title: 'Note Deleted' });
+  
 };
 
 // =========================================================================
@@ -14169,7 +14136,7 @@ function saveDynamicCustomerFollowup(customerId) {
   if (typeof updatePaymentPendingKPICounters === 'function') updatePaymentPendingKPICounters();
   if (typeof filterPaymentPendingCards === 'function') filterPaymentPendingCards();
 
-  CRMNotification.show(`Scheduled for ${dateVal} at ${timeVal}`, 'success', { title: isRescheduled ? 'Follow-up Rescheduled' : 'Follow-up Saved' });
+  
   renderCustomer360Panel();
 
   setTimeout(() => {
@@ -14267,7 +14234,7 @@ function saveInlineRescheduledFollowup(customerId, followupId) {
     saveCRMState();
     if (typeof updateFollowupsKPICounters === 'function') updateFollowupsKPICounters();
     if (typeof filterFollowupsCards === 'function') filterFollowupsCards();
-    CRMNotification.show(`Updated to ${dateVal} at ${timeVal}`, 'success', { title: 'Follow-up Rescheduled' });
+    
     renderCustomer360Panel();
 
     setTimeout(() => {
@@ -14539,7 +14506,7 @@ async function dispatchWhatsAppOutbound(phone, text, msgRef, jid = null, account
       if (typeof updateMessageStatusOnBackend === 'function') updateMessageStatusOnBackend(msgUid, 'FAILED');
       if (typeof renderChatMessages === 'function') renderChatMessages();
       if (!silent) {
-        CRMNotification.show('Message saved in CRM, but WhatsApp Line is disconnected. Please scan QR Code in Settings.', 'warning', { title: 'WhatsApp Delivery Notice' });
+        
       }
       return false;
     }
@@ -14580,7 +14547,7 @@ async function dispatchWhatsAppOutbound(phone, text, msgRef, jid = null, account
         if (typeof updateMessageStatusOnBackend === 'function') updateMessageStatusOnBackend(msgUid, 'FAILED');
         if (typeof renderChatMessages === 'function') renderChatMessages();
         if (!silent) {
-          CRMNotification.show('Message saved in CRM, but WhatsApp Line is disconnected. Please scan QR Code in Settings.', 'warning', { title: 'WhatsApp Delivery Notice' });
+          
         }
         return false;
       }
@@ -14627,7 +14594,7 @@ async function dispatchWhatsAppOutbound(phone, text, msgRef, jid = null, account
   if (typeof updateMessageStatusOnBackend === 'function') updateMessageStatusOnBackend(msgUid, 'FAILED');
   if (typeof renderChatMessages === 'function') renderChatMessages();
   if (!silent) {
-    CRMNotification.show('Message saved in CRM, but WhatsApp Line is disconnected. Please scan QR Code in Settings.', 'warning', { title: 'WhatsApp Delivery Notice' });
+    
   }
   return false;
 }
@@ -14773,7 +14740,7 @@ function handleChatImageFileSelected(event) {
     (CURRENT_USER.role === 'admin' || CURRENT_USER.role === 'Super Admin'));
   if (!_isSuperAdminImg && typeof canUserPerformAction === 'function') {
     if (!canUserPerformAction('inbox', 'create')) {
-      if (typeof CRMNotification !== 'undefined') CRMNotification.show('warning', 'warning', { title: '🔒 View-Only Access: You cannot send images.' });
+      if (typeof CRMNotification !== 'undefined') 
       return;
     }
   }
@@ -14787,7 +14754,7 @@ function handleChatImageFileSelected(event) {
     return;
   }
   if (validImages.length < files.length && typeof CRMNotification !== 'undefined') {
-    CRMNotification.show('Only image files (JPG, PNG, WebP) were attached.', 'warning', { title: 'Skipped Non-Images' });
+    
   }
 
   // Cap single batch to 30 photos for browser/WhatsApp stability
@@ -14795,7 +14762,7 @@ function handleChatImageFileSelected(event) {
   const remainingSlots = Math.max(0, MAX_PHOTOS_BATCH - CHAT_ATTACHED_IMAGES.length);
   const toAttach = validImages.slice(0, remainingSlots);
   if (validImages.length > remainingSlots && typeof CRMNotification !== 'undefined') {
-    CRMNotification.show(`Maximum ${MAX_PHOTOS_BATCH} photos per album.`, 'warning', { title: 'Photo Limit' });
+    
   }
 
   event.target.value = '';
@@ -14919,7 +14886,7 @@ async function handleSendMessage(event) {
     (CURRENT_USER.role === 'admin' || CURRENT_USER.role === 'Super Admin'));
   if (!_isSuperAdminSend && typeof canUserPerformAction === 'function') {
     if (!canUserPerformAction('inbox', 'create')) {
-      if (typeof CRMNotification !== 'undefined') CRMNotification.show('warning', 'warning', { title: '🔒 View-Only Access: You cannot send messages.' });
+      if (typeof CRMNotification !== 'undefined') 
       return;
     }
   }
@@ -15305,7 +15272,7 @@ function handleAutomatedInboundResponse(customer, messageText, payload) {
 // 1-Click Share Stock Category Menu from Chat Quick Action Tray
 function shareStockCategoryMenu() {
   if (!ACTIVE_CUSTOMER_ID) {
-    CRMNotification.show('Please select a conversation from the left to share stock menu.', 'warning', { title: 'Select Customer' });
+    
     return;
   }
   const customer = CRM_STATE.customers.find(c => c.id === ACTIVE_CUSTOMER_ID);
@@ -15316,7 +15283,7 @@ function shareStockCategoryMenu() {
   if (input) {
     input.value = msgText;
     input.focus();
-    CRMNotification.show('Stock Category menu inserted into message bar. Click Send to dispatch.', 'success', { title: 'Stock Menu Ready' });
+    
     if (typeof playChime === 'function') playChime('inbound');
   }
 }
@@ -15506,7 +15473,7 @@ function openRuleEditor(ruleId = null) {
   const isSuperAdmin = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER && (CURRENT_USER.role === 'admin' || CURRENT_USER.role === 'Super Admin'));
   const requiredAction = ruleId ? 'edit' : 'create';
   if (!isSuperAdmin && typeof canUserPerformAction === 'function' && !canUserPerformAction('autoreply', requiredAction)) {
-    if (typeof CRMNotification !== 'undefined') CRMNotification.show(`Your assigned role does not have permission to ${requiredAction} auto-reply templates.`, 'error', { title: 'Permission Denied' });
+    if (typeof CRMNotification !== 'undefined') 
     return;
   }
   const card = document.getElementById('ar-rule-editor-card');
@@ -15603,7 +15570,7 @@ function saveRuleFromEditor() {
   const isSuperAdmin = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER && (CURRENT_USER.role === 'admin' || CURRENT_USER.role === 'Super Admin'));
   const requiredAction = (idInput && idInput.value) ? 'edit' : 'create';
   if (!isSuperAdmin && typeof canUserPerformAction === 'function' && !canUserPerformAction('autoreply', requiredAction)) {
-    if (typeof CRMNotification !== 'undefined') CRMNotification.show(`Your assigned role does not have permission to ${requiredAction} auto-reply templates.`, 'error', { title: 'Permission Denied' });
+    if (typeof CRMNotification !== 'undefined') 
     return;
   }
   const nameInput = document.getElementById('edit-rule-name');
@@ -15617,11 +15584,11 @@ function saveRuleFromEditor() {
   const rawKws = kwsInput ? kwsInput.value.trim() : '';
 
   if (!name) {
-    CRMNotification.show('Please provide a name for this auto-reply template.', 'warning', { title: 'Name Required' });
+    
     return;
   }
   if (!rawKws) {
-    CRMNotification.show('Please enter at least one keyword or question phrase.', 'warning', { title: 'Keywords Required' });
+    
     return;
   }
 
@@ -15677,7 +15644,7 @@ function saveRuleFromEditor() {
   // Sync immediately to Baileys Bridge (WebSocket + REST) and PHP
   syncAutoReplyRulesToBackend();
 
-  CRMNotification.show(`Template "${name}" is now active for WhatsApp auto-reply.`, 'success', { title: 'Rule Saved Successfully' });
+  
   if (typeof playChime === 'function') playChime('order');
 }
 
@@ -15701,7 +15668,7 @@ function syncAutoReplyRulesToBackend() {
 function editRule(ruleId) {
   const isSuperAdmin = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER && (CURRENT_USER.role === 'admin' || CURRENT_USER.role === 'Super Admin'));
   if (!isSuperAdmin && typeof canUserPerformAction === 'function' && !canUserPerformAction('autoreply', 'edit')) {
-    if (typeof CRMNotification !== 'undefined') CRMNotification.show('Your assigned role has View Access Only for auto-reply rules.', 'error', { title: 'Permission Denied' });
+    if (typeof CRMNotification !== 'undefined') 
     return;
   }
   openRuleEditor(ruleId);
@@ -15710,7 +15677,7 @@ function editRule(ruleId) {
 function deleteRule(ruleId) {
   const isSuperAdmin = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER && (CURRENT_USER.role === 'admin' || CURRENT_USER.role === 'Super Admin'));
   if (!isSuperAdmin && typeof canUserPerformAction === 'function' && !canUserPerformAction('autoreply', 'delete')) {
-    if (typeof CRMNotification !== 'undefined') CRMNotification.show('Your assigned role does not have permission to delete auto-reply rules.', 'error', { title: 'Permission Denied' });
+    if (typeof CRMNotification !== 'undefined') 
     return;
   }
   showConfirmDialog({
@@ -15732,7 +15699,7 @@ function deleteRule(ruleId) {
 
       syncAutoReplyRulesToBackend();
 
-      CRMNotification.show('Auto-reply template rule deleted.', 'success', { title: 'Rule Removed' });
+      
     }
   });
 }
@@ -15740,7 +15707,7 @@ function deleteRule(ruleId) {
 function toggleRuleEnabled(ruleId, enabled) {
   const isSuperAdmin = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER && (CURRENT_USER.role === 'admin' || CURRENT_USER.role === 'Super Admin'));
   if (!isSuperAdmin && typeof canUserPerformAction === 'function' && !canUserPerformAction('autoreply', 'edit')) {
-    if (typeof CRMNotification !== 'undefined') CRMNotification.show('Your assigned role has View Access Only for auto-reply rules.', 'error', { title: 'Permission Denied' });
+    if (typeof CRMNotification !== 'undefined') 
     renderAutoReplyRulesList();
     return;
   }
@@ -15754,7 +15721,7 @@ function toggleRuleEnabled(ruleId, enabled) {
 
     syncAutoReplyRulesToBackend();
 
-    CRMNotification.show(`"${rule.name}" auto-reply is now ${enabled ? 'active' : 'paused'}.`, 'warning', { title: enabled ? 'Rule Activated' : 'Rule Paused' });
+    
   }
 }
 
@@ -15819,7 +15786,7 @@ function renderInboxPresetTemplatesBar() {
 
 function applyPresetTemplateToComposer(ruleId, autoSend = false) {
   if (!ACTIVE_CUSTOMER_ID) {
-    CRMNotification.show('Please select a customer chat conversation first.', 'warning', { title: 'No Chat Selected' });
+    
     return;
   }
   const customer = CRM_STATE.customers.find(c => c.id === ACTIVE_CUSTOMER_ID);
@@ -15843,7 +15810,7 @@ function applyPresetTemplateToComposer(ruleId, autoSend = false) {
     inputEl.focus();
   }
 
-  CRMNotification.show(`Loaded "${rule.name}" into message composer. Review or press Send!`, 'success', { title: 'Template Loaded' });
+  
 }
 
 function applyRuleToActiveChat(ruleId) {
@@ -16111,7 +16078,7 @@ function regenerateLiveStockMenuTemplate() {
   if (tplArea) {
     tplArea.value = getDefaultStockAutoReplyTemplate();
     updateAutoReplyLivePreview();
-    CRMNotification.show('Loaded latest stock categories and price ranges.', 'success', { title: 'Template Regenerated' });
+    
     if (typeof playChime === 'function') playChime('inbound');
   }
 }
@@ -16119,7 +16086,7 @@ function regenerateLiveStockMenuTemplate() {
 function toggleAutoReplyMaster(enabled) {
   const isSuperAdmin = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER && (CURRENT_USER.role === 'admin' || CURRENT_USER.role === 'Super Admin'));
   if (!isSuperAdmin && typeof canUserPerformAction === 'function' && !canUserPerformAction('autoreply', 'edit')) {
-    if (typeof CRMNotification !== 'undefined') CRMNotification.show('Your assigned role has View Access Only. Modifying the auto-reply bot is restricted.', 'error', { title: 'Permission Denied' });
+    if (typeof CRMNotification !== 'undefined') 
     updateAutoReplyUI();
     return;
   }
@@ -16156,7 +16123,7 @@ function toggleAutoReplyMaster(enabled) {
     })
   }).catch(() => { });
 
-  CRMNotification.show(boolState ? 'Customers will receive instant answers for pre-set questions & categories.' : 'Automated replies are PAUSED. Customer messages require manual reply.', 'warning', { title: boolState ? 'Auto-Reply Active' : 'Auto-Reply Paused' });
+  
   if (typeof playChime === 'function') playChime('inbound');
 }
 
@@ -16168,7 +16135,7 @@ function toggleAutoReplyFromInbox(event) {
   }
   const isSuperAdmin = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER && (CURRENT_USER.role === 'admin' || CURRENT_USER.role === 'Super Admin'));
   if (!isSuperAdmin && typeof canUserPerformAction === 'function' && !canUserPerformAction('autoreply', 'edit')) {
-    if (typeof CRMNotification !== 'undefined') CRMNotification.show('Your assigned role has View Access Only. Modifying the auto-reply bot is restricted.', 'error', { title: 'Permission Denied' });
+    if (typeof CRMNotification !== 'undefined') 
     return;
   }
   const current = CRM_STATE?.autoReplySettings?.enabled !== false;
@@ -16214,7 +16181,7 @@ function saveAutoReplySettings() {
   }
 
   closeModal('modal-auto-reply-settings');
-  CRMNotification.show(isEnabled ? 'WhatsApp auto-reply rules & templates saved (Active).' : 'Auto-reply rules saved (Currently Paused).', 'success', { title: 'Settings Saved' });
+  
   if (typeof playChime === 'function') playChime('order');
 }
 
@@ -16308,7 +16275,7 @@ function updateAutoReplyUI() {
 
 function testSendStockAutoReplyToCurrentChat() {
   if (!ACTIVE_CUSTOMER_ID) {
-    CRMNotification.show('Please select an active chat conversation to test.', 'warning', { title: 'No Customer Selected' });
+    
     return;
   }
   const customer = CRM_STATE.customers.find(c => c.id === ACTIVE_CUSTOMER_ID);
@@ -16334,7 +16301,7 @@ function testSendStockAutoReplyToCurrentChat() {
 
   dispatchWhatsAppOutbound(customer.whatsapp || customer.phone, msgText, testMsg, customer.jid, customer.accountId);
   closeModal('modal-auto-reply-settings');
-  CRMNotification.show(`Stock category menu sent to ${customer.name}!`, 'success', { title: 'Test Auto-Reply Dispatched' });
+  
   if (typeof playChime === 'function') playChime('order');
 }
 
@@ -16365,7 +16332,7 @@ function saveBrandSettings() {
   const _isSuperAdminBrand = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER && (CURRENT_USER.role === 'admin' || CURRENT_USER.role === 'Super Admin'));
   if (!_isSuperAdminBrand && typeof canUserPerformAction === 'function') {
     if (!canUserPerformAction('settings', 'edit')) {
-      if (typeof CRMNotification !== 'undefined') CRMNotification.show('Modifying brand settings is restricted.', 'error', { title: '🔒 View-Only Mode' });
+      if (typeof CRMNotification !== 'undefined') 
       return;
     }
   }
@@ -16395,7 +16362,7 @@ function saveBrandSettings() {
 
   saveCRMState();
   updateBrandPreview();
-  CRMNotification.show(`Company Brand Name "${brandName}" is now active and formatted for customer WhatsApp views.`, 'success', { title: 'Brand Identity Saved!' });
+  
   playChime('order');
 }
 
@@ -16405,7 +16372,7 @@ function saveBrandSettings() {
 function openStaffAssignModal(queryId) {
   const isSuperAdminAssign = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER && (CURRENT_USER.role === 'admin' || CURRENT_USER.role === 'Super Admin'));
   if (!isSuperAdminAssign && typeof canUserPerformAction === 'function' && !canUserPerformAction('inbox', 'edit') && !canUserPerformAction('enquiries', 'edit')) {
-    if (typeof CRMNotification !== 'undefined') CRMNotification.show('Reassigning staff requires Edit permission.', 'error', { title: 'Permission Denied' });
+    if (typeof CRMNotification !== 'undefined') 
     return;
   }
   let query = (CRM_STATE?.queries || []).find(q => q && (
@@ -16578,7 +16545,7 @@ function handleConfirmAssignment(event) {
     const msg = shouldReactivateFromDnd
       ? `Query ${query.id} assigned to ${staff.name} and restored to active WhatsApp Inbox!`
       : `Query ${query.id} successfully assigned to ${staff.name}!`;
-    CRMNotification.show(msg, 'success', { title: 'Staff Assigned' });
+    
     playChime('inbound');
 
     // Refresh UI
@@ -16729,9 +16696,7 @@ async function refreshInboxDataNow(btn) {
 
     const timeStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true });
     if (label) label.innerText = timeStr;
-    if (typeof CRMNotification !== 'undefined') {
-      CRMNotification.show(`Synced latest WhatsApp queue at ${timeStr}`, 'success', { title: 'Inbox Refreshed' });
-    }
+    
   } catch (err) {
     console.warn('[refreshInboxDataNow] error:', err);
   } finally {
@@ -16810,7 +16775,7 @@ async function resetInboxMessages(skipAlert, targetAccountId) {
       if (typeof syncLiveCRMData === 'function') syncLiveCRMData(true);
       if (typeof renderInbox === 'function') renderInbox();
       if (!skipAlert && typeof CRMNotification !== 'undefined') {
-        CRMNotification.show('All inbox test messages and conversations have been reset.', 'success', { title: 'Inbox Data Reset' });
+        
       }
     } else {
       resetInboxViewFilters();
@@ -16941,7 +16906,7 @@ function openProductSearchModal() {
     (CURRENT_USER.role === 'admin' || CURRENT_USER.role === 'Super Admin'));
   if (!_isSuperAdminProd && typeof canUserPerformAction === 'function') {
     if (!canUserPerformAction('inbox', 'create')) {
-      if (typeof CRMNotification !== 'undefined') CRMNotification.show('warning', 'warning', { title: '🔒 View-Only Access: You cannot share products.' });
+      if (typeof CRMNotification !== 'undefined') 
       return;
     }
   }
@@ -17695,7 +17660,7 @@ function copyModalProductShareText(productId) {
 
   const text = buildConfiguredProductShareText(p);
   navigator.clipboard.writeText(text).then(() => {
-    CRMNotification.show(`WhatsApp share card for ${p.sku} copied.`, 'success', { title: 'Copied to Clipboard' });
+    
   }).catch(() => {
     const textarea = document.createElement('textarea');
     textarea.value = text;
@@ -17703,7 +17668,7 @@ function copyModalProductShareText(productId) {
     textarea.select();
     document.execCommand('copy');
     document.body.removeChild(textarea);
-    CRMNotification.show(`WhatsApp share card for ${p.sku} copied.`, 'success', { title: 'Copied to Clipboard' });
+    
   });
 }
 
@@ -17712,7 +17677,7 @@ function shareProductCardToChat(productId) {
   if (!p) return;
 
   if (!ACTIVE_CUSTOMER_ID) {
-    CRMNotification.show('Please open a customer chat first or click "Options" to send to any phone number.', 'warning', { title: 'Select Customer' });
+    
     return;
   }
 
@@ -17742,7 +17707,7 @@ function shareProductCardToChat(productId) {
   closeModal('modal-product-search');
   renderChatMessages();
   if (typeof playChime === 'function') playChime('order');
-  CRMNotification.show(`Sent ${p.sku} live stock card to customer on WhatsApp.`, 'success', { title: 'Stock Shared' });
+  
   if (customer) {
     if (typeof syncCustomerAutomationHistory === 'function') syncCustomerAutomationHistory(customer);
     if (typeof renderCustomer360Panel === 'function') renderCustomer360Panel();
@@ -17756,12 +17721,12 @@ function shareProductCardToChat(productId) {
 
 function shareSelectedProductsToChat() {
   if (MODAL_SHARE_SELECTED_PRODUCT_IDS.size === 0) {
-    CRMNotification.show('Please check at least one product using the select checkbox.', 'warning', { title: 'No Garments Selected' });
+    
     return;
   }
 
   if (!ACTIVE_CUSTOMER_ID) {
-    CRMNotification.show('Please open a customer chat first before sending garments.', 'warning', { title: 'Select Customer' });
+    
     return;
   }
 
@@ -17772,7 +17737,7 @@ function shareSelectedProductsToChat() {
   const selectedProducts = (CRM_STATE.products || []).filter(p => selectedIds.includes(String(p.id)));
 
   if (selectedProducts.length === 0) {
-    CRMNotification.show('Could not find selected products in state.', 'error', { title: 'Error' });
+    
     return;
   }
 
@@ -17817,7 +17782,7 @@ function shareSelectedProductsToChat() {
     if (typeof renderCustomer360Panel === 'function') renderCustomer360Panel();
     if (typeof saveCRMState === 'function') saveCRMState();
   }
-  CRMNotification.show(`Sent ${selectedProducts.length} selected garments to ${customer.name}.`, 'warning', { title: 'Dispatched to WhatsApp' });
+  
 }
 
 // =========================================================================
@@ -18167,12 +18132,12 @@ function resetPreviewMessageToDefault() {
   if (!editor) return;
   editor.value = CURRENT_PREVIEW_DEFAULT_TEXT;
   updatePreviewBubbleAndCounter(CURRENT_PREVIEW_DEFAULT_TEXT);
-  CRMNotification.show('Reverted message content to the original default format.', 'info', { title: 'Template Reset' });
+  
 }
 
 function openCatalogFormatPreview(format = 'auto', singleProductId = null) {
   if (!ACTIVE_CUSTOMER_ID) {
-    CRMNotification.show('Please open a customer chat first before previewing format.', 'warning', { title: 'Select Customer' });
+    
     return;
   }
 
@@ -18358,13 +18323,13 @@ function closeCatalogFormatPreview() {
 
 function dispatchPreviewedCatalogFormat() {
   if (!ACTIVE_CUSTOMER_ID) {
-    CRMNotification.show('Please open a customer chat first before sending.', 'warning', { title: 'Select Customer' });
+    
     return;
   }
 
   const customer = (CRM_STATE.customers || []).find(c => c.id === ACTIVE_CUSTOMER_ID);
   if (!customer) {
-    CRMNotification.show('Active customer chat not found in state.', 'error', { title: 'Customer Not Found' });
+    
     return;
   }
 
@@ -18372,7 +18337,7 @@ function dispatchPreviewedCatalogFormat() {
   const finalMessageText = (editor && editor.value.trim()) ? editor.value.trim() : CURRENT_PREVIEW_DEFAULT_TEXT;
 
   if (!finalMessageText) {
-    CRMNotification.show('Message content is empty. Please enter text before sending.', 'warning', { title: 'Empty Message' });
+    
     return;
   }
 
@@ -18404,7 +18369,7 @@ function dispatchPreviewedCatalogFormat() {
   else if (CURRENT_CATALOG_PREVIEW_FORMAT === 'category_sub') toastTitle = 'Catalog Directory Sent';
   else toastTitle = 'Stock Products Sent';
 
-  CRMNotification.show(`Sent customized message to ${customer.name} on WhatsApp.`, 'success', { title: toastTitle });
+  
 
   if (customer) {
     if (typeof syncCustomerAutomationHistory === 'function') syncCustomerAutomationHistory(customer);
@@ -18418,13 +18383,13 @@ function dispatchPreviewedCatalogFormat() {
 
 function sendCategoryListOnlyToChat() {
   if (!ACTIVE_CUSTOMER_ID) {
-    CRMNotification.show('Please open a customer chat first before sending the category list.', 'warning', { title: 'Select Customer' });
+    
     return;
   }
 
   const customer = (CRM_STATE.customers || []).find(c => c.id === ACTIVE_CUSTOMER_ID);
   if (!customer) {
-    CRMNotification.show('Active customer chat not found in state.', 'error', { title: 'Customer Not Found' });
+    
     return;
   }
 
@@ -18451,7 +18416,7 @@ function sendCategoryListOnlyToChat() {
   closeModal('modal-product-search');
   renderChatMessages();
   if (typeof playChime === 'function') playChime('order');
-  CRMNotification.show(`Sent Category List to ${customer.name}.`, 'success', { title: 'Category List Sent' });
+  
 
   if (typeof dispatchWhatsAppOutbound === 'function') {
     dispatchWhatsAppOutbound(customer.whatsapp || customer.phone, text, newMsg, customer.jid, customer.accountId, false, null);
@@ -18460,13 +18425,13 @@ function sendCategoryListOnlyToChat() {
 
 function sendCategoryAndSubcategoryListToChat() {
   if (!ACTIVE_CUSTOMER_ID) {
-    CRMNotification.show('Please open a customer chat first before sending catalog.', 'warning', { title: 'Select Customer' });
+    
     return;
   }
 
   const customer = (CRM_STATE.customers || []).find(c => c.id === ACTIVE_CUSTOMER_ID);
   if (!customer) {
-    CRMNotification.show('Active customer chat not found in state.', 'error', { title: 'Customer Not Found' });
+    
     return;
   }
 
@@ -18493,7 +18458,7 @@ function sendCategoryAndSubcategoryListToChat() {
   closeModal('modal-product-search');
   renderChatMessages();
   if (typeof playChime === 'function') playChime('order');
-  CRMNotification.show(`Sent Category & Subcategory directory to ${customer.name}.`, 'success', { title: 'Catalog Sent' });
+  
 
   if (typeof dispatchWhatsAppOutbound === 'function') {
     dispatchWhatsAppOutbound(customer.whatsapp || customer.phone, text, newMsg, customer.jid, customer.accountId, false, null);
@@ -18502,7 +18467,7 @@ function sendCategoryAndSubcategoryListToChat() {
 
 function sendSubcategoryListToChat() {
   if (!ACTIVE_CUSTOMER_ID) {
-    CRMNotification.show('Please open a customer chat first before sending subcategories.', 'warning', { title: 'Select Customer' });
+    
     return;
   }
 
@@ -18522,7 +18487,7 @@ function sendSubcategoryListToChat() {
   const cat = categories.find(c => c.name.toLowerCase() === selectedCat.toLowerCase());
 
   if (!cat || !cat.subcategories || cat.subcategories.length === 0) {
-    CRMNotification.show(`No subcategories found under "${selectedCat}".`, 'warning', { title: 'No Subcategories' });
+    
     return;
   }
 
@@ -18559,7 +18524,7 @@ function sendSubcategoryListToChat() {
   closeModal('modal-product-search');
   renderChatMessages();
   if (typeof playChime === 'function') playChime('order');
-  CRMNotification.show(`Sent ${cat.subcategories.length} subcategories of ${selectedCat} to ${customer.name}.`, 'warning', { title: 'Subcategories Sent' });
+  
 
   if (typeof dispatchWhatsAppOutbound === 'function') {
     dispatchWhatsAppOutbound(customer.whatsapp || customer.phone, text, newMsg, customer.jid, customer.accountId, false, null);
@@ -18568,7 +18533,7 @@ function sendSubcategoryListToChat() {
 
 function shareCategoryStockSummaryToChat() {
   if (!ACTIVE_CUSTOMER_ID) {
-    CRMNotification.show('Please select an active customer chat to send category stock summary.', 'warning', { title: 'Select Customer' });
+    
     return;
   }
 
@@ -18590,7 +18555,7 @@ function shareCategoryStockSummaryToChat() {
   });
 
   if (matchingProducts.length === 0) {
-    CRMNotification.show('No in-stock garments found in the selected category to share.', 'warning', { title: 'No Stock Available' });
+    
     return;
   }
 
@@ -18632,7 +18597,7 @@ function shareCategoryStockSummaryToChat() {
   closeModal('modal-product-search');
   renderChatMessages();
   if (typeof playChime === 'function') playChime('order');
-  CRMNotification.show(`Sent ${matchingProducts.length} items stock summary to chat.`, 'success', { title: 'Category Stock Shared' });
+  
 
   const customer = (CRM_STATE.customers || []).find(c => c.id === ACTIVE_CUSTOMER_ID);
   if (customer && typeof dispatchWhatsAppOutbound === 'function') {
@@ -18707,7 +18672,7 @@ function openOrderFromSingleChosenProduct(customerId, itemId) {
     canUserPerformAction('inbox', 'create')
   ));
   if (!canMove) {
-    if (typeof CRMNotification !== 'undefined') CRMNotification.show('Moving items to an order requires Edit or Create access.', 'error', { title: 'Permission Denied' });
+    if (typeof CRMNotification !== 'undefined') 
     return;
   }
   const customer = (CRM_STATE.customers || []).find(c => c.id === customerId);
@@ -18749,7 +18714,7 @@ function openOrderFromSelectedChosenProducts(customerId) {
     canUserPerformAction('inbox', 'create')
   ));
   if (!canMove) {
-    if (typeof CRMNotification !== 'undefined') CRMNotification.show('Moving items to an order requires Edit or Create access.', 'error', { title: 'Permission Denied' });
+    if (typeof CRMNotification !== 'undefined') 
     return;
   }
   const customer = (CRM_STATE.customers || []).find(c => c.id === customerId);
@@ -18757,7 +18722,7 @@ function openOrderFromSelectedChosenProducts(customerId) {
 
   const cbs = document.querySelectorAll('.chosen-product-cb:checked');
   if (cbs.length === 0) {
-    CRMNotification.show('Please check at least one product using the select checkbox.', 'warning', { title: 'Select Products' });
+    
     return;
   }
 
@@ -18809,7 +18774,7 @@ function initOrderModal(customer, items) {
     canUserPerformAction('inbox', 'create')
   ));
   if (!canBookOrder) {
-    if (typeof CRMNotification !== 'undefined') CRMNotification.show('Your assigned role does not have permission to book or convert orders.', 'error', { title: 'Permission Denied' });
+    if (typeof CRMNotification !== 'undefined') 
     return;
   }
   const query = (CRM_STATE.queries || []).find(q => q.customerId === customer.id || q.customer_id === customer.id);
@@ -18978,12 +18943,12 @@ function openOrderModal() {
     canUserPerformAction('inbox', 'create')
   ));
   if (!canBookOrder) {
-    if (typeof CRMNotification !== 'undefined') CRMNotification.show('Your assigned role does not have permission to book or create orders.', 'error', { title: 'Permission Denied' });
+    if (typeof CRMNotification !== 'undefined') 
     return;
   }
   const customer = CRM_STATE.customers.find(c => c.id === ACTIVE_CUSTOMER_ID) || CRM_STATE.customers[0];
   if (!customer) {
-    CRMNotification.show('Please select a customer first.', 'warning', { title: 'Select Customer' });
+    
     return;
   }
 
@@ -19629,7 +19594,7 @@ async function handleScreenshotUpload(event, mode) {
     }
 
     updateOrderSubmitButtonState();
-    CRMNotification.show(`${file.name} successfully uploaded!`, 'success', { title: 'Payment Proof Attached' });
+    
 
     // Optional quick background assist: If Tesseract OCR finds a UTR, auto-fill it
     if (typeof Tesseract !== 'undefined' && Tesseract.recognize) {
@@ -19642,7 +19607,7 @@ async function handleScreenshotUpload(event, mode) {
             if (upiInput && !upiInput.value.trim()) {
               upiInput.value = utrMatch[0];
               handleUPIIdInput(mode, upiInput);
-              CRMNotification.show(`Auto-detected Bank UTR: ${utrMatch[0]}`, 'success', { title: 'UTR Detected' });
+              
             }
           }
         })
@@ -19930,7 +19895,7 @@ function setScreenshotPreview(mode, dataUrl, filename, ocrMeta) {
       submitLabel.innerText = `⚠️ Amount Mismatch (Paid ₹${detectedAmount} ≠ ₹${expectedAmount})`;
     }
 
-    CRMNotification.show(`Customer ordered amount is ₹${expectedAmount}, but receipt is ₹${detectedAmount}!`, 'error', { title: 'Amount Mismatch Alert' });
+    
     if (typeof playChime === 'function') playChime('error');
   } else {
     // ✅ AMOUNTS MATCH PERFECTLY
@@ -19968,7 +19933,7 @@ function setScreenshotPreview(mode, dataUrl, filename, ocrMeta) {
         : `Confirm COD Order (₹${codAdvance.toLocaleString('en-IN')} Adv Verified • ₹${codBalance.toLocaleString('en-IN')} Due)`;
     }
 
-    CRMNotification.show('Payment screenshot & amount verified successfully.', 'success', { title: 'Receipt Attached' });
+    
   }
 }
 
@@ -19991,7 +19956,7 @@ function rejectScreenshot(mode, reason) {
     validationStatus.classList.remove('hidden');
   }
 
-  CRMNotification.show(reason, 'error', { title: 'Image Rejected' });
+  
   if (typeof playChime === 'function') playChime('error');
 }
 window.rejectScreenshot = rejectScreenshot;
@@ -20136,7 +20101,7 @@ function useSampleScreenshot(mode) {
     handleUPIIdInput(mode, inputEl);
   }
 
-  CRMNotification.show(`${mode} payment screenshot verified.`, 'success', { title: 'Demo Receipt Attached' });
+  
 }
 
 function generateSampleUPIId(mode) {
@@ -20147,7 +20112,7 @@ function generateSampleUPIId(mode) {
     inputEl.value = utr;
     handleUPIIdInput(mode, inputEl);
   }
-  CRMNotification.show(`Auto-filled UPI Ref: ${utr}`, 'success', { title: 'UTR Generated' });
+  
 }
 
 function setQuickPaymentApp(app, mode) {
@@ -20160,7 +20125,7 @@ function setQuickPaymentApp(app, mode) {
   inputEl.value = `${appTag}${digits}`;
   handleUPIIdInput(mode, inputEl);
   inputEl.focus();
-  CRMNotification.show(`Tagged as ${app} payment. Please enter the 12-digit UTR.`, 'warning', { title: 'App Selected' });
+  
 }
 
 function openOrderReceiptLightbox(orderId) {
@@ -20174,7 +20139,7 @@ function openOrderReceiptLightbox(orderId) {
       }
     }
   } else {
-    CRMNotification.show('No payment screenshot attached to this order.', 'info', { title: 'No Receipt' });
+    
   }
 }
 window.openOrderReceiptLightbox = openOrderReceiptLightbox;
@@ -20210,12 +20175,12 @@ function handleCreateOrder(event) {
     canUserPerformAction('inbox', 'create')
   ));
   if (!canSaveOrder) {
-    if (typeof CRMNotification !== 'undefined') CRMNotification.show('Your assigned role does not have permission to book or create orders.', 'error', { title: 'Permission Denied' });
+    if (typeof CRMNotification !== 'undefined') 
     return;
   }
 
   if (!ORDER_MODAL_STATE.items || ORDER_MODAL_STATE.items.length === 0) {
-    CRMNotification.show('Please add at least one product to create an order.', 'warning', { title: 'No Products' });
+    
     return;
   }
 
@@ -20224,7 +20189,7 @@ function handleCreateOrder(event) {
   const address = (document.getElementById('order-shipping-addr')?.value || '').trim();
 
   if (!address) {
-    CRMNotification.show('Please enter shipping & delivery address.', 'warning', { title: 'Address Required' });
+    
     document.getElementById('order-shipping-addr')?.focus();
     return;
   }
@@ -20251,7 +20216,7 @@ function handleCreateOrder(event) {
     // Strict UPI ID Validation
     const upiCheck = validateUPIId(upiId);
     if (!upiCheck.valid) {
-      CRMNotification.show(upiCheck.reason, 'error', { title: 'Invalid UPI ID' });
+      
       const inputEl = document.getElementById('order-online-upi-id');
       if (inputEl) {
         inputEl.focus();
@@ -20268,7 +20233,7 @@ function handleCreateOrder(event) {
 
       if (onlineEnteredAmt > 0 && Math.abs(onlineEnteredAmt - expectedOnlineAmt) > 0.01) {
         const shortageAmt = expectedOnlineAmt - onlineEnteredAmt;
-        CRMNotification.show(`Cannot confirm order: Screenshot shows ₹${onlineEnteredAmt.toLocaleString('en-IN')}, but customer order total is ₹${expectedOnlineAmt.toLocaleString('en-IN')} (Shortage: ₹${shortageAmt.toLocaleString('en-IN')}).`, 'error', { title: 'Payment Amount Mismatch Blocked' });
+        
         if (typeof playChime === 'function') playChime('error');
         onlineAmtInput?.focus();
         return;
@@ -20282,7 +20247,7 @@ function handleCreateOrder(event) {
     // Strict UPI ID Validation
     const upiCheck = validateUPIId(upiId);
     if (!upiCheck.valid) {
-      CRMNotification.show(upiCheck.reason, 'error', { title: 'Invalid Advance UPI ID' });
+      
       const inputEl = document.getElementById('order-cod-upi-id');
       if (inputEl) {
         inputEl.focus();
@@ -20297,7 +20262,7 @@ function handleCreateOrder(event) {
       const codEnteredAmt = parseFloat(codAmtInput?.value || ORDER_MODAL_STATE.detectedAmount || '0');
 
       if (codEnteredAmt > 0 && Math.abs(codEnteredAmt - advanceAmount) > 0.01) {
-        CRMNotification.show(`Cannot confirm COD booking: Receipt shows ₹${codEnteredAmt}, but advance is ₹${advanceAmount}.`, 'error', { title: 'Advance Mismatch Blocked' });
+        
         if (typeof playChime === 'function') playChime('error');
         codAmtInput?.focus();
         return;
@@ -20472,7 +20437,7 @@ function handleCreateOrder(event) {
 
   const toastTitle = paymentMode === 'ONLINE' ? 'Order Booked & Paid!' : 'COD Order Booked (₹200 Adv Verified)!';
   const toastMsg = `Order ${newOrderId} (₹${grandTotal.toLocaleString('en-IN')}) saved and moved to WhatsApp Orders.`;
-  CRMNotification.show(toastMsg, 'success', { title: toastTitle });
+  
 
   // Update badge count
   const badgeOrders = document.getElementById('badge-orders-count');
@@ -20544,14 +20509,12 @@ function getFollowupDueStatus(fu) {
 function openEditFollowupModal(fuId) {
   const isSuperAdmin = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER && (CURRENT_USER.role === 'admin' || CURRENT_USER.role === 'Super Admin'));
   if (!isSuperAdmin && typeof canUserPerformAction === 'function' && !canUserPerformAction('followups', 'edit')) {
-    if (typeof CRMNotification !== 'undefined') {
-      CRMNotification.show('Your assigned role does not have permission to edit follow-ups.', 'error', { title: 'Permission Denied' });
-    }
+    
     return;
   }
   const fu = (CRM_STATE.followups || []).find(f => f && f.id === fuId);
   if (!fu) {
-    if (typeof CRMNotification !== 'undefined') CRMNotification.show('Follow-up not found.', 'error', { title: 'Error' });
+    if (typeof CRMNotification !== 'undefined') 
     return;
   }
 
@@ -20652,9 +20615,7 @@ window.openEditFollowupModal = openEditFollowupModal;
 function openFollowUpModal(prefillCustomerId = null) {
   const isSuperAdmin = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER && (CURRENT_USER.role === 'admin' || CURRENT_USER.role === 'Super Admin'));
   if (!isSuperAdmin && typeof canUserPerformAction === 'function' && !canUserPerformAction('followups', 'create')) {
-    if (typeof CRMNotification !== 'undefined') {
-      CRMNotification.show('Your assigned role does not have permission to schedule follow-ups.', 'error', { title: 'Permission Denied' });
-    }
+    
     return;
   }
   const currentUser = getCurrentUser();
@@ -20912,9 +20873,7 @@ function handleCreateFollowup(event) {
   event.preventDefault();
   const isSuperAdmin = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER && (CURRENT_USER.role === 'admin' || CURRENT_USER.role === 'Super Admin'));
   if (!isSuperAdmin && typeof canUserPerformAction === 'function' && !canUserPerformAction('followups', 'create')) {
-    if (typeof CRMNotification !== 'undefined') {
-      CRMNotification.show('Your assigned role does not have permission to schedule follow-ups.', 'error', { title: 'Permission Denied' });
-    }
+    
     return;
   }
   const currentUser = getCurrentUser();
@@ -20940,9 +20899,7 @@ function handleCreateFollowup(event) {
   const editId = document.getElementById('followup-edit-id')?.value;
   if (editId) {
     if (!isSuperAdmin && typeof canUserPerformAction === 'function' && !canUserPerformAction('followups', 'edit')) {
-      if (typeof CRMNotification !== 'undefined') {
-        CRMNotification.show('Your assigned role does not have permission to edit follow-ups.', 'error', { title: 'Permission Denied' });
-      }
+      
       return;
     }
     const fu = (CRM_STATE.followups || []).find(f => f && f.id === editId);
@@ -20987,7 +20944,7 @@ function handleCreateFollowup(event) {
 
       saveCRMState();
       closeModal('modal-followup');
-      CRMNotification.show('Saved changes for ' + (fu.customerName || 'customer'), 'success', { title: 'Follow-up Updated' });
+      
       updateFollowupsKPICounters();
       filterFollowupsCards();
       if (typeof filterPaymentPendingCards === 'function') filterPaymentPendingCards();
@@ -21072,9 +21029,9 @@ function handleCreateFollowup(event) {
   saveCRMState();
   closeModal('modal-followup');
   if (isPayPending) {
-    CRMNotification.show(`Payment Pending ₹${payAmt.toFixed(2)} scheduled for ${date} (${assignedStaff})`, 'warning', { title: 'Payment Follow-up Scheduled' });
+    
   } else {
-    CRMNotification.show(`Reminder set for ${date} at ${formattedTime} (${assignedStaff})`, 'info', { title: 'Follow-up Scheduled' });
+    
   }
 
   updateFollowupsKPICounters();
@@ -21085,9 +21042,7 @@ function handleCreateFollowup(event) {
 function openFollowupOutcomeModal(fuId) {
   const isSuperAdmin = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER && (CURRENT_USER.role === 'admin' || CURRENT_USER.role === 'Super Admin'));
   if (!isSuperAdmin && typeof canUserPerformAction === 'function' && !canUserPerformAction('followups', 'edit')) {
-    if (typeof CRMNotification !== 'undefined') {
-      CRMNotification.show('Your assigned role does not have permission to edit follow-up outcomes.', 'error', { title: 'Permission Denied' });
-    }
+    
     return;
   }
   const fu = (CRM_STATE.followups || []).find(f => f.id === fuId);
@@ -21137,9 +21092,7 @@ function handleSaveFollowupOutcome(event) {
   event.preventDefault();
   const isSuperAdmin = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER && (CURRENT_USER.role === 'admin' || CURRENT_USER.role === 'Super Admin'));
   if (!isSuperAdmin && typeof canUserPerformAction === 'function' && !canUserPerformAction('followups', 'edit')) {
-    if (typeof CRMNotification !== 'undefined') {
-      CRMNotification.show('Your assigned role does not have permission to edit follow-up outcomes.', 'error', { title: 'Permission Denied' });
-    }
+    
     return;
   }
   const fuId = document.getElementById('outcome-followup-id')?.value;
@@ -21165,7 +21118,7 @@ function handleSaveFollowupOutcome(event) {
 
   if (chosenOutcome === 'ORDER_PLACED') {
     if (query) query.status = 'CONVERTED';
-    CRMNotification.show('Customer placed order! Opening order booking...', 'success', { title: 'Customer Lead Converted!' });
+    
   } else if (chosenOutcome === 'LOST') {
     if (query) query.status = 'LOST';
   } else if (chosenOutcome === 'FOLLOWUP_AGAIN') {
@@ -21232,7 +21185,7 @@ function handleSaveFollowupOutcome(event) {
 
   saveCRMState();
   closeModal('modal-followup-outcome');
-  CRMNotification.show(`Outcome marked as ${chosenOutcome}`, 'success', { title: 'Follow-up Result Saved' });
+  
 
   updateFollowupsKPICounters();
   filterFollowupsCards();
@@ -21251,9 +21204,7 @@ function handleSaveFollowupOutcome(event) {
 function handleReassignFollowup(fuId, newStaffId) {
   const isSuperAdmin = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER && (CURRENT_USER.role === 'admin' || CURRENT_USER.role === 'Super Admin'));
   if (!isSuperAdmin && typeof canUserPerformAction === 'function' && !canUserPerformAction('followups', 'edit')) {
-    if (typeof CRMNotification !== 'undefined') {
-      CRMNotification.show('Your assigned role does not have permission to reassign follow-ups.', 'error', { title: 'Permission Denied' });
-    }
+    
     return;
   }
   const fu = (CRM_STATE.followups || []).find(f => f.id === fuId);
@@ -21276,7 +21227,7 @@ function handleReassignFollowup(fuId, newStaffId) {
   }).catch(() => { });
 
   saveCRMState();
-  CRMNotification.show(`Assigned to ${newStaffId}`, 'info', { title: 'Follow-up Reassigned' });
+  
   updateFollowupsKPICounters();
   filterFollowupsCards();
   updatePaymentPendingKPICounters();
@@ -21303,7 +21254,7 @@ function handleQuickFollowupStatusChange(fuId, newStatusVal) {
     fu.completedAt = new Date().toISOString();
     const query = (CRM_STATE.queries || []).find(q => q.id === fu.queryId || q.customerId === fu.customerId);
     if (query) query.status = 'CONVERTED';
-    CRMNotification.show(`Converted to Order Placed for ${fu.customerName} (Green border active)`, 'success', { title: 'Order Placed! 🏆' });
+    
     if (typeof playChime === 'function') playChime('order');
   } else if (newStatusVal === 'LOST') {
     fu.status = 'COMPLETED';
@@ -21312,14 +21263,14 @@ function handleQuickFollowupStatusChange(fuId, newStatusVal) {
     fu.completedAt = new Date().toISOString();
     const query = (CRM_STATE.queries || []).find(q => q.id === fu.queryId || q.customerId === fu.customerId);
     if (query) query.status = 'LOST';
-    CRMNotification.show(`Follow-up marked as Lost for ${fu.customerName} (Gray border active)`, 'info', { title: 'Marked as Lost' });
+    
   } else if (newStatusVal === 'TODAY') {
     fu.status = 'PENDING';
     fu.outcome = 'PENDING';
     fu.date = todayStr;
     fu.time = '11:00 AM';
     if (fu.isPaymentPending) fu.paymentDueDate = todayStr;
-    CRMNotification.show(`Status updated to Today's Due for ${fu.customerName} (Blue border active)`, 'success', { title: 'Scheduled for Today' });
+    
   } else if (newStatusVal === 'UPCOMING') {
     fu.status = 'PENDING';
     fu.outcome = 'PENDING';
@@ -21329,7 +21280,7 @@ function handleQuickFollowupStatusChange(fuId, newStatusVal) {
     fu.date = tomorrowStr;
     fu.time = '11:00 AM';
     if (fu.isPaymentPending) fu.paymentDueDate = tomorrowStr;
-    CRMNotification.show(`Status updated to Tomorrow/Upcoming for ${fu.customerName} (Purple border active)`, 'success', { title: 'Scheduled for Upcoming' });
+    
   }
 
   saveCRMState();
@@ -22358,9 +22309,7 @@ function filterFollowupsCards() {
 function deleteFollowupCard(id) {
   const isSuperAdmin = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER && (CURRENT_USER.role === 'admin' || CURRENT_USER.role === 'Super Admin'));
   if (!isSuperAdmin && typeof canUserPerformAction === 'function' && !canUserPerformAction('followups', 'delete')) {
-    if (typeof CRMNotification !== 'undefined') {
-      CRMNotification.show('Your assigned role does not have permission to delete follow-up records.', 'error', { title: 'Permission Denied' });
-    }
+    
     return;
   }
   showConfirmDialog({
@@ -22379,7 +22328,7 @@ function deleteFollowupCard(id) {
       filterFollowupsCards();
       if (typeof updatePaymentPendingKPICounters === 'function') updatePaymentPendingKPICounters();
       if (typeof filterPaymentPendingCards === 'function') filterPaymentPendingCards();
-      CRMNotification.show(`Record ${id} has been removed.`, 'success', { title: 'Follow-up Deleted' });
+      
     }
   });
 }
@@ -22389,7 +22338,7 @@ function handleFollowupCallCustomer(customerId) {
   const cust = (CRM_STATE.customers || []).find(c => c.id === customerId);
   const phone = cust ? (cust.phone || cust.whatsapp) : '';
   if (!phone) {
-    CRMNotification.show('No valid contact phone registered.', 'error', { title: 'Customer Phone Unavailable' });
+    
     return;
   }
   // Launch In-CRM Brand Masked Softphone Call
@@ -22404,9 +22353,7 @@ function handleFollowupCallCustomer(customerId) {
 function sendWhatsAppPaymentRequest(customerId, followupId = null) {
   const isSuperAdmin = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER && (CURRENT_USER.role === 'admin' || CURRENT_USER.role === 'Super Admin'));
   if (!isSuperAdmin && typeof canUserPerformAction === 'function' && !canUserPerformAction('followups', 'create') && !canUserPerformAction('inbox', 'create')) {
-    if (typeof CRMNotification !== 'undefined') {
-      CRMNotification.show('Your assigned role does not have permission to send payment reminders.', 'error', { title: 'Permission Denied' });
-    }
+    
     return;
   }
   const customer = (CRM_STATE.customers || []).find(c => c && (c.id === customerId || String(c.id) === String(customerId)));
@@ -22590,7 +22537,7 @@ function sendWhatsAppPaymentRequest(customerId, followupId = null) {
       }
       window.__IS_SHARING_PAYMENT = false;
 
-      CRMNotification.show(`Shared payment details in chat for ${custName}.`, 'success', { title: 'Payment Request Sent' });
+      
     } else {
       window.__IS_SHARING_PAYMENT = false;
     }
@@ -22602,9 +22549,7 @@ window.sendWhatsAppPaymentRequest = sendWhatsAppPaymentRequest;
 function markPaymentReceivedAndConvert(followupId, customerId) {
   const isSuperAdmin = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER && (CURRENT_USER.role === 'admin' || CURRENT_USER.role === 'Super Admin'));
   if (!isSuperAdmin && typeof canUserPerformAction === 'function' && !canUserPerformAction('followups', 'edit')) {
-    if (typeof CRMNotification !== 'undefined') {
-      CRMNotification.show('Your assigned role does not have permission to confirm payment and convert follow-ups.', 'error', { title: 'Permission Denied' });
-    }
+    
     return;
   }
   const fu = (CRM_STATE.followups || []).find(f => f.id === followupId);
@@ -22641,7 +22586,7 @@ function markPaymentReceivedAndConvert(followupId, customerId) {
   if (typeof renderCustomer360Panel === 'function') renderCustomer360Panel();
   if (typeof renderInbox === 'function') renderInbox();
 
-  CRMNotification.show(`₹${amt} marked as received. Order placed & enquiry converted.`, 'success', { title: 'Payment Received & Converted! 🏆' });
+  
   if (typeof playChime === 'function') playChime('order');
 }
 window.markPaymentReceivedAndConvert = markPaymentReceivedAndConvert;
@@ -22714,7 +22659,7 @@ function refreshFollowupsState(btnEl) {
       if (btnEl) {
         btnEl.disabled = false;
         const count = (CRM_STATE?.followups || []).length;
-        CRMNotification.show(`${count} follow-up records live from database.`, 'success', { title: 'Follow-ups Synchronized' });
+        
       }
     });
 }
@@ -23147,7 +23092,7 @@ function updateCatalogMetrics() {
 async function syncWhatsAppBusinessCatalog() {
   const isSuperAdmin = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER && (CURRENT_USER.role === 'admin' || CURRENT_USER.role === 'Super Admin'));
   if (!isSuperAdmin && typeof canUserPerformAction === 'function' && !canUserPerformAction('catalog', 'create') && !canUserPerformAction('catalog', 'edit')) {
-    if (typeof CRMNotification !== 'undefined') CRMNotification.show('Your assigned role does not have permission to sync WhatsApp catalog.', 'error', { title: 'Permission Denied' });
+    if (typeof CRMNotification !== 'undefined') 
     return;
   }
   const btn = document.getElementById('btn-sync-wa-catalog');
@@ -23156,7 +23101,7 @@ async function syncWhatsAppBusinessCatalog() {
     btn.disabled = true;
   }
 
-  CRMNotification.show('Connecting to linked WhatsApp Business catalog over socket...', 'info', { title: 'WhatsApp Catalog Sync' });
+  
 
   try {
     // 1. Check if Node.js bridge is active to pull native catalog
@@ -23175,11 +23120,11 @@ async function syncWhatsAppBusinessCatalog() {
     renderCatalogGrid();
     updateCatalogMetrics();
 
-    CRMNotification.show(`Successfully synced ${CRM_STATE.products.length} live products and stock across all connected WhatsApp lines.`, 'success', { title: 'Catalog Synced (100% Free)' });
+    
     if (typeof playChime === 'function') playChime('inbound');
   } catch (err) {
     console.error('Catalog sync error:', err);
-    CRMNotification.show('Refreshed local inventory and stock from WhatsApp configuration.', 'success', { title: 'Catalog Updated' });
+    
   } finally {
     if (btn) {
       btn.innerHTML = `<span class="material-symbols-outlined text-[18px] text-brand-wa">sync_saved_locally</span> <span>Sync WhatsApp</span>`;
@@ -23742,7 +23687,7 @@ function renderCatalogGridFromList(list) {
 function triggerCardPhotoUpload(productId, sku) {
   const isSuperAdmin = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER && (CURRENT_USER.role === 'admin' || CURRENT_USER.role === 'Super Admin'));
   if (!isSuperAdmin && typeof canUserPerformAction === 'function' && !canUserPerformAction('catalog', 'edit')) {
-    if (typeof CRMNotification !== 'undefined') CRMNotification.show('Your assigned role does not have permission to edit product photos.', 'error', { title: 'Permission Denied' });
+    if (typeof CRMNotification !== 'undefined') 
     return;
   }
   let fileInput = document.getElementById('catalog-quick-photo-input');
@@ -23759,7 +23704,7 @@ function triggerCardPhotoUpload(productId, sku) {
     const file = e.target.files && e.target.files[0];
     if (!file) return;
 
-    CRMNotification.show(`Uploading photo for ${sku || 'item'}...`, 'success', { title: 'Uploading Photo' });
+    
 
     const formData = new FormData();
     formData.append('image', file);
@@ -23798,13 +23743,13 @@ function triggerCardPhotoUpload(productId, sku) {
           });
 
           filterCatalogGrid();
-          CRMNotification.show(`Photo for ${sku || 'item'} updated successfully!`, 'success', { title: 'Photo Saved' });
+          
         }
       } else {
-        CRMNotification.show(data.message || 'Could not upload photo', 'error', { title: 'Upload Failed' });
+        
       }
     } catch (err) {
-      CRMNotification.show('Failed to connect to server upload.', 'error', { title: 'Upload Error' });
+      
     }
   };
 
@@ -23824,7 +23769,7 @@ function openProductVariantsModal(groupKey) {
   const grouped = groupCatalogProducts(CRM_STATE.products || []);
   const group = grouped.find(g => g.groupKey === groupKey);
   if (!group || !group.variants || group.variants.length === 0) {
-    CRMNotification.show('Could not locate variants for this product.', 'error', { title: 'Variants Not Found' });
+    
     return;
   }
 
@@ -24168,7 +24113,7 @@ function renderCatalogTableFromList(list) {
 async function quickAdjustStock(productId, delta) {
   const isSuperAdmin = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER && (CURRENT_USER.role === 'admin' || CURRENT_USER.role === 'Super Admin'));
   if (!isSuperAdmin && typeof canUserPerformAction === 'function' && !canUserPerformAction('catalog', 'edit')) {
-    if (typeof CRMNotification !== 'undefined') CRMNotification.show('Your assigned role does not have permission to adjust stock.', 'error', { title: 'Permission Denied' });
+    if (typeof CRMNotification !== 'undefined') 
     return;
   }
   const p = (CRM_STATE.products || []).find(prod => String(prod.id) === String(productId));
@@ -24202,7 +24147,7 @@ async function quickAdjustStock(productId, delta) {
     console.warn('API sync failed, saved in session memory:', err);
   }
 
-  CRMNotification.show(`${p.sku} physical stock updated to ${newPhysical} units.`, 'success', { title: 'Stock Adjusted' });
+  
 }
 
 // -------------------------------------------------------------------------
@@ -24225,7 +24170,7 @@ window.handleToolbarSelectAllChange = handleToolbarSelectAllChange;
 function toggleBulkPriceEditMode(forceState) {
   const isSuperAdmin = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER && (CURRENT_USER.role === 'admin' || CURRENT_USER.role === 'Super Admin'));
   if (!isSuperAdmin && typeof canUserPerformAction === 'function' && !canUserPerformAction('catalog', 'edit')) {
-    if (typeof CRMNotification !== 'undefined') CRMNotification.show('Your assigned role does not have permission to edit prices.', 'error', { title: 'Permission Denied' });
+    if (typeof CRMNotification !== 'undefined') 
     return;
   }
   if (typeof forceState === 'boolean') {
@@ -24257,7 +24202,7 @@ function toggleBulkPriceEditMode(forceState) {
     }
     if (bar) bar.classList.remove('hidden');
     if (thCol && CATALOG_VIEW_MODE === 'table') thCol.classList.remove('hidden');
-    CRMNotification.show('Select garments to Share on WhatsApp or Edit Prices.', 'warning', { title: 'Selection Checkboxes Active' });
+    
   } else {
     BULK_SELECTED_PRODUCT_IDS.clear();
     if (btn) {
@@ -24357,10 +24302,10 @@ function selectAllBulkCatalogProducts(selectAll) {
       }
       BULK_SELECTED_PRODUCT_IDS.add(String(p.id));
     });
-    CRMNotification.show(`Selected all ${currentList.length} products. Choose "Share on WhatsApp" or "Price Edit".`, 'warning', { title: 'All Visible Selected' });
+    
   } else {
     BULK_SELECTED_PRODUCT_IDS.clear();
-    CRMNotification.show('Deselected all products.', 'warning', { title: 'Selection Cleared' });
+    
   }
 
   updateBulkSelectedCountUI();
@@ -24523,7 +24468,7 @@ function calculatePriceByStrategy(basePrice, strategy, rawValue) {
 function openSinglePriceModal(productId) {
   const isSuperAdmin = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER && (CURRENT_USER.role === 'admin' || CURRENT_USER.role === 'Super Admin'));
   if (!isSuperAdmin && typeof canUserPerformAction === 'function' && !canUserPerformAction('catalog', 'edit')) {
-    if (typeof CRMNotification !== 'undefined') CRMNotification.show('Your assigned role does not have permission to edit product prices.', 'error', { title: 'Permission Denied' });
+    if (typeof CRMNotification !== 'undefined') 
     return;
   }
   if (!productId) return;
@@ -24533,7 +24478,7 @@ function openSinglePriceModal(productId) {
     (prod.sku && String(prod.sku).toUpperCase() === cleanId.toUpperCase())
   );
   if (!p) {
-    CRMNotification.show('Could not locate the selected product.', 'error', { title: 'Product Not Found' });
+    
     return;
   }
 
@@ -24656,7 +24601,7 @@ async function handleSinglePriceSave(event) {
   }
   const isSuperAdmin = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER && (CURRENT_USER.role === 'admin' || CURRENT_USER.role === 'Super Admin'));
   if (!isSuperAdmin && typeof canUserPerformAction === 'function' && !canUserPerformAction('catalog', 'edit')) {
-    if (typeof CRMNotification !== 'undefined') CRMNotification.show('Your assigned role does not have permission to edit product prices.', 'error', { title: 'Permission Denied' });
+    if (typeof CRMNotification !== 'undefined') 
     return;
   }
 
@@ -24665,14 +24610,14 @@ async function handleSinglePriceSave(event) {
   const p = (CRM_STATE.products || []).find(prod => String(prod.id) === String(pId));
 
   if (!p) {
-    CRMNotification.show('Product record not found.', 'error', { title: 'Not Found' });
+    
     return;
   }
 
   const inputElem = document.getElementById('single-price-input');
   const rawVal = inputElem ? parseFloat(inputElem.value) : NaN;
   if (isNaN(rawVal) || rawVal < 0) {
-    CRMNotification.show('Please enter a valid numeric value.', 'error', { title: 'Invalid Value' });
+    
     return;
   }
 
@@ -24683,7 +24628,7 @@ async function handleSinglePriceSave(event) {
   const newPrice = calculatePriceByStrategy(oldPrice, ACTIVE_SINGLE_PRICE_STRATEGY, rawVal);
 
   if (mrpVal !== null && !isNaN(mrpVal) && mrpVal > 0 && newPrice > mrpVal) {
-    CRMNotification.show(`Selling price (₹${newPrice}) cannot be greater than MRP (₹${mrpVal}). Always MRP is bigger.`, 'error', { title: 'Invalid Pricing' });
+    
     if (mrpInput) mrpInput.focus();
     return;
   }
@@ -24704,7 +24649,7 @@ async function handleSinglePriceSave(event) {
   if (typeof refreshVariantsModalIfOpen === 'function') refreshVariantsModalIfOpen();
 
   if (typeof playChime === 'function') playChime('order');
-  CRMNotification.show(`${p.sku} price changed from ₹${oldPrice} to ₹${newPrice}.`, 'success', { title: 'Price Updated' });
+  
 
   try {
     const res = await fetch('api.php?action=update_price', {
@@ -24735,11 +24680,11 @@ async function handleSinglePriceSave(event) {
 function openBulkPriceModal() {
   const isSuperAdmin = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER && (CURRENT_USER.role === 'admin' || CURRENT_USER.role === 'Super Admin'));
   if (!isSuperAdmin && typeof canUserPerformAction === 'function' && !canUserPerformAction('catalog', 'edit')) {
-    if (typeof CRMNotification !== 'undefined') CRMNotification.show('Your assigned role does not have permission to bulk edit prices.', 'error', { title: 'Permission Denied' });
+    if (typeof CRMNotification !== 'undefined') 
     return;
   }
   if (BULK_SELECTED_PRODUCT_IDS.size === 0) {
-    CRMNotification.show('Please check at least 1 garment using the checkboxes to bulk edit prices.', 'warning', { title: 'Select Products First' });
+    
     return;
   }
 
@@ -24858,19 +24803,19 @@ async function handleBulkPriceSave(event) {
   }
   const isSuperAdmin = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER && (CURRENT_USER.role === 'admin' || CURRENT_USER.role === 'Super Admin'));
   if (!isSuperAdmin && typeof canUserPerformAction === 'function' && !canUserPerformAction('catalog', 'edit')) {
-    if (typeof CRMNotification !== 'undefined') CRMNotification.show('Your assigned role does not have permission to bulk edit prices.', 'error', { title: 'Permission Denied' });
+    if (typeof CRMNotification !== 'undefined') 
     return;
   }
 
   if (BULK_SELECTED_PRODUCT_IDS.size === 0) {
-    CRMNotification.show('Please select garments to update.', 'warning', { title: 'No Selection' });
+    
     return;
   }
 
   const inputElem = document.getElementById('bulk-price-input');
   const rawVal = inputElem ? parseFloat(inputElem.value) : NaN;
   if (isNaN(rawVal) || rawVal < 0) {
-    CRMNotification.show('Please enter a valid numeric value.', 'error', { title: 'Invalid Value' });
+    
     return;
   }
 
@@ -24902,7 +24847,7 @@ async function handleBulkPriceSave(event) {
 
   // 3. Audio & Toast feedback
   if (typeof playChime === 'function') playChime('order');
-  CRMNotification.show(`Successfully updated prices for ${affectedProducts.length} garments.`, 'success', { title: 'Bulk Prices Updated' });
+  
 
   // 4. Async persist via API
   try {
@@ -24961,7 +24906,7 @@ function handleProductImageFileSelect(event) {
   if (!file) return;
 
   if (file.size > 5 * 1024 * 1024) {
-    CRMNotification.show('Please select an image smaller than 5MB.', 'error', { title: 'File Too Large' });
+    
     return;
   }
 
@@ -24991,7 +24936,7 @@ function handleProductImageFileSelect(event) {
       if (data && data.status === 'success' && data.url) {
         CURRENT_PRODUCT_IMAGE_DATA = data.url;
         if (previewStatus) previewStatus.innerText = 'Saved on server & ready to share';
-        CRMNotification.show('Product photo saved successfully!', 'success', { title: 'Image Uploaded' });
+        
       } else {
         if (previewStatus) previewStatus.innerText = 'Ready (saved locally)';
       }
@@ -25833,7 +25778,7 @@ function removeMatrixVariantRow(index) {
     if (matrixSec) matrixSec.classList.add('hidden');
     if (matrixPill) matrixPill.classList.add('hidden');
     renderMatrixVariantRows();
-    CRMNotification.show(`Removed ${variantDesc}. Switched to standard pricing section.`, 'warning', { title: 'Variant Matrix Cleared' });
+    
     return;
   }
 
@@ -25846,7 +25791,7 @@ function removeMatrixVariantRow(index) {
 
   // 4. Re-render matrix rows with updated indexes
   renderMatrixVariantRows();
-  CRMNotification.show(`Removed ${variantDesc} (${count} variants remaining)`, 'warning', { title: 'Variant Removed' });
+  
 }
 window.removeMatrixVariantRow = removeMatrixVariantRow;
 
@@ -25855,7 +25800,7 @@ function handleMatrixVariantImageUpload(index, fileInput) {
   if (!file) return;
 
   if (file.size > 5 * 1024 * 1024) {
-    CRMNotification.show('Please select an image smaller than 5MB.', 'error', { title: 'File Too Large' });
+    
     return;
   }
 
@@ -25886,7 +25831,7 @@ function handleMatrixVariantImageUpload(index, fileInput) {
           PRODUCT_VARIANTS_MATRIX[index].image = data.url;
         }
         if (urlInput) urlInput.value = data.url;
-        CRMNotification.show(`Photo for variant #${index + 1} saved!`, 'success', { title: 'Variant Photo Uploaded' });
+        
       }
     } catch (err) {
       console.warn('Variant image upload failed, using local preview:', err);
@@ -26030,7 +25975,7 @@ window.applyBulkSuggestedPricing = applyBulkSuggestedPricing;
 function applyBulkToVariantMatrix() {
   const isValid = validateBulkPricingInputs();
   if (!isValid) {
-    CRMNotification.show('Bulk Selling Price cannot be greater than Bulk MRP. Always MRP is bigger.', 'error', { title: 'Pricing Error' });
+    
     const mrpInput = document.getElementById('matrix-bulk-mrp');
     if (mrpInput) mrpInput.focus();
     return;
@@ -26050,7 +25995,7 @@ function applyBulkToVariantMatrix() {
       `;
       errContainer.classList.remove('hidden');
     }
-    CRMNotification.show('Please enter Price, MRP, or Stock in the bulk toolbar to apply.', 'warning', { title: 'Bulk Values Needed' });
+    
     return;
   }
 
@@ -26079,7 +26024,7 @@ function applyBulkToVariantMatrix() {
     updateMatrixVariantField(i, 'price', v.price);
   });
 
-  CRMNotification.show(`Updated ${PRODUCT_VARIANTS_MATRIX.length} variants!`, 'success', { title: 'Bulk Values Applied' });
+  
 }
 window.applyBulkToVariantMatrix = applyBulkToVariantMatrix;
 
@@ -26241,9 +26186,7 @@ function autoGenerateProductSKU() {
     else if (colorVal.includes('PEACH')) colorCode = 'PC';
     else if (colorVal.includes('LAVENDER')) colorCode = 'LV';
     else if (colorVal.includes('MAROON')) colorCode = 'MR';
-    else {
-      colorCode = colorVal.replace(/[^A-Z]/g, '').slice(0, 2) || 'CL';
-    }
+    colorCode = colorVal.replace(/[^A-Z]/g, '').slice(0, 2) || 'CL';
   }
 
   // 4. Sequential 2-digit index based on existing inventory count
@@ -26258,7 +26201,7 @@ function autoGenerateProductSKU() {
   }
 
   updateProductFormPreview();
-  CRMNotification.show(`Generated unique SKU: ${generatedSKU}`, 'success', { title: 'SKU Auto-Generated' });
+  
   return generatedSKU;
 }
 
@@ -26272,9 +26215,7 @@ function applySuggestedPricing(newPrice, newMrp) {
   if (mrpInput && newMrp !== undefined) mrpInput.value = newMrp;
   calculateDiscountAndPreview();
   if (typeof playChime === 'function') playChime('pop');
-  if (typeof CRMNotification !== 'undefined') {
-    CRMNotification.show(`Applied MRP ₹${newMrp} & Selling Price ₹${newPrice}`, 'success', { title: 'Price Corrected' });
-  }
+  
 }
 window.applySuggestedPricing = applySuggestedPricing;
 
@@ -26650,7 +26591,7 @@ window.focusProductDeliveryNoteInput = focusProductDeliveryNoteInput;
 function openAddProductModal() {
   const isSuperAdmin = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER && (CURRENT_USER.role === 'admin' || CURRENT_USER.role === 'Super Admin'));
   if (!isSuperAdmin && typeof canUserPerformAction === 'function' && !canUserPerformAction('catalog', 'create')) {
-    if (typeof CRMNotification !== 'undefined') CRMNotification.show('Your assigned role does not have permission to add new products.', 'error', { title: 'Permission Denied' });
+    if (typeof CRMNotification !== 'undefined') 
     return;
   }
   const title = document.getElementById('modal-product-title');
@@ -26717,11 +26658,11 @@ var EDITING_PRODUCT_SNAPSHOT = null;
 function openEditProductModal(productId) {
   const isSuperAdmin = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER && (CURRENT_USER.role === 'admin' || CURRENT_USER.role === 'Super Admin'));
   if (!isSuperAdmin && typeof canUserPerformAction === 'function' && !canUserPerformAction('catalog', 'edit')) {
-    if (typeof CRMNotification !== 'undefined') CRMNotification.show('Your assigned role does not have permission to edit products.', 'error', { title: 'Permission Denied' });
+    if (typeof CRMNotification !== 'undefined') 
     return;
   }
   if (!productId || productId === 'undefined' || productId === 'null') {
-    CRMNotification.show('Product identifier is missing.', 'error', { title: 'Invalid Product' });
+    
     return;
   }
   const cleanId = String(productId).trim();
@@ -26730,7 +26671,7 @@ function openEditProductModal(productId) {
     (prod.sku && String(prod.sku).toUpperCase() === cleanId.toUpperCase())
   );
   if (!p) {
-    CRMNotification.show(`Could not locate product details for "${productId}".`, 'error', { title: 'Product Not Found' });
+    
     return;
   }
 
@@ -26942,7 +26883,7 @@ async function handleProductFormSubmit(e) {
   const isSuperAdmin = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER && (CURRENT_USER.role === 'admin' || CURRENT_USER.role === 'Super Admin'));
   const reqAction = idVal ? 'edit' : 'create';
   if (!isSuperAdmin && typeof canUserPerformAction === 'function' && !canUserPerformAction('catalog', reqAction)) {
-    if (typeof CRMNotification !== 'undefined') CRMNotification.show('Your assigned role does not have permission to ' + reqAction + ' products.', 'error', { title: 'Permission Denied' });
+    if (typeof CRMNotification !== 'undefined') 
     return;
   }
 
@@ -26959,17 +26900,17 @@ async function handleProductFormSubmit(e) {
     const subcategory = (document.getElementById('prod-form-subcategory')?.value || '').trim();
 
     if (!name) {
-      CRMNotification.show('Please enter a product name.', 'warning', { title: 'Name Required' });
+      
       scrollAndFocusProductField(document.getElementById('prod-form-name'));
       return;
     }
     if (!category) {
-      CRMNotification.show('Please select a main category.', 'warning', { title: 'Category Required' });
+      
       scrollAndFocusProductField(document.getElementById('prod-form-category'));
       return;
     }
     if (!subcategory) {
-      CRMNotification.show('Please select a subcategory.', 'warning', { title: 'Subcategory Required' });
+      
       scrollAndFocusProductField(document.getElementById('prod-form-subcategory'));
       return;
     }
@@ -27062,7 +27003,7 @@ async function handleProductFormSubmit(e) {
       // Enforce: selling price wants to be smaller than MRP. Always MRP is bigger!
       const invalidVar = variantsPayload.find(v => (v.price || 0) > (v.mrp || 0) && (v.mrp || 0) > 0);
       if (invalidVar) {
-        CRMNotification.show(`Variant ${invalidVar.sku} has Selling Price (₹${invalidVar.price}) greater than MRP (₹${invalidVar.mrp}). Always MRP is bigger!`, 'error', { title: 'Pricing Error' });
+        
         return;
       }
 
@@ -27074,7 +27015,7 @@ async function handleProductFormSubmit(e) {
       const respData = await res.json().catch(() => null);
       if (!res.ok || !respData || respData.status !== 'success') {
         const errMsg = (respData && respData.message) || `Server error (${res.status}) while saving variants.`;
-        CRMNotification.show(errMsg, 'error', { title: 'Save Failed' });
+        
         return;
       }
 
@@ -27105,7 +27046,7 @@ async function handleProductFormSubmit(e) {
       saveCRMState();
       closeModal('modal-product-edit');
       refreshCatalogUIAfterProductSave(category, subcategory);
-      CRMNotification.show(`Saved ${variantsPayload.length} product variants with individual pricing & inventory!`, 'success', { title: 'Matrix Saved' });
+      
       return;
     }
 
@@ -27120,7 +27061,7 @@ async function handleProductFormSubmit(e) {
 
     // Validation: Selling price cannot exceed MRP. Always MRP is bigger!
     if (price > 0 && mrp > 0 && price > mrp) {
-      CRMNotification.show(`Selling price (₹${price}) cannot be greater than MRP (₹${mrp}). Always MRP is bigger!`, 'error', { title: 'Pricing Error' });
+      
       const mrpInput = document.getElementById('prod-form-mrp');
       if (mrpInput) {
         mrpInput.classList.add('border-rose-500', 'ring-2', 'ring-rose-200');
@@ -27182,7 +27123,7 @@ async function handleProductFormSubmit(e) {
     const respData = await res.json().catch(() => null);
     if (!res.ok || !respData || respData.status !== 'success') {
       const errMsg = (respData && respData.message) || `Server error (${res.status}) while saving product.`;
-      CRMNotification.show(errMsg, 'error', { title: 'Save Failed' });
+      
       return;
     }
 
@@ -27207,10 +27148,10 @@ async function handleProductFormSubmit(e) {
     saveCRMState();
     closeModal('modal-product-edit');
     refreshCatalogUIAfterProductSave(category, subcategory);
-    CRMNotification.show(`${sku} (${name}) price (₹${price}) saved successfully!`, 'success', { title: 'Garment Catalog Updated' });
+    
   } catch (err) {
     console.error('Critical handleProductFormSubmit error:', err);
-    CRMNotification.show('Failed to save product: ' + err.message, 'error', { title: 'Save Error' });
+    
   } finally {
     if (submitBtn) {
       submitBtn.disabled = false;
@@ -27223,7 +27164,7 @@ window.handleProductFormSubmit = handleProductFormSubmit;
 async function handleDeleteProduct() {
   const isSuperAdmin = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER && (CURRENT_USER.role === 'admin' || CURRENT_USER.role === 'Super Admin'));
   if (!isSuperAdmin && typeof canUserPerformAction === 'function' && !canUserPerformAction('catalog', 'delete')) {
-    if (typeof CRMNotification !== 'undefined') CRMNotification.show('Your assigned role does not have permission to delete products.', 'error', { title: 'Permission Denied' });
+    if (typeof CRMNotification !== 'undefined') 
     return;
   }
   const idVal = document.getElementById('prod-form-id').value;
@@ -27260,7 +27201,7 @@ async function handleDeleteProduct() {
       closeModal('modal-product-edit');
       filterCatalogGrid();
       updateOrderProductDropdown();
-      CRMNotification.show(`${p.sku || p.name} removed from catalog and database.`, 'error', { title: 'Product Deleted' });
+      
     }
   });
 }
@@ -27270,7 +27211,7 @@ window.handleDeleteProduct = handleDeleteProduct;
 async function confirmDeleteProduct(productId, isFamilyGroup = false, groupKey = null) {
   const isSuperAdmin = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER && (CURRENT_USER.role === 'admin' || CURRENT_USER.role === 'Super Admin'));
   if (!isSuperAdmin && typeof canUserPerformAction === 'function' && !canUserPerformAction('catalog', 'delete')) {
-    if (typeof CRMNotification !== 'undefined') CRMNotification.show('Your assigned role does not have permission to delete products.', 'error', { title: 'Permission Denied' });
+    if (typeof CRMNotification !== 'undefined') 
     return;
   }
   let delTargets = [];
@@ -27290,7 +27231,7 @@ async function confirmDeleteProduct(productId, isFamilyGroup = false, groupKey =
   if (delTargets.length === 0) {
     const p = (CRM_STATE.products || []).find(prod => String(prod.id) === String(productId) || String(prod.sku) === String(productId));
     if (!p) {
-      CRMNotification.show('Could not locate product details to delete.', 'error', { title: 'Product Not Found' });
+      
       return;
     }
     delTargets = [p];
@@ -27336,7 +27277,7 @@ async function confirmDeleteProduct(productId, isFamilyGroup = false, groupKey =
       }
 
       const label = delTargets.length > 1 ? `${delTargets.length} variants` : (delTargets[0].sku || delTargets[0].name);
-      CRMNotification.show(`${label} deleted from database.`, 'error', { title: 'Product Deleted' });
+      
 
       // Server MySQL removal
       delTargets.forEach(t => {
@@ -28025,7 +27966,7 @@ async function saveCategorySubmit(e) {
   );
   if (duplicateIdx >= 0) {
     handleCategoryNameInput(name);
-    CRMNotification.show(`Category "${name}" already exists! Please choose one of the suggested names.`, 'warning', { title: 'Category Exists' });
+    
     document.getElementById('new-cat-name')?.focus();
     return;
   }
@@ -28080,7 +28021,7 @@ async function saveCategorySubmit(e) {
     populateCatalogCategoryFilters();
     populateProductFormCategories(name);
     if (typeof renderCatalogGrid === 'function' && ACTIVE_VIEW === 'catalog') renderCatalogGrid('');
-    CRMNotification.show(`Category "${name}" updated successfully!`, 'success', { title: 'Category Updated' });
+    
     return;
   }
 
@@ -28115,13 +28056,13 @@ async function saveCategorySubmit(e) {
   renderCategoriesManager();
   populateCatalogCategoryFilters();
   populateProductFormCategories(name);
-  CRMNotification.show(`Category "${name}" created successfully!`, 'success', { title: 'Category Created' });
+  
 }
 
 async function deleteCategory(catId, catName) {
   const isSuperAdmin = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER && (CURRENT_USER.role === 'admin' || CURRENT_USER.role === 'Super Admin'));
   if (!isSuperAdmin && typeof canUserPerformAction === 'function' && !canUserPerformAction('catalog', 'delete')) {
-    if (typeof CRMNotification !== 'undefined') CRMNotification.show('Your assigned role does not have permission to delete categories.', 'error', { title: 'Permission Denied' });
+    if (typeof CRMNotification !== 'undefined') 
     return;
   }
   showConfirmDialog({
@@ -28155,7 +28096,7 @@ async function deleteCategory(catId, catName) {
       renderCategoriesManager();
       populateCatalogCategoryFilters();
       populateProductFormCategories();
-      CRMNotification.show(`Category "${catName}" removed.`, 'error', { title: 'Category Deleted' });
+      
     }
   });
 }
@@ -28238,7 +28179,7 @@ async function saveSubcategorySubmit(e) {
   let prefix = document.getElementById('new-subcat-prefix').value.trim().toUpperCase();
 
   if (!name || !ACTIVE_MANAGER_CATEGORY) {
-    CRMNotification.show('Please select a parent category first.', 'warning', { title: 'Missing Category' });
+    
     return;
   }
 
@@ -28253,7 +28194,7 @@ async function saveSubcategorySubmit(e) {
   );
   if (existSubIdx >= 0) {
     handleSubcategoryNameInput(name);
-    CRMNotification.show(`Subcategory "${name}" already exists under ${ACTIVE_MANAGER_CATEGORY}! Please pick a suggested unique name.`, 'warning', { title: 'Subcategory Exists' });
+    
     document.getElementById('new-subcat-name')?.focus();
     return;
   }
@@ -28275,7 +28216,7 @@ async function saveSubcategorySubmit(e) {
       wasAutoResolved = true;
     } else {
       handleSubcategoryPrefixInput(prefix);
-      CRMNotification.show(`SKU Prefix [${prefix}] is already in use! Click a suggested unique prefix below.`, 'error', { title: 'SKU Prefix Taken' });
+      
       document.getElementById('new-subcat-prefix')?.focus();
       return;
     }
@@ -28323,7 +28264,7 @@ async function saveSubcategorySubmit(e) {
       populateCatalogCategoryFilters();
       populateProductFormCategories(ACTIVE_MANAGER_CATEGORY, name);
       if (typeof renderCatalogGrid === 'function' && ACTIVE_VIEW === 'catalog') renderCatalogGrid('');
-      CRMNotification.show(`Updated "${name}" [${prefix}] successfully!`, 'success', { title: 'Subcategory Updated' });
+      
       return;
     }
   }
@@ -28360,16 +28301,16 @@ async function saveSubcategorySubmit(e) {
   populateProductFormCategories(ACTIVE_MANAGER_CATEGORY, name);
 
   if (wasAutoResolved) {
-    CRMNotification.show(`Added "${name}" with auto-assigned combined prefix [${prefix}] (Category: ${ACTIVE_MANAGER_CATEGORY})!`, 'success', { title: 'Subcategory Saved' });
+    
   } else {
-    CRMNotification.show(`Added "${name}" with prefix [${prefix}] to ${ACTIVE_MANAGER_CATEGORY}!`, 'success', { title: 'Subcategory Added' });
+    
   }
 }
 
 async function deleteSubcategory(subId, subName) {
   const isSuperAdmin = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER && (CURRENT_USER.role === 'admin' || CURRENT_USER.role === 'Super Admin'));
   if (!isSuperAdmin && typeof canUserPerformAction === 'function' && !canUserPerformAction('catalog', 'delete')) {
-    if (typeof CRMNotification !== 'undefined') CRMNotification.show('Your assigned role does not have permission to delete subcategories.', 'error', { title: 'Permission Denied' });
+    if (typeof CRMNotification !== 'undefined') 
     return;
   }
   showConfirmDialog({
@@ -28398,7 +28339,7 @@ async function deleteSubcategory(subId, subName) {
       renderCategoriesManager();
       populateCatalogCategoryFilters();
       populateProductFormCategories(ACTIVE_MANAGER_CATEGORY);
-      CRMNotification.show(`Subcategory "${subName}" removed.`, 'error', { title: 'Subcategory Deleted' });
+      
     }
   });
 }
@@ -28638,7 +28579,7 @@ async function handleCreateAttributeTypeSubmit(e) {
   const initialValsStr = (valsInput ? valsInput.value : '').trim();
 
   if (!attrName) {
-    CRMNotification.show('Please enter an attribute name (e.g. Memory, Storage).', 'warning', { title: 'Attribute Name Required' });
+    
     return;
   }
 
@@ -28696,13 +28637,13 @@ async function handleCreateAttributeTypeSubmit(e) {
   renderAttributesManager();
   switchAttributeManagerTab('custom:' + finalAttrName);
   renderProductFormAttributeChips();
-  CRMNotification.show(`Added "${finalAttrName}" attribute feature with dynamic product chips!`, 'success', { title: 'Attribute Feature Added' });
+  
 }
 
 async function handleCustomAttributeValueSubmit(e) {
   if (e && e.preventDefault) e.preventDefault();
   if (!ACTIVE_CUSTOM_ATTR_NAME) {
-    CRMNotification.show('Please select or create an attribute first.', 'warning', { title: 'No Attribute Selected' });
+    
     return;
   }
 
@@ -28745,7 +28686,7 @@ async function handleCustomAttributeValueSubmit(e) {
   renderCustomAttributeView(ACTIVE_CUSTOM_ATTR_NAME);
   renderAttributesManager();
   renderProductFormAttributeChips();
-  CRMNotification.show(`Added ${addedCount} value(s) to ${ACTIVE_CUSTOM_ATTR_NAME}!`, 'success', { title: 'Values Added' });
+  
 }
 
 async function deleteCustomAttributeValue(attrName, val) {
@@ -28778,7 +28719,7 @@ async function deleteCustomAttributeValue(attrName, val) {
   renderAttributesManager();
   renderProductFormAttributeChips();
   calculateProductVariantMatrix();
-  CRMNotification.show(`Removed "${val}" from ${attrName}.`, 'info', { title: 'Value Removed' });
+  
 }
 
 async function confirmDeleteCurrentAttributeType() {
@@ -28822,7 +28763,7 @@ async function confirmDeleteCurrentAttributeType() {
       renderAttributesManager();
       renderProductFormAttributeChips();
       calculateProductVariantMatrix();
-      CRMNotification.show(`Deleted attribute "${attrName}".`, 'error', { title: 'Attribute Deleted' });
+      
     }
   });
 }
@@ -28850,7 +28791,7 @@ async function saveAttributeSubmit(e, type) {
     }
 
     if (!specVal) {
-      CRMNotification.show('Please enter specification content / value.', 'warning', { title: 'Missing Specification' });
+      
       return;
     }
 
@@ -28911,7 +28852,7 @@ async function saveAttributeSubmit(e, type) {
     if (document.getElementById('new-attr-spec-content')) document.getElementById('new-attr-spec-content').value = '';
     renderAttributesManager();
     renderProductFormAttributeChips();
-    CRMNotification.show(`Added ${addedCount} single specification badge(s) for "${val}"!`, 'success', { title: 'Specifications Added' });
+    
     return;
   }
 
@@ -28939,7 +28880,7 @@ async function saveAttributeSubmit(e, type) {
 
   renderAttributesManager();
   renderProductFormAttributeChips();
-  CRMNotification.show(`Added ${type}: "${val}" to catalog attributes!`, 'warning', { title: 'Attribute Added' });
+  
 }
 
 async function deleteAttribute(type, val, id, extra) {
@@ -28975,7 +28916,7 @@ async function deleteAttribute(type, val, id, extra) {
 
   renderAttributesManager();
   renderProductFormAttributeChips();
-  CRMNotification.show(`Removed ${type} "${val}".`, 'info', { title: 'Attribute Removed' });
+  
 }
 
 // -------------------------------------------------------------------------
@@ -28984,14 +28925,12 @@ async function deleteAttribute(type, val, id, extra) {
 function openQuickStockModal(productId) {
   const isSuperAdmin = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER && (CURRENT_USER.role === 'admin' || CURRENT_USER.role === 'Super Admin'));
   if (!isSuperAdmin && typeof canUserPerformAction === 'function' && !canUserPerformAction('catalog', 'edit')) {
-    if (typeof CRMNotification !== 'undefined') CRMNotification.show('Your assigned role does not have permission to edit product stock.', 'error', { title: 'Permission Denied' });
+    if (typeof CRMNotification !== 'undefined') 
     return;
   }
   const p = (CRM_STATE.products || []).find(prod => String(prod.id) === String(productId) || String(prod.sku) === String(productId));
   if (!p) {
-    if (typeof CRMNotification !== 'undefined') {
-      CRMNotification.show(`Unable to find product with ID ${productId}`, 'warning', { title: 'Product Not Found' });
-    }
+    
     return;
   }
 
@@ -29024,7 +28963,7 @@ async function handleQuickStockSubmit(e) {
   if (e && e.preventDefault) e.preventDefault();
   const isSuperAdmin = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER && (CURRENT_USER.role === 'admin' || CURRENT_USER.role === 'Super Admin'));
   if (!isSuperAdmin && typeof canUserPerformAction === 'function' && !canUserPerformAction('catalog', 'edit')) {
-    if (typeof CRMNotification !== 'undefined') CRMNotification.show('Your assigned role does not have permission to edit product stock.', 'error', { title: 'Permission Denied' });
+    if (typeof CRMNotification !== 'undefined') 
     return;
   }
   const idVal = document.getElementById('quick-stock-product-id').value;
@@ -29068,7 +29007,7 @@ async function handleQuickStockSubmit(e) {
   filterCatalogGrid();
   updateOrderProductDropdown();
   if (typeof refreshVariantsModalIfOpen === 'function') refreshVariantsModalIfOpen();
-  CRMNotification.show(`${p.sku || p.name} stock adjusted to ${newPhysical} units (${reason}).`, 'info', { title: 'Restock Completed' });
+  
 }
 window.handleQuickStockSubmit = handleQuickStockSubmit;
 
@@ -29196,13 +29135,13 @@ window.generateBatchProductsWhatsAppText = generateBatchProductsWhatsAppText;
 
 function openBulkDirectShareModal() {
   if (BULK_SELECTED_PRODUCT_IDS.size === 0) {
-    CRMNotification.show('Please select at least 1 garment using checkboxes to share on WhatsApp.', 'warning', { title: 'Select Products First' });
+    
     return;
   }
 
   const selectedProducts = (CRM_STATE.products || []).filter(p => BULK_SELECTED_PRODUCT_IDS.has(String(p.id)));
   if (selectedProducts.length === 0) {
-    CRMNotification.show('Could not locate selected product details.', 'warning', { title: 'Notice' });
+    
     return;
   }
 
@@ -29299,7 +29238,7 @@ function openDirectShareModal(targetId, isFamily = false) {
   }
 
   if (!p) {
-    CRMNotification.show('Product not found in catalog state.', 'error', { title: 'Product Error' });
+    
     return;
   }
 
@@ -29453,7 +29392,7 @@ async function saveDirectShareCustomCaption(silent = false) {
 
   const text = (document.getElementById('direct-share-message-text')?.value || '').trim();
   if (!text) {
-    if (!silent) CRMNotification.show('Caption cannot be empty.', 'warning', { title: 'Notice' });
+    if (!silent) 
     return;
   }
 
@@ -29475,7 +29414,7 @@ async function saveDirectShareCustomCaption(silent = false) {
 
     updateDirectShareCaptionBadge(true);
     if (!silent) {
-      CRMNotification.show('Edited caption saved for selected batch products!', 'warning', { title: 'Content Saved' });
+      
       playChime('order');
     }
     return;
@@ -29508,7 +29447,7 @@ async function saveDirectShareCustomCaption(silent = false) {
 
     updateDirectShareCaptionBadge(true);
     if (!silent) {
-      CRMNotification.show('Edited caption saved for all variants of this product!', 'success', { title: 'Content Saved' });
+      
       playChime('order');
     }
     return;
@@ -29549,7 +29488,7 @@ async function saveDirectShareCustomCaption(silent = false) {
 
   if (!silent) {
     const label = p ? (p.sku || p.name) : 'Product';
-    CRMNotification.show(`Edited caption saved! This content will now be used for every share of ${label}.`, 'success', { title: 'Content Saved' });
+    
     playChime('order');
   }
 }
@@ -29572,7 +29511,7 @@ async function resetDirectShareCaptionToDefault() {
       document.getElementById('direct-share-message-text').value = generateBatchWhatsAppText(selectedProds);
     }
     updateDirectShareCaptionBadge(false);
-    CRMNotification.show('Restored auto-generated details for batch selection.', 'warning', { title: 'Caption Reset' });
+    
     return;
   }
 
@@ -29593,7 +29532,7 @@ async function resetDirectShareCaptionToDefault() {
 
     document.getElementById('direct-share-message-text').value = generateFamilyProductWhatsAppText(group);
     updateDirectShareCaptionBadge(false);
-    CRMNotification.show(`Restored auto-generated all-variant details for ${group.name}.`, 'info', { title: 'Caption Reset' });
+    
     return;
   }
 
@@ -29618,7 +29557,7 @@ async function resetDirectShareCaptionToDefault() {
 
   document.getElementById('direct-share-message-text').value = generateProductWhatsAppText(p);
   updateDirectShareCaptionBadge(false);
-  CRMNotification.show(`Restored auto-generated specifications for ${p.sku}.`, 'info', { title: 'Caption Reset' });
+  
 }
 
 // -------------------------------------------------------------------------
@@ -29843,7 +29782,7 @@ async function handleDirectShareSubmit(e) {
     const rawIds = idVal.split(',').map(s => s.trim()).filter(Boolean);
     batchProducts = (CRM_STATE.products || []).filter(prod => rawIds.includes(String(prod.id)));
     if (batchProducts.length === 0) {
-      CRMNotification.show('No selected products found to dispatch.', 'error', { title: 'Product Error' });
+      
       return;
     }
     p = batchProducts[0];
@@ -29861,13 +29800,13 @@ async function handleDirectShareSubmit(e) {
   }
 
   if (!p) {
-    CRMNotification.show('Product details not loaded. Please select product again.', 'error', { title: 'Product Error' });
+    
     return;
   }
 
   const messageText = (document.getElementById('direct-share-message-text').value || '').trim();
   if (!messageText) {
-    CRMNotification.show('Please enter or generate a message caption before sending.', 'warning', { title: 'Notice' });
+    
     return;
   }
 
@@ -29877,7 +29816,7 @@ async function handleDirectShareSubmit(e) {
   const totalCount = selectedCustIds.length + customPhones.length;
 
   if (totalCount === 0) {
-    CRMNotification.show('Please select at least one contact or enter a custom phone number.', 'warning', { title: 'Select Recipients' });
+    
     return;
   }
 
@@ -29897,7 +29836,7 @@ async function handleDirectShareSubmit(e) {
   closeModal('modal-direct-share-product');
   playChime('order');
   const targetLabel = isBatchShare ? `${batchProducts.length} selected garments` : (isFamilyShare && group ? `${group.name} (${group.variantCount} variants)` : (p.sku || p.name));
-  CRMNotification.show(`Broadcasting ${targetLabel} to ${totalCount} recipient(s)...`, 'success', { title: 'WhatsApp Dispatching' });
+  
 
   let successCount = 0;
   let failCount = 0;
@@ -30028,10 +29967,10 @@ async function handleDirectShareSubmit(e) {
     ? `${batchProducts.length} garments`
     : (p.sku || p.name || 'Product');
   if (failCount === 0) {
-    CRMNotification.show(`Successfully sent ${productSkuOrName} to ${successCount} recipient(s)!`, 'success', { title: 'Product Dispatched! 🚀' });
+    
     playChime('delivered');
   } else {
-    CRMNotification.show(`Sent to ${successCount} recipient(s). ${failCount} recipient(s) failed.`, 'error', { title: 'Dispatch Completed' });
+    
   }
 }
 
@@ -30056,9 +29995,9 @@ function copyProductWhatsAppText(productId) {
 
   const skuLabel = isFamilyShare ? (groupKey || 'All Variants') : (p ? p.sku : 'Product');
   navigator.clipboard.writeText(text).then(() => {
-    CRMNotification.show(`Formatted WhatsApp card for ${skuLabel} copied!`, 'success', { title: 'Copied to Clipboard' });
+    
   }).catch(() => {
-    CRMNotification.show(`Text ready to paste into WhatsApp!`, 'success', { title: 'Copied' });
+    
   });
 }
 
@@ -30105,7 +30044,7 @@ function openDirectWhatsAppWeb(productId) {
     : `https://web.whatsapp.com/send?text=${encodeURIComponent(text)}`;
 
   window.open(waUrl, '_blank');
-  CRMNotification.show('Opening direct chat preview in WhatsApp Web!', 'success', { title: 'WhatsApp Web Opened' });
+  
 }
 
 // Expose direct WhatsApp product dispatch functions to window
@@ -30160,7 +30099,7 @@ async function refreshCatalogStockFromAPI(btnEl) {
     if (typeof updateCatalogKPICards === 'function') updateCatalogKPICards();
     if (icon) icon.classList.remove('animate-spin');
     if (btnEl) btnEl.disabled = false;
-    CRMNotification.show('All garment inventory levels and catalog taxonomy are live.', 'success', { title: 'Stock Synchronized' });
+    
   }
 }
 window.refreshCatalogStockFromAPI = refreshCatalogStockFromAPI;
@@ -30204,7 +30143,7 @@ function switchOrdersSubmodule(submodule) {
     canUserPerformAction('orders', 'delete')
   ));
   if (!hasOrdersAccess) {
-    if (typeof CRMNotification !== 'undefined') CRMNotification.show('Your assigned role does not have permission to access sales orders.', 'error', { title: 'Access Restricted' });
+    if (typeof CRMNotification !== 'undefined') 
     return;
   }
   ACTIVE_ORDERS_SUBMODULE = submodule || 'dashboard';
@@ -30298,7 +30237,7 @@ window.switchOrdersSubmodule = switchOrdersSubmodule;
 function reassignOrderStaff(orderId, newStaffId) {
   const isSuperAdmin = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER && (CURRENT_USER.role === 'admin' || CURRENT_USER.role === 'Super Admin'));
   if (!isSuperAdmin && typeof canUserPerformAction === 'function' && !canUserPerformAction('orders', 'edit')) {
-    if (typeof CRMNotification !== 'undefined') CRMNotification.show('Your assigned role does not have permission to reassign order staff.', 'error', { title: 'Permission Denied' });
+    if (typeof CRMNotification !== 'undefined') 
     return;
   }
   const ord = (CRM_STATE?.orders || []).find(o => o.id === orderId);
@@ -30334,7 +30273,7 @@ function reassignOrderStaff(orderId, newStaffId) {
   saveCRMState();
   renderOrdersDashboard();
   renderOrdersHistoryTable();
-  CRMNotification.show(`Order ${orderId} credited to ${staffObj.name}`, 'info', { title: 'Order Reassigned' });
+  
 }
 window.reassignOrderStaff = reassignOrderStaff;
 
@@ -30410,9 +30349,7 @@ function clearOrdersDateFilter() {
   renderOrdersDashboard();
   renderOrdersHistoryTable();
   if (typeof updateOrdersPipelineUI === 'function') updateOrdersPipelineUI();
-  if (typeof CRMNotification !== 'undefined') {
-    CRMNotification.show('Showing all orders.', 'info', { title: 'Date Filter Reset' });
-  }
+  
 }
 window.clearOrdersDateFilter = clearOrdersDateFilter;
 
@@ -30899,7 +30836,7 @@ function renderOrdersHistoryTable() {
           ${ord.upiTransactionId ? `
             <div class="flex items-center gap-1 text-[10px] font-mono text-slate-600">
               <span class="text-slate-400">UTR:</span>
-              <span class="font-bold text-slate-800 bg-slate-100 hover:bg-slate-200 px-1 rounded cursor-pointer" onclick="navigator.clipboard.writeText('${ord.upiTransactionId}'); if(typeof CRMNotification !== 'undefined') CRMNotification.show('UPI UTR copied to clipboard', 'success', { title: 'Copied' })" title="Click to copy UTR">${ord.upiTransactionId}</span>
+              <span class="font-bold text-slate-800 bg-slate-100 hover:bg-slate-200 px-1 rounded cursor-pointer" onclick="navigator.clipboard.writeText('${ord.upiTransactionId}'); if(typeof CRMNotification !== 'undefined') " title="Click to copy UTR">${ord.upiTransactionId}</span>
             </div>
           ` : ''}
         </div>
@@ -30939,7 +30876,7 @@ function renderOrdersHistoryTable() {
           <td class="py-3.5 px-4 font-mono font-bold text-slate-900 whitespace-nowrap">
             <div class="flex items-center gap-1.5">
               <span class="text-xs text-brand-wa font-black">${ord.id}</span>
-              <button onclick="navigator.clipboard.writeText('${ord.id}'); if(typeof CRMNotification !== 'undefined') CRMNotification.show('Order ID copied', 'success', { title: 'Copied' })" class="text-slate-400 hover:text-slate-600 cursor-pointer" title="Copy Order ID">
+              <button onclick="navigator.clipboard.writeText('${ord.id}'); if(typeof CRMNotification !== 'undefined') " class="text-slate-400 hover:text-slate-600 cursor-pointer" title="Copy Order ID">
                 <span class="material-symbols-outlined text-[14px]">content_copy</span>
               </button>
             </div>
@@ -31186,7 +31123,7 @@ function renderOrdersHistoryTable() {
             <div>
               <div class="flex items-center gap-1.5">
                 <span class="text-xs text-brand-wa font-black font-mono">${ord.id}</span>
-                <button type="button" onclick="navigator.clipboard.writeText('${ord.id}'); if(typeof CRMNotification !== 'undefined') CRMNotification.show('Order ID copied', 'success', { title: 'Copied' })" class="text-slate-400 hover:text-slate-600 p-0.5 cursor-pointer">
+                <button type="button" onclick="navigator.clipboard.writeText('${ord.id}'); if(typeof CRMNotification !== 'undefined') " class="text-slate-400 hover:text-slate-600 p-0.5 cursor-pointer">
                   <span class="material-symbols-outlined text-[13px]">content_copy</span>
                 </button>
               </div>
@@ -31292,7 +31229,7 @@ function renderOrdersHistoryTable() {
               ${ord.upiTransactionId ? `
                 <div class="text-[9px] font-mono text-slate-600">
                   <span class="text-slate-400">UTR:</span>
-                  <span class="font-bold bg-white px-1 rounded border border-slate-200 cursor-pointer" onclick="navigator.clipboard.writeText('${ord.upiTransactionId}'); if(typeof CRMNotification !== 'undefined') CRMNotification.show('UPI UTR copied to clipboard', 'success', { title: 'Copied' })">${ord.upiTransactionId}</span>
+                  <span class="font-bold bg-white px-1 rounded border border-slate-200 cursor-pointer" onclick="navigator.clipboard.writeText('${ord.upiTransactionId}'); if(typeof CRMNotification !== 'undefined') ">${ord.upiTransactionId}</span>
                 </div>
               ` : ''}
             </div>
@@ -31369,14 +31306,14 @@ window.renderOrdersHistoryTable = renderOrdersHistoryTable;
 function updateOrderStatus(orderId, newStatus) {
   const isSuperAdmin = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER && (CURRENT_USER.role === 'admin' || CURRENT_USER.role === 'Super Admin'));
   if (!isSuperAdmin && typeof canUserPerformAction === 'function' && !canUserPerformAction('orders', 'edit')) {
-    if (typeof CRMNotification !== 'undefined') CRMNotification.show('Your assigned role does not have permission to update order status.', 'error', { title: 'Permission Denied' });
+    if (typeof CRMNotification !== 'undefined') 
     return;
   }
 
   // Strict Validation: Only the 5 standard stages + CANCELLED are permitted
   const validStatuses = ['PLACED', 'PACKED', 'SHIPPED', 'OUT_FOR_DELIVERY', 'DELIVERED', 'CANCELLED'];
   if (!validStatuses.includes(newStatus)) {
-    if (typeof CRMNotification !== 'undefined') CRMNotification.show(`"${newStatus}" is not a valid order status value.`, 'error', { title: 'Invalid Status' });
+    if (typeof CRMNotification !== 'undefined') 
     return;
   }
 
@@ -31415,7 +31352,7 @@ function updateOrderStatus(orderId, newStatus) {
     CANCELLED: 'Cancelled'
   };
   const label = statusLabels[newStatus] || newStatus;
-  CRMNotification.show(`Order ${orderId} marked as ${label}.`, 'success', { title: 'Order Status Updated' });
+  
   if (typeof playChime === 'function') playChime('order');
 }
 window.updateOrderStatus = updateOrderStatus;
@@ -31429,7 +31366,7 @@ let ACTIVE_SHIPPING_DISPATCH_ORDER = null;
 function handleOrderStatusChange(orderId, newStatus, selectEl) {
   const isSuperAdmin = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER && (CURRENT_USER.role === 'admin' || CURRENT_USER.role === 'Super Admin'));
   if (!isSuperAdmin && typeof canUserPerformAction === 'function' && !canUserPerformAction('orders', 'edit')) {
-    if (typeof CRMNotification !== 'undefined') CRMNotification.show('Your assigned role does not have permission to change order status.', 'error', { title: 'Permission Denied' });
+    if (typeof CRMNotification !== 'undefined') 
     if (selectEl) selectEl.value = selectEl.getAttribute('data-prev') || selectEl.value;
     return;
   }
@@ -31453,12 +31390,12 @@ window.handleOrderStatusChange = handleOrderStatusChange;
 function openShippingDispatchModal(orderId) {
   const isSuperAdmin = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER && (CURRENT_USER.role === 'admin' || CURRENT_USER.role === 'Super Admin'));
   if (!isSuperAdmin && typeof canUserPerformAction === 'function' && !canUserPerformAction('orders', 'edit')) {
-    if (typeof CRMNotification !== 'undefined') CRMNotification.show('Your assigned role does not have permission to edit shipping or tracking details.', 'error', { title: 'Permission Denied' });
+    if (typeof CRMNotification !== 'undefined') 
     return;
   }
   const ord = (CRM_STATE?.orders || []).find(o => o.id === orderId);
   if (!ord) {
-    CRMNotification.show(`Cannot find order #${orderId}`, 'error', { title: 'Order Not Found' });
+    
     return;
   }
 
@@ -31607,11 +31544,7 @@ function addNewCourierPartnerOption() {
 
   const name = input.value.trim();
   if (!name) {
-    if (typeof CRMNotification !== 'undefined') {
-      CRMNotification.show('Please enter a courier partner name.', 'warning', { title: 'Courier Name Required' });
-    } else {
-      alert('Please enter a courier partner name.');
-    }
+    alert('Please enter a courier partner name.');
     input.focus();
     return;
   }
@@ -31649,9 +31582,7 @@ function addNewCourierPartnerOption() {
   // Close input box
   toggleAddCustomCourierInput(false);
 
-  if (typeof CRMNotification !== 'undefined') {
-    CRMNotification.show(`"${name}" added and selected.`, 'warning', { title: 'Courier Added' });
-  }
+  
 }
 window.addNewCourierPartnerOption = addNewCourierPartnerOption;
 
@@ -31718,7 +31649,7 @@ window.updateShippingWhatsAppPreview = updateShippingWhatsAppPreview;
 function confirmShippingDispatch() {
   const isSuperAdmin = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER && (CURRENT_USER.role === 'admin' || CURRENT_USER.role === 'Super Admin'));
   if (!isSuperAdmin && typeof canUserPerformAction === 'function' && !canUserPerformAction('orders', 'edit')) {
-    if (typeof CRMNotification !== 'undefined') CRMNotification.show('Your assigned role does not have permission to confirm shipping dispatch.', 'error', { title: 'Permission Denied' });
+    if (typeof CRMNotification !== 'undefined') 
     return;
   }
   const ord = ACTIVE_SHIPPING_DISPATCH_ORDER;
@@ -31730,12 +31661,12 @@ function confirmShippingDispatch() {
   const sendWhatsApp = document.getElementById('ship-send-whatsapp')?.checked;
 
   if (!courierName) {
-    CRMNotification.show('Please enter or select a courier name.', 'warning', { title: 'Courier Required' });
+    
     document.getElementById('ship-courier-name')?.focus();
     return;
   }
   if (!trackingId) {
-    CRMNotification.show('Please enter the Shipping ID / Tracking Number (AWB).', 'warning', { title: 'Shipping ID Required' });
+    
     document.getElementById('ship-tracking-id')?.focus();
     return;
   }
@@ -31794,7 +31725,7 @@ function confirmShippingDispatch() {
   closeModal('modal-order-shipping-dispatch');
   ACTIVE_SHIPPING_DISPATCH_ORDER = null;
 
-  CRMNotification.show(`Order ${ord.id} marked as Shipped via ${courierName}.`, 'success', { title: 'Order Dispatched' });
+  
   if (typeof playChime === 'function') playChime('order');
 }
 window.confirmShippingDispatch = confirmShippingDispatch;
@@ -31916,9 +31847,7 @@ function downloadOrdersDashboardReport() {
   const dateSuffix = (fromVal && toVal) ? ("_" + fromVal + "_to_" + toVal) : ("_" + new Date().toISOString().split('T')[0]);
   const filename = "GRM_WhatsApp_Sales_Dashboard_Report" + dateSuffix + ".csv";
   downloadOrdersCSVBlob(filename, csvContent);
-  if (typeof CRMNotification !== 'undefined') {
-    CRMNotification.show(orders.length + ' orders exported' + (fromVal || toVal ? ' for chosen date range.' : '.'), 'success', { title: 'Report Downloaded' });
-  }
+  
 }
 window.downloadOrdersDashboardReport = downloadOrdersDashboardReport;
 
@@ -31969,9 +31898,7 @@ function downloadStaffOrdersReport() {
   const dateSuffix = (fromVal && toVal) ? ("_" + fromVal + "_to_" + toVal) : ("_" + new Date().toISOString().split('T')[0]);
   const filename = "GRM_Staff_Sales_Breakdown" + dateSuffix + ".csv";
   downloadOrdersCSVBlob(filename, csvContent);
-  if (typeof CRMNotification !== 'undefined') {
-    CRMNotification.show(staffMembers.length + ' staff member records exported' + (fromVal || toVal ? ' for chosen date range.' : '.'), 'success', { title: 'Staff Breakdown Downloaded' });
-  }
+  
 }
 window.downloadStaffOrdersReport = downloadStaffOrdersReport;
 
@@ -32046,9 +31973,7 @@ function downloadOrdersHistoryCSV() {
   const dateSuffix = (fromVal && toVal) ? ("_" + fromVal + "_to_" + toVal) : ("_" + new Date().toISOString().split('T')[0]);
   const filename = "GRM_Orders_History_" + (statusFilter !== 'ALL' ? statusFilter.toLowerCase() + "_" : '') + dateSuffix + ".csv";
   downloadOrdersCSVBlob(filename, csvContent);
-  if (typeof CRMNotification !== 'undefined') {
-    CRMNotification.show(orders.length + ' order records downloaded' + (fromVal || toVal ? ' for chosen date range.' : '.'), 'success', { title: 'Order History Exported' });
-  }
+  
 }
 window.downloadOrdersHistoryCSV = downloadOrdersHistoryCSV;
 
@@ -32153,7 +32078,7 @@ function handlePackingSlipLogoUpload(event) {
   if (!file) return;
 
   if (file.size > 2 * 1024 * 1024) {
-    CRMNotification.show('Please upload a logo image smaller than 2MB.', 'warning', { title: 'File Too Large' });
+    
     return;
   }
 
@@ -32174,7 +32099,7 @@ function handlePackingSlipLogoUpload(event) {
     cfg.logoDataUrl = dataUrl;
     savePackingSlipConfig(cfg);
     updatePackingSlipLivePreview();
-    CRMNotification.show('Company logo updated and saved.', 'success', { title: 'Logo Uploaded' });
+    
   };
   reader.readAsDataURL(file);
 }
@@ -32198,7 +32123,7 @@ function removePackingSlipLogo() {
   cfg.logoDataUrl = '';
   savePackingSlipConfig(cfg);
   updatePackingSlipLivePreview();
-  CRMNotification.show('Logo removed from packing slip.', 'info', { title: 'Logo Removed' });
+  
 }
 window.removePackingSlipLogo = removePackingSlipLogo;
 
@@ -32303,7 +32228,7 @@ function saveCurrentPackingSlipConfig() {
   const formCfg = readCurrentPackingSlipForm();
   savePackingSlipConfig(formCfg);
   updatePackingSlipLivePreview();
-  CRMNotification.show('Packing slip positions & custom layout saved successfully.', 'success', { title: 'Settings Saved' });
+  
 }
 window.saveCurrentPackingSlipConfig = saveCurrentPackingSlipConfig;
 
@@ -32323,7 +32248,7 @@ function refreshPackingSlipConfig(btnEl) {
     setTimeout(() => {
       if (icon) icon.classList.remove('animate-spin');
       if (btnEl) btnEl.disabled = false;
-      CRMNotification.show('Configuration and live label preview reloaded.', 'success', { title: 'Packing Slip Refreshed' });
+      
     }, 250);
   }
 }
@@ -32343,7 +32268,7 @@ function resetPackingSlipConfigToDefault() {
       savePackingSlipConfig(CRM_PACKING_SLIP_DEFAULT_CONFIG);
       renderPackingSlipConfigPage();
       updatePackingSlipLivePreview();
-      CRMNotification.show('Packing slip configuration restored to defaults.', 'info', { title: 'Reset Complete' });
+      
     }
   });
 }
@@ -33006,7 +32931,7 @@ window.testPrintPreviewPackingSlip = testPrintPreviewPackingSlip;
 function openOrderPackingSlipModal(orderId) {
   const ord = (CRM_STATE?.orders || []).find(o => String(o.id) === String(orderId));
   if (!ord) {
-    if (typeof CRMNotification !== 'undefined') CRMNotification.show('Could not locate order ' + orderId, 'error', { title: 'Order Not Found' });
+    if (typeof CRMNotification !== 'undefined') 
     return;
   }
   const cfg = getPackingSlipConfig();
@@ -33048,7 +32973,7 @@ function openBatchPackingSlipsModal() {
   }
 
   if (filtered.length === 0) {
-    CRMNotification.show('No orders available to generate packing slips.', 'warning', { title: 'No Orders' });
+    
     return;
   }
 
@@ -33134,7 +33059,7 @@ window.printPackingSlipDocument = printPackingSlipDocument;
 function openOrderInvoiceModal(orderId) {
   const ord = (CRM_STATE?.orders || []).find(o => String(o.id) === String(orderId));
   if (!ord) {
-    if (typeof CRMNotification !== 'undefined') CRMNotification.show('Could not locate order ' + orderId, 'error', { title: 'Order Not Found' });
+    if (typeof CRMNotification !== 'undefined') 
     return;
   }
 
@@ -33363,7 +33288,7 @@ function refreshOrdersFromDB(btnEl) {
       if (btnEl) {
         btnEl.disabled = false;
         const total = (CRM_STATE?.orders || []).length;
-        CRMNotification.show(`${total} orders loaded from database.`, 'success', { title: 'Orders Synced' });
+        
       }
     });
 }
@@ -33542,7 +33467,7 @@ function exportAllCustomerDetails() {
   });
 
   if (customers.length === 0) {
-    CRMNotification.show('No customer records available to export.', 'warning', { title: 'No Data' });
+    
     return;
   }
 
@@ -33619,7 +33544,7 @@ function exportAllCustomerDetails() {
   document.body.removeChild(link);
   URL.revokeObjectURL(url);
 
-  CRMNotification.show(`Successfully exported all ${exportList.length} customer records to CSV.`, 'success', { title: 'Customers Exported! 📊' });
+  
   if (typeof playChime === 'function') playChime('order');
 }
 window.exportAllCustomerDetails = exportAllCustomerDetails;
@@ -33830,9 +33755,7 @@ function renderCustomerRequirementsTable() {
 
 function openAddRequirementModal() {
   if (typeof canUserPerformAction === 'function' && !canUserPerformAction('customers', 'create')) {
-    if (typeof CRMNotification !== 'undefined') {
-      CRMNotification.show('Your assigned role does not have permission to add customer requirements.', 'error', { title: 'Permission Denied' });
-    }
+    
     return;
   }
   const modal = document.getElementById('modal-add-customer-requirement');
@@ -33858,9 +33781,7 @@ window.openAddRequirementModal = openAddRequirementModal;
 
 function openEditRequirementModal(id) {
   if (typeof canUserPerformAction === 'function' && !canUserPerformAction('customers', 'edit')) {
-    if (typeof CRMNotification !== 'undefined') {
-      CRMNotification.show('Your assigned role does not have permission to edit customer requirements.', 'error', { title: 'Permission Denied' });
-    }
+    
     return;
   }
   const modal = document.getElementById('modal-add-customer-requirement');
@@ -33868,9 +33789,7 @@ function openEditRequirementModal(id) {
 
   const item = (CUSTOMER_REQUIREMENTS_CACHE || []).find(r => Number(r.id) === Number(id));
   if (!item) {
-    if (typeof CRMNotification !== 'undefined') {
-      CRMNotification.show('Could not find requirement record to edit.', 'warning', { title: 'Not Found' });
-    }
+    
     return;
   }
 
@@ -33945,11 +33864,7 @@ async function submitCustomerRequirementForm(event) {
   }
 
   if (!payload.customer_name || !payload.phone || !payload.dress || !payload.dress_requirement) {
-    if (typeof CRMNotification !== 'undefined') {
-      CRMNotification.show('Please fill in Customer Name, Phone No, Dress, and Dress Requirement.', 'warning', { title: 'Missing Fields' });
-    } else {
-      alert('Please fill in Customer Name, Phone No, Dress, and Dress Requirement.');
-    }
+    alert('Please fill in Customer Name, Phone No, Dress, and Dress Requirement.');
     if (submitBtn) {
       submitBtn.disabled = false;
       if (btnTextEl) btnTextEl.textContent = isEditing ? 'Update Details' : 'Save Requirement';
@@ -33969,25 +33884,17 @@ async function submitCustomerRequirementForm(event) {
 
     if (result && result.status === 'success') {
       const msg = isEditing ? 'Customer requirement updated successfully.' : 'Customer requirement saved to database.';
-      if (typeof CRMNotification !== 'undefined') {
-        CRMNotification.show(msg, 'success', { title: 'Success' });
-      }
+      
       closeAddRequirementModal();
       form.reset();
       if (document.getElementById('req-id')) document.getElementById('req-id').value = '';
       await loadCustomerRequirements();
     } else {
-      if (typeof CRMNotification !== 'undefined') {
-        CRMNotification.show(result.message || 'Failed to save requirement', 'error', { title: 'Error' });
-      } else {
-        alert(result.message || 'Failed to save requirement');
-      }
+    alert(result.message || 'Failed to save requirement');
     }
   } catch (err) {
     console.error('Error saving customer requirement:', err);
-    if (typeof CRMNotification !== 'undefined') {
-      CRMNotification.show('Failed to communicate with server. Please try again.', 'error', { title: 'Network Error' });
-    }
+    
   } finally {
     if (submitBtn) {
       submitBtn.disabled = false;
@@ -34000,9 +33907,7 @@ window.submitCustomerRequirementForm = submitCustomerRequirementForm;
 
 async function deleteCustomerRequirement(id) {
   if (typeof canUserPerformAction === 'function' && !canUserPerformAction('customers', 'delete')) {
-    if (typeof CRMNotification !== 'undefined') {
-      CRMNotification.show('Your assigned role does not have permission to delete customer requirements.', 'error', { title: 'Permission Denied' });
-    }
+    
     return;
   }
   showConfirmDialog({
@@ -34023,21 +33928,15 @@ async function deleteCustomerRequirement(id) {
         });
         const result = await res.json();
         if (result && result.status === 'success') {
-          if (typeof CRMNotification !== 'undefined') {
-            CRMNotification.show('Requirement deleted successfully', 'success', { title: 'Deleted' });
-          }
+          
           CUSTOMER_REQUIREMENTS_CACHE = CUSTOMER_REQUIREMENTS_CACHE.filter(r => Number(r.id) !== Number(id));
           renderCustomerRequirementsTable();
         } else {
-          if (typeof CRMNotification !== 'undefined') {
-            CRMNotification.show(result.message || 'Failed to delete requirement', 'error', { title: 'Error' });
-          }
+          
         }
       } catch (err) {
         console.error('Error deleting requirement:', err);
-        if (typeof CRMNotification !== 'undefined') {
-          CRMNotification.show('Failed to delete requirement', 'error', { title: 'Error' });
-        }
+        
       }
     }
   });
@@ -34377,7 +34276,7 @@ function fetchQRStatusFromCrmApi(icon, btnEl, toastMessage = 'Connected lines sy
       if (icon) icon.classList.remove('animate-spin');
       if (btnEl) {
         btnEl.disabled = false;
-        CRMNotification.show(toastMessage, 'success', { title: 'WhatsApp Lines Refreshed' });
+        
       }
     });
 }
@@ -34423,7 +34322,7 @@ function fetchQRBridgeStatus(btnEl) {
         if (icon) icon.classList.remove('animate-spin');
         if (btnEl) {
           btnEl.disabled = false;
-          CRMNotification.show('Live multi-account connection status checked.', 'success', { title: 'WhatsApp Lines Refreshed' });
+          
         }
       })
       .catch((err) => {
@@ -34444,11 +34343,11 @@ function refreshQRCodeBridge() {
     body: JSON.stringify({ accountId: 'account_1' })
   })
     .then(() => {
-      CRMNotification.show('Generating fresh scan QR code', 'success', { title: 'Refreshing QR Code...' });
+      
       setTimeout(fetchQRBridgeStatus, 1200);
     })
     .catch(() => {
-      CRMNotification.show('Make sure Node.js bridge server is running on port 3000', 'error', { title: 'Bridge Offline' });
+      
     });
 }
 
@@ -34806,7 +34705,7 @@ function connectAndOpenWhatsAppChats(accountId, connectedNumber, label) {
     renderInbox();
     if (typeof playChime === 'function') playChime('order');
 
-    CRMNotification.show(`Switched active CRM WhatsApp line to: ${cleanPhone}. Live chats loaded.`, 'success', { title: 'Connected Successfully!' });
+    
   });
 }
 
@@ -34815,12 +34714,12 @@ function generateFreshAccountQR(accountId) {
   const _isSuperAdminQr = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER && (CURRENT_USER.role === 'admin' || CURRENT_USER.role === 'Super Admin'));
   if (!_isSuperAdminQr && typeof canUserPerformAction === 'function') {
     if (!canUserPerformAction('settings', 'create')) {
-      if (typeof CRMNotification !== 'undefined') CRMNotification.show('Generating new QR codes is restricted.', 'error', { title: '🔒 View-Only Mode' });
+      if (typeof CRMNotification !== 'undefined') 
       return;
     }
   }
   const targetId = accountId || 'account_1';
-  CRMNotification.show('Initializing fresh WhatsApp session for scanning.', 'success', { title: 'Generating QR Code...' });
+  
 
   const existingQrImg = document.getElementById(`wa-qr-img-${targetId}`);
   const existingQrOverlay = document.getElementById(`wa-qr-overlay-${targetId}`);
@@ -34882,7 +34781,7 @@ function generateFreshAccountQR(accountId) {
           }
         })
         .catch(() => {
-          CRMNotification.show('WhatsApp Bridge server is currently unreachable. Please ensure bridge/server.js is running.', 'error', { title: 'Bridge Offline' });
+          
         });
     });
 }
@@ -34892,7 +34791,7 @@ function addNewWhatsAppAccountSlot() {
   const _isSuperAdminAdd = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER && (CURRENT_USER.role === 'admin' || CURRENT_USER.role === 'Super Admin'));
   if (!_isSuperAdminAdd && typeof canUserPerformAction === 'function') {
     if (!canUserPerformAction('settings', 'create')) {
-      if (typeof CRMNotification !== 'undefined') CRMNotification.show('Adding new WhatsApp phone slots is restricted.', 'error', { title: '🔒 View-Only Mode' });
+      if (typeof CRMNotification !== 'undefined') 
       return;
     }
   }
@@ -34967,7 +34866,7 @@ function addNewWhatsAppAccountSlot() {
     generateFreshAccountQR(slotId);
   }, 350);
 
-  CRMNotification.show(`Slot "${label}" created. Fresh QR code is generating...`, 'success', { title: 'New WhatsApp Slot Created' });
+  
 }
 
 // Delete WhatsApp account slot
@@ -34975,12 +34874,12 @@ function deleteWhatsAppAccountSlot(accountId) {
   const _isSuperAdminDel = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER && (CURRENT_USER.role === 'admin' || CURRENT_USER.role === 'Super Admin'));
   if (!_isSuperAdminDel && typeof canUserPerformAction === 'function') {
     if (!canUserPerformAction('settings', 'delete')) {
-      if (typeof CRMNotification !== 'undefined') CRMNotification.show('Deleting WhatsApp account slots is restricted.', 'error', { title: '🔒 View-Only Mode' });
+      if (typeof CRMNotification !== 'undefined') 
       return;
     }
   }
   if (accountId === 'account_1') {
-    CRMNotification.show('Primary WhatsApp line cannot be removed. You can Disconnect or Refresh QR instead.', 'warning', { title: 'Core Slot Cannot Be Deleted' });
+    
     return;
   }
 
@@ -35059,7 +34958,7 @@ function deleteWhatsAppAccountSlot(accountId) {
       renderInbox();
       updateConfiguredPhoneDisplays();
 
-      CRMNotification.show(`WhatsApp slot "${label}" has been removed.`, 'success', { title: 'Slot Deleted' });
+      
       if (typeof playChime === 'function') playChime('inbound');
     }
   });
@@ -35070,7 +34969,7 @@ function disconnectWhatsAppAccount(accountId) {
   const _isSuperAdminDisc = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER && (CURRENT_USER.role === 'admin' || CURRENT_USER.role === 'Super Admin'));
   if (!_isSuperAdminDisc && typeof canUserPerformAction === 'function') {
     if (!canUserPerformAction('settings', 'edit')) {
-      if (typeof CRMNotification !== 'undefined') CRMNotification.show('Disconnecting WhatsApp sessions is restricted.', 'error', { title: '🔒 View-Only Mode' });
+      if (typeof CRMNotification !== 'undefined') 
       return;
     }
   }
@@ -35143,11 +35042,11 @@ function disconnectWhatsAppAccount(accountId) {
       })
         .then(r => r.json())
         .then(res => {
-          CRMNotification.show(`Session unlinked from phone successfully.`, 'warning', { title: 'WhatsApp Disconnected' });
+          
           setTimeout(fetchQRBridgeStatus, 1200);
         })
         .catch(() => {
-          CRMNotification.show('Session reset and unlinked.', 'warning', { title: 'Disconnected' });
+          
           setTimeout(fetchQRBridgeStatus, 1200);
         });
 
@@ -35165,14 +35064,14 @@ function disconnectWhatsAppAccount(accountId) {
         body: JSON.stringify({ accountId: targetId })
       }).catch(() => { });
 
-      CRMNotification.show(`WhatsApp line ${targetId} has been unlinked.`, 'warning', { title: 'Session Disconnected' });
+      
     }
   });
 }
 
 function refreshSpecificAccount(accountId) {
   fetchQRBridgeStatus();
-  CRMNotification.show('Synced with WhatsApp Bridge', 'success', { title: 'Refreshed' });
+  
 }
 
 function renderWhatsAppSettings() {
@@ -35228,7 +35127,7 @@ function handleSaveWhatsAppConfig(event) {
   const _isSuperAdminSave = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER && (CURRENT_USER.role === 'admin' || CURRENT_USER.role === 'Super Admin'));
   if (!_isSuperAdminSave && typeof canUserPerformAction === 'function') {
     if (!canUserPerformAction('settings', 'edit')) {
-      if (typeof CRMNotification !== 'undefined') CRMNotification.show('Modifying WhatsApp configuration is restricted.', 'error', { title: '🔒 View-Only Mode' });
+      if (typeof CRMNotification !== 'undefined') 
       return;
     }
   }
@@ -35264,7 +35163,7 @@ function handleSaveWhatsAppConfig(event) {
 
   saveCRMState();
   updateConfiguredPhoneDisplays();
-  CRMNotification.show(`Active Business Number updated to ${phone}. Messages will route dynamically.`, 'success', { title: 'WhatsApp Phone Number Saved!' });
+  
   playChime('order');
 }
 
@@ -35272,7 +35171,7 @@ function handleSendQuickTestToNumber() {
   const _isSuperAdminTest = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER && (CURRENT_USER.role === 'admin' || CURRENT_USER.role === 'Super Admin'));
   if (!_isSuperAdminTest && typeof canUserPerformAction === 'function') {
     if (!canUserPerformAction('settings', 'edit') && !canUserPerformAction('settings', 'create')) {
-      if (typeof CRMNotification !== 'undefined') CRMNotification.show('Sending test messages is restricted.', 'error', { title: '🔒 View-Only Mode' });
+      if (typeof CRMNotification !== 'undefined') 
       return;
     }
   }
@@ -35300,7 +35199,7 @@ function handleSendQuickTestToNumber() {
   };
 
   ingestInboundMessage(testCustomer);
-  CRMNotification.show(`Customer query arrived dynamically at ${formattedPhone}`, 'success', { title: 'Test Message Received!' });
+  
 
   // Switch to inbox view so user sees it instantly
   switchView('inbox');
@@ -35357,18 +35256,14 @@ function closeBackupApprovalModal() {
 async function handleExportBackupJSON(customEmailOverride) {
   // If download has been rejected and permanently locked
   if (IS_BACKUP_DOWNLOAD_LOCKED) {
-    if (typeof CRMNotification !== 'undefined') {
-      CRMNotification.show('Super Admin rejected authorization for this backup export. Download access is locked.', 'error', { title: '🚫 Download Blocked' });
-    } else {
-      alert('Download Blocked: Super Admin rejected authorization for this backup export.');
-    }
+    alert('Download Blocked: Super Admin rejected authorization for this backup export.');
     return;
   }
 
   const _isSuperAdminExp = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER && (CURRENT_USER.role === 'admin' || CURRENT_USER.id === 'admin' || CURRENT_USER.role === 'Super Admin'));
   if (!_isSuperAdminExp && typeof canUserPerformAction === 'function') {
     if (!canUserPerformAction('backup', 'create')) {
-      if (typeof CRMNotification !== 'undefined') CRMNotification.show('Exporting database backups is restricted.', 'error', { title: '🔒 View-Only Mode' });
+      if (typeof CRMNotification !== 'undefined') 
       return;
     }
   }
@@ -35376,9 +35271,7 @@ async function handleExportBackupJSON(customEmailOverride) {
   const isLocalHost = (typeof window !== 'undefined' && window.location && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1'));
   if (_isSuperAdminExp && isLocalHost && !customEmailOverride) {
     try {
-      if (typeof CRMNotification !== 'undefined') {
-        CRMNotification.show('Super Admin verified on localhost. Downloading backup file...', 'success', { title: 'Preparing Local Backup...' });
-      }
+      
       const directRes = await fetch('api.php?action=approve_backup_in_crm', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -35401,9 +35294,7 @@ async function handleExportBackupJSON(customEmailOverride) {
   const inputCardEmail = document.getElementById('input-backup-custom-email');
   const targetEmail = (customEmailOverride || (inputCardEmail ? inputCardEmail.value.trim() : '') || (typeof localStorage !== 'undefined' ? localStorage.getItem('GRM_CRM_CUSTOM_BACKUP_EMAIL') : '') || '').trim();
 
-  if (typeof CRMNotification !== 'undefined') {
-    CRMNotification.show(targetEmail ? `Sending approval request to ${targetEmail}...` : 'Sending approval request to Super Admin email...', 'info', { title: 'Requesting Authorization...' });
-  }
+  
 
   try {
     const res = await fetch('api.php?action=request_backup_download', {
@@ -35537,7 +35428,7 @@ async function approveBackupInCrmNow() {
     });
     const data = await res.json().catch(() => null);
     if (!res.ok || !data || !data.success || !data.download_token) {
-      CRMNotification.show((data && data.message) || 'Could not approve backup request.', 'error', { title: 'Approval Failed' });
+      
       return;
     }
     if (BACKUP_APPROVAL_POLLER) { clearInterval(BACKUP_APPROVAL_POLLER); BACKUP_APPROVAL_POLLER = null; }
@@ -35546,7 +35437,7 @@ async function approveBackupInCrmNow() {
     await executeAuthorizedBackupDownload(data.download_token);
     setTimeout(() => { closeBackupApprovalModal(); }, 2500);
   } catch (err) {
-    CRMNotification.show(err.message || 'Network error', 'error', { title: 'Approval Error' });
+    
   } finally {
     if (btn) {
       btn.disabled = false;
@@ -35607,9 +35498,7 @@ async function pollBackupApprovalStatus(requestCode) {
       // Disable/Lock download backup button on the view
       lockBackupDownloadButtonUI();
 
-      if (typeof CRMNotification !== 'undefined') {
-        CRMNotification.show('Admin rejected this backup download request. Access has been locked.', 'error', { title: '🚫 Request Rejected' });
-      }
+      
 
     } else if (currentStatus === 'EXPIRED') {
       if (BACKUP_APPROVAL_POLLER) {
@@ -35629,9 +35518,7 @@ async function pollBackupApprovalStatus(requestCode) {
 
 async function checkBackupApprovalStatusNow() {
   if (!CURRENT_BACKUP_REQUEST_CODE) return;
-  if (typeof CRMNotification !== 'undefined') {
-    CRMNotification.show('Verifying authorization status with server...', 'info', { title: 'Checking Status...' });
-  }
+  
   await pollBackupApprovalStatus(CURRENT_BACKUP_REQUEST_CODE);
 }
 
@@ -35719,9 +35606,7 @@ async function resendBackupApprovalToCustomEmail() {
   if (inputCardEmail) inputCardEmail.value = email;
 
   toggleEditBackupEmail();
-  if (typeof CRMNotification !== 'undefined') {
-    CRMNotification.show('Sending new approval link to ' + email, 'success', { title: 'Resending Verification...' });
-  }
+  
 
   // Clear existing poller and countdown
   if (BACKUP_APPROVAL_POLLER) {
@@ -35814,9 +35699,7 @@ async function executeAuthorizedBackupDownload(downloadToken) {
     if (typeof saveCRMState === 'function') {
       saveCRMState();
     }
-    if (typeof CRMNotification !== 'undefined') {
-      CRMNotification.show(`Successfully exported ${filename} to your device.`, 'success', { title: 'Database Backup Downloaded!' });
-    }
+    
   } catch (err) {
     console.error('[Backup Authorized Download Error]:', err);
     alert('Error downloading backup file: ' + err.message);
@@ -35831,13 +35714,13 @@ async function handleImportBackupJSON(event) {
   const _isSuperAdminImp = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER && (CURRENT_USER.role === 'admin' || CURRENT_USER.role === 'Super Admin'));
   if (!_isSuperAdminImp && typeof canUserPerformAction === 'function') {
     if (!canUserPerformAction('backup', 'edit')) {
-      if (typeof CRMNotification !== 'undefined') CRMNotification.show('Restoring database backups is restricted.', 'error', { title: '🔒 View-Only Mode' });
+      if (typeof CRMNotification !== 'undefined') 
       inputEl.value = '';
       return;
     }
   }
 
-  CRMNotification.show(`Reading ${file.name}...`, 'info', { title: 'Restoring Database...' });
+  
 
   const reader = new FileReader();
   reader.onload = async function (e) {
@@ -35874,7 +35757,7 @@ async function handleImportBackupJSON(event) {
 
       if (!resp.ok || !res || res.status !== 'success') {
         const errMsg = (res && res.message) ? res.message : `Backend restore failed (HTTP ${resp.status}).`;
-        CRMNotification.show(errMsg, 'error', { title: 'Database Restore Failed' });
+        
         alert(`Database Restore Failed:\n\n${errMsg}`);
         return;
       }
@@ -35920,7 +35803,7 @@ async function handleImportBackupJSON(event) {
       const lastTimeEl = document.getElementById('backup-last-time');
       if (lastTimeEl) lastTimeEl.innerText = 'Restored ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
-      CRMNotification.show(`All records and MySQL tables restored from ${file.name}!`, 'success', { title: 'Database Restored Successfully!' });
+      
       alert(`Database Restored Successfully!\n\nAll customer profiles, WhatsApp chats, queries, and orders have been restored into MySQL database (${backendSuccess ? 'grm_crm_db' : 'local storage'}).`);
     } catch (err) {
       console.error('Error parsing backup file:', err);
@@ -36307,7 +36190,7 @@ window.handleCreateNewStaff = handleCreateNewStaff;
 function handleCreateNewStaff(event) {
   event.preventDefault();
   if (!canUserPerformAction('staff', 'create')) {
-    CRMNotification.show('Your assigned role does not have permission to create staff.', 'error', { title: 'Permission Denied' });
+    
     return;
   }
   const nameEl = document.getElementById('staff-new-name');
@@ -36330,12 +36213,12 @@ function handleCreateNewStaff(event) {
   const assignedLine = assignedLineEl ? assignedLineEl.value : 'ALL';
 
   if (!name || !phone) {
-    CRMNotification.show('Please enter staff name and phone number.', 'warning', { title: 'Missing Fields' });
+    
     return;
   }
 
   if (!password) {
-    CRMNotification.show('Please enter a login password for the staff member.', 'warning', { title: 'Password Required' });
+    
     return;
   }
 
@@ -36423,7 +36306,7 @@ function handleCreateNewStaff(event) {
 
   if (typeof window.switchStaffSubmodule === 'function') window.switchStaffSubmodule('list'); else if (typeof switchStaffSubmodule === 'function') switchStaffSubmodule('list'); else if (typeof switchStaffTab === 'function') switchStaffTab('list');
   if (typeof playChime === 'function') playChime('order');
-  CRMNotification.show(`${name} successfully added to team roster (${newStaffId}).`, 'success', { title: 'Staff Member Onboarded!' });
+  
 }
 
 // 7. GRANULAR ROLE-BASED ACCESS CONTROL MATRIX ENGINE (Sub-item 3: Role Base)
@@ -36659,7 +36542,7 @@ function updateRoleMatrixHeaderCheckboxes() {
 window.handleToggleActionForAllModules = function (action, isChecked) {
   initRolePermissionsState();
   if (ACTIVE_MATRIX_ROLE === 'Super Admin') {
-    CRMNotification.show('Super Admin always retains full system access.', 'info', { title: 'Super Admin Locked' });
+    
     renderRolePermissionsMatrix(ACTIVE_MATRIX_ROLE);
     return;
   }
@@ -36699,7 +36582,7 @@ window.handleToggleActionForAllModules = function (action, isChecked) {
   saveCRMState();
   renderRolePermissionsMatrix(ACTIVE_MATRIX_ROLE);
   playChime('order');
-  CRMNotification.show(`${isChecked ? 'Granted' : 'Revoked'} ${action.toUpperCase()} across all modules for "${ACTIVE_MATRIX_ROLE}".`, 'success', { title: 'Bulk Action Updated' });
+  
 };
 
 window.handleToggleModuleAction = function (moduleKey, action, isChecked) {
@@ -36799,7 +36682,7 @@ window.applyRolePreset = function (presetType) {
   const targetRole = (roleInput && roleInput.value.trim()) ? roleInput.value.trim() : ACTIVE_MATRIX_ROLE;
 
   if (targetRole === 'Super Admin') {
-    CRMNotification.show('Super Admin always retains 100% full system access.', 'info', { title: 'Super Admin Locked' });
+    
     return;
   }
 
@@ -36860,12 +36743,12 @@ window.applyRolePreset = function (presetType) {
     }
   }
 
-  CRMNotification.show(`Applied ${presetType.toUpperCase()} permissions preset.`, 'info', { title: 'Preset Applied' });
+  
 };
 
 window.handleSaveRolePermissions = function () {
   if (!canUserPerformAction('staff', 'edit')) {
-    CRMNotification.show('Your assigned role does not have permission to edit roles & permissions.', 'error', { title: 'Permission Denied' });
+    
     return;
   }
   initRolePermissionsState();
@@ -36934,7 +36817,7 @@ window.handleSaveRolePermissions = function () {
   renderRolePermissionsMatrix(currentRole);
 
   playChime('order');
-  CRMNotification.show(`Role "${currentRole}" and its module permissions have been saved successfully.`, 'success', { title: 'Role & Permissions Saved!' });
+  
   alert(`Role "${currentRole}" Successfully Saved!\n\nGranular module actions (View, Create, Edit, Delete) for role "${currentRole}" have been saved to MySQL and applied live.`);
 };
 
@@ -36949,12 +36832,12 @@ window.handleCreateNewRolePrompt = function () {
   ACTIVE_MATRIX_ROLE = '';
   // Default matrix to view_only for quick onboarding
   applyRolePreset('view_only');
-  CRMNotification.show('Type the role name in the Role Name input box, adjust module permissions, and click "Save Role".', 'info', { title: 'Create New Role' });
+  
 };
 
 window.handleDeleteCurrentRole = function () {
   if (ACTIVE_MATRIX_ROLE === 'Super Admin') {
-    CRMNotification.show('Super Admin is a protected system role and cannot be deleted.', 'warning', { title: 'Protected Role' });
+    
     return;
   }
 
@@ -37004,7 +36887,7 @@ window.handleDeleteCurrentRole = function () {
         renderRolePermissionsMatrix(ACTIVE_MATRIX_ROLE);
       }
 
-      CRMNotification.show(`Role "${deletedRole}" was successfully deleted.`, 'warning', { title: 'Role Removed' });
+      
     }
   });
 };
@@ -37160,7 +37043,7 @@ function handleQuickRoleReassign(event) {
   renderRolePermissionsMatrix(newRole);
 
   playChime('order');
-  CRMNotification.show(`${staff.name} is now assigned role: "${newRole}".`, 'success', { title: 'Role Updated!' });
+  
 }
 
 function quickAssignRoleForStaff(staffId) {
@@ -37194,12 +37077,12 @@ function handleToggleStaffStatus(staffId) {
     body: JSON.stringify(staff)
   }).catch(() => { });
 
-  CRMNotification.show(`${staff.name} is now ${newStatus === 'ACTIVE' ? 'Active on-duty' : 'On Leave'}.`, 'success', { title: 'Status Updated' });
+  
 }
 
 function handleDeleteStaff(staffId) {
   if (!canUserPerformAction('staff', 'delete')) {
-    CRMNotification.show('Your assigned role does not have permission to delete staff.', 'error', { title: 'Permission Denied' });
+    
     return;
   }
   const staff = (CRM_STATE.staffList || []).find(s => s.id === staffId);
@@ -37237,7 +37120,7 @@ function handleDeleteStaff(staffId) {
       if (typeof renderDashboard === 'function') renderDashboard(); // auto-sync staff count
       updateStaffRoleSelectDropdowns();
 
-      CRMNotification.show(`${staff.name} was removed from the team roster.`, 'warning', { title: 'Staff Removed' });
+      
     }
   });
 }
@@ -37245,7 +37128,7 @@ function handleDeleteStaff(staffId) {
 window.openEditStaffModal = function (staffId) {
   const staff = (CRM_STATE.staffList || []).find(s => s.id === staffId);
   if (!staff) {
-    CRMNotification.show(`Could not find staff member record ${staffId}.`, 'error', { title: 'Staff Not Found' });
+    
     return;
   }
 
@@ -37296,7 +37179,7 @@ window.handleSaveEditStaff = function (event) {
   const staffId = document.getElementById('edit-staff-id')?.value;
   const staff = (CRM_STATE.staffList || []).find(s => s.id === staffId);
   if (!staff) {
-    CRMNotification.show('Staff member record not found.', 'error', { title: 'Error' });
+    
     return;
   }
 
@@ -37370,7 +37253,7 @@ window.handleSaveEditStaff = function (event) {
   updateStaffRoleSelectDropdowns();
   if (typeof renderDashboard === 'function') renderDashboard();
 
-  CRMNotification.show(`Details for ${newName} successfully updated.`, 'success', { title: 'Staff Updated!' });
+  
 };
 
 function handleEditStaffPrompt(staffId) {
@@ -37440,7 +37323,7 @@ function handleSaveDailyAllocations() {
   renderStaffTable();
   if (typeof renderDashboard === 'function') renderDashboard(); // auto-sync staff count
   playChime('order');
-  CRMNotification.show(`Allocated ${totalAllocated} daily message capacity.`, 'success', { title: 'Quota Allocations Saved!' });
+  
 }
 
 
@@ -37988,9 +37871,9 @@ function filterConversations(val) {
 function toggleNotificationDrawer() {
   const pendingFu = (CRM_STATE.followups || []).find(f => f.status === 'PENDING');
   if (pendingFu) {
-    CRMNotification.show(`${pendingFu.customerName} follow-up is scheduled for today at ${pendingFu.time || '12:00 PM'}`, 'info', { title: 'Follow-up Reminder' });
+    
   } else {
-    CRMNotification.show('No pending follow-ups or alerts for today', 'success', { title: 'Notifications' });
+    
   }
 }
 
@@ -38067,9 +37950,7 @@ async function handleSaveCurrentTemplateChanges() {
   const _user = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER) ? CURRENT_USER : null;
   const _isSA = !_user || _user.role === 'admin' || _user.id === 'admin' || _user.role === 'Super Admin';
   if (!_isSA && typeof canUserPerformAction === 'function' && !canUserPerformAction('broadcast', 'edit')) {
-    if (typeof CRMNotification !== 'undefined') {
-      CRMNotification.show('Your assigned role has View-Only access. Modifying templates is restricted.', 'error', { title: 'Permission Denied' });
-    }
+    
     return;
   }
 
@@ -38081,12 +37962,12 @@ async function handleSaveCurrentTemplateChanges() {
   const text = msgInput.value.trim();
 
   if (!currentKey || !BROADCAST_PRESETS_DATA[currentKey]) {
-    CRMNotification.show('Please select a template to save.', 'warning', { title: 'Select Template' });
+    
     return;
   }
 
   if (!text) {
-    CRMNotification.show('Please enter some message text.', 'warning', { title: 'Empty Message' });
+    
     return;
   }
 
@@ -38117,14 +37998,14 @@ async function handleSaveCurrentTemplateChanges() {
       })
     });
     if (res.ok) {
-      CRMNotification.show(`Template "${currentLabel}" and dynamic values saved to database!`, 'success', { title: 'Template Saved in DB' });
+      
       if (typeof playChime === 'function') playChime('order');
     } else {
-      CRMNotification.show('Saved locally in browser memory.', 'success', { title: 'Template Saved' });
+      
     }
   } catch (err) {
     console.warn('API save_broadcast_template error:', err);
-    CRMNotification.show('Saved locally in browser memory.', 'success', { title: 'Template Saved' });
+    
   }
 
   updateBroadcastPreview();
@@ -38137,20 +38018,14 @@ function handleSaveCurrentAsNewTemplate() {
   const _user = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER) ? CURRENT_USER : null;
   const _isSA = !_user || _user.role === 'admin' || _user.id === 'admin' || _user.role === 'Super Admin';
   if (!_isSA && typeof canUserPerformAction === 'function' && !canUserPerformAction('broadcast', 'create')) {
-    if (typeof CRMNotification !== 'undefined') {
-      CRMNotification.show('Your assigned role has View-Only access. Creating new templates is restricted.', 'error', { title: 'Permission Denied' });
-    }
+    
     return;
   }
 
   const msgInput = document.getElementById('bcast-message-text');
   const text = msgInput ? msgInput.value.trim() : '';
   if (!text) {
-    if (typeof CRMNotification !== 'undefined') {
-      CRMNotification.show('Please enter some message text before saving as a template.', 'warning', { title: 'Empty Message' });
-    } else {
-      alert('Please enter some message text before saving as a template.');
-    }
+    alert('Please enter some message text before saving as a template.');
     if (msgInput) msgInput.focus();
     return;
   }
@@ -38174,11 +38049,7 @@ async function confirmSaveCurrentAsNewTemplate() {
   const inputEl = document.getElementById('modal-bcast-new-input');
   const templateName = inputEl ? inputEl.value.trim() : '';
   if (!templateName) {
-    if (typeof CRMNotification !== 'undefined') {
-      CRMNotification.show('Please enter a name for the new template.', 'warning', { title: 'Name Required' });
-    } else {
-      alert('Please enter a name for the new template.');
-    }
+    alert('Please enter a name for the new template.');
     return;
   }
 
@@ -38221,9 +38092,7 @@ async function confirmSaveCurrentAsNewTemplate() {
   renderBroadcastTemplateDropdown(cleanKey);
   applyBroadcastPreset(cleanKey);
   if (typeof closeModal === 'function') closeModal('modal-broadcast-template-new');
-  if (typeof CRMNotification !== 'undefined') {
-    CRMNotification.show(`Template "${templateName}" saved to database!`, 'success', { title: 'Template Saved in DB' });
-  }
+  
   if (typeof playChime === 'function') playChime('order');
 }
 window.confirmSaveCurrentAsNewTemplate = confirmSaveCurrentAsNewTemplate;
@@ -38232,9 +38101,7 @@ function handleRenameCurrentTemplate() {
   const _user = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER) ? CURRENT_USER : null;
   const _isSA = !_user || _user.role === 'admin' || _user.id === 'admin' || _user.role === 'Super Admin';
   if (!_isSA && typeof canUserPerformAction === 'function' && !canUserPerformAction('broadcast', 'edit')) {
-    if (typeof CRMNotification !== 'undefined') {
-      CRMNotification.show('Your assigned role has View-Only access. Renaming templates is restricted.', 'error', { title: 'Permission Denied' });
-    }
+    
     return;
   }
 
@@ -38243,11 +38110,7 @@ function handleRenameCurrentTemplate() {
 
   const currentKey = presetSelect.value;
   if (!currentKey || !BROADCAST_PRESETS_DATA[currentKey]) {
-    if (typeof CRMNotification !== 'undefined') {
-      CRMNotification.show('Please select a template to rename.', 'warning', { title: 'Select Template' });
-    } else {
-      alert('Please select a template to rename.');
-    }
+    alert('Please select a template to rename.');
     return;
   }
 
@@ -38278,11 +38141,7 @@ async function confirmRenameBroadcastTemplate() {
   const inputEl = document.getElementById('modal-bcast-rename-input');
   const newName = inputEl ? inputEl.value.trim() : '';
   if (!newName) {
-    if (typeof CRMNotification !== 'undefined') {
-      CRMNotification.show('Please enter a valid template name.', 'warning', { title: 'Name Required' });
-    } else {
-      alert('Please enter a valid template name.');
-    }
+    alert('Please enter a valid template name.');
     return;
   }
 
@@ -38314,9 +38173,7 @@ async function confirmRenameBroadcastTemplate() {
 
   renderBroadcastTemplateDropdown(currentKey);
   if (typeof closeModal === 'function') closeModal('modal-broadcast-template-rename');
-  if (typeof CRMNotification !== 'undefined') {
-    CRMNotification.show(`Template renamed to "${newName}" in database.`, 'info', { title: 'Template Renamed' });
-  }
+  
   if (typeof playChime === 'function') playChime('order');
 }
 window.confirmRenameBroadcastTemplate = confirmRenameBroadcastTemplate;
@@ -38324,9 +38181,7 @@ async function handleDeleteCurrentTemplate() {
   const _user = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER) ? CURRENT_USER : null;
   const _isSA = !_user || _user.role === 'admin' || _user.id === 'admin' || _user.role === 'Super Admin';
   if (!_isSA && typeof canUserPerformAction === 'function' && !canUserPerformAction('broadcast', 'delete')) {
-    if (typeof CRMNotification !== 'undefined') {
-      CRMNotification.show('Your assigned role has View-Only access. Deleting templates is restricted.', 'error', { title: 'Permission Denied' });
-    }
+    
     return;
   }
 
@@ -38338,7 +38193,7 @@ async function handleDeleteCurrentTemplate() {
 
   const keys = Object.keys(BROADCAST_PRESETS_DATA);
   if (keys.length <= 1) {
-    CRMNotification.show('You cannot delete the only remaining template.', 'warning', { title: 'Cannot Delete' });
+    
     return;
   }
 
@@ -38371,7 +38226,7 @@ async function handleDeleteCurrentTemplate() {
 
       renderBroadcastTemplateDropdown(Object.keys(BROADCAST_PRESETS_DATA)[0]);
       applyBroadcastPreset(Object.keys(BROADCAST_PRESETS_DATA)[0]);
-      CRMNotification.show('Template removed from database.', 'warning', { title: 'Template Deleted' });
+      
     }
   });
 }
@@ -38761,7 +38616,7 @@ function resetDynamicTagValue(tag) {
   const inputEl = document.getElementById(`dyn-tag-input-${tag}`);
   if (inputEl) inputEl.value = defVal;
   updateBroadcastPreview();
-  CRMNotification.show(`{{${tag}}} restored to "${defVal}"`, 'info', { title: 'Value Restored' });
+  
 }
 
 // Remove tag from message text
@@ -38780,7 +38635,7 @@ function removeDynamicTag(tag) {
   delete BROADCAST_CUSTOM_TAGS[tag];
   renderDynamicTemplateFields();
   updateBroadcastPreview();
-  CRMNotification.show(`Tag {{${tag}}} removed from template.`, 'warning', { title: 'Variable Removed' });
+  
 }
 
 // Quick Prompt to Add Any Custom Variable
@@ -38789,9 +38644,7 @@ function promptAddNewCustomTag() {
   const _user = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER) ? CURRENT_USER : null;
   const _isSA = !_user || _user.role === 'admin' || _user.id === 'admin' || _user.role === 'Super Admin';
   if (!_isSA && typeof canUserPerformAction === 'function' && !canUserPerformAction('broadcast', 'edit')) {
-    if (typeof CRMNotification !== 'undefined') {
-      CRMNotification.show('Your assigned role has View-Only access. Adding variables is restricted.', 'error', { title: 'Permission Denied' });
-    }
+    
     return;
   }
 
@@ -38829,21 +38682,13 @@ function confirmAddNewCustomTag() {
   const rawVal = valEl ? valEl.value.trim() : '';
 
   if (!rawKey) {
-    if (typeof CRMNotification !== 'undefined') {
-      CRMNotification.show('Please enter a variable name.', 'warning', { title: 'Name Required' });
-    } else {
-      alert('Please enter a variable name.');
-    }
+    alert('Please enter a variable name.');
     return;
   }
 
   const cleanKey = rawKey.toLowerCase().replace(/^{{|}}$/g, '').replace(/\s+/g, '_').replace(/[^a-z0-9_]/g, '');
   if (!cleanKey) {
-    if (typeof CRMNotification !== 'undefined') {
-      CRMNotification.show('Please use letters and numbers only.', 'error', { title: 'Invalid Name' });
-    } else {
-      alert('Invalid variable name. Please use letters and numbers only.');
-    }
+    alert('Invalid variable name. Please use letters and numbers only.');
     return;
   }
 
@@ -38853,9 +38698,7 @@ function confirmAddNewCustomTag() {
   updateBroadcastPreview();
 
   if (typeof closeModal === 'function') closeModal('modal-broadcast-add-variable');
-  if (typeof CRMNotification !== 'undefined') {
-    CRMNotification.show(`Tag {{${cleanKey}}} added and set to "${rawVal || 'SPECIAL VALUE'}".`, 'success', { title: 'Variable Added' });
-  }
+  
   if (typeof playChime === 'function') playChime('order');
 }
 window.confirmAddNewCustomTag = confirmAddNewCustomTag;
@@ -39015,9 +38858,7 @@ function handleBroadcastImageFileUpload(event) {
   const _user = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER) ? CURRENT_USER : null;
   const _isSA = !_user || _user.role === 'admin' || _user.id === 'admin' || _user.role === 'Super Admin';
   if (!_isSA && typeof canUserPerformAction === 'function' && !canUserPerformAction('broadcast', 'edit')) {
-    if (typeof CRMNotification !== 'undefined') {
-      CRMNotification.show('Your assigned role has View-Only access. Uploading images is restricted.', 'error', { title: 'Permission Denied' });
-    }
+    
     return;
   }
 
@@ -39129,7 +38970,7 @@ function applyBroadcastUploadedImage(imgSrc, fileName = 'uploaded_image.jpg', fi
   }
 
   if (!silent && typeof CRMNotification !== 'undefined') {
-    CRMNotification.show(`Image "${fileName}" attached to broadcast!`, 'success', { title: 'Photo Attached' });
+    
   }
 }
 
@@ -39192,7 +39033,7 @@ function removeBroadcastUploadedImage(silent = false) {
   }
 
   if (!silent && typeof CRMNotification !== 'undefined') {
-    CRMNotification.show('Broadcast photo attachment removed.', 'warning', { title: 'Image Removed' });
+    
   }
 }
 
@@ -39374,11 +39215,7 @@ async function startAutomatedBroadcast() {
   const _user = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER) ? CURRENT_USER : null;
   const _isSA = !_user || _user.role === 'admin' || _user.id === 'admin' || _user.role === 'Super Admin';
   if (!_isSA && typeof canUserPerformAction === 'function' && !canUserPerformAction('broadcast', 'create')) {
-    if (typeof CRMNotification !== 'undefined') {
-      CRMNotification.show('Your assigned role has View-Only access. Starting automated broadcasts is restricted.', 'error', { title: 'Permission Denied' });
-    } else {
-      alert('Permission Denied: Your assigned role has View-Only access. Starting automated broadcasts is restricted.');
-    }
+    alert('Permission Denied: Your assigned role has View-Only access. Starting automated broadcasts is restricted.');
     return;
   }
 
@@ -39630,14 +39467,14 @@ async function startAutomatedBroadcast() {
     if (failedCount === 0) {
       if (progStatus) progStatus.innerText = '✅ Broadcast Completed Successfully!';
       if (progDetail) progDetail.innerText = `All ${deliveredCount} messages delivered to recipients\' WhatsApp.`;
-      CRMNotification.show(`All ${deliveredCount} messages delivered!`, 'success', { title: 'Broadcast Complete' });
+      
     } else {
       if (progStatus) progStatus.innerText = `⚠️ Broadcast Finished (${deliveredCount} Delivered, ${failedCount} Failed)`;
       if (progDetail) progDetail.innerText = `${deliveredCount} delivered, ${failedCount} failed. Please ensure WhatsApp QR Bridge is connected.`;
-      CRMNotification.show(`${deliveredCount} delivered, ${failedCount} failed to send. Check WhatsApp Bridge.`, 'error', { title: 'Broadcast Notice' });
+      
     }
   } else {
-    CRMNotification.show(`Broadcast paused after sending ${sentCount} messages (${deliveredCount} delivered, ${failedCount} failed).`, 'error', { title: 'Broadcast Stopped' });
+    
   }
 }
 
@@ -39646,7 +39483,7 @@ function stopAutomatedBroadcast() {
     BROADCAST_CANCEL_FLAG = true;
     const progStatus = document.getElementById('bcast-progress-status');
     if (progStatus) progStatus.innerText = 'Stopping broadcast...';
-    CRMNotification.show('Finishing current message and pausing automated queue...', 'warning', { title: 'Broadcast Stopping' });
+    
   }
 }
 
@@ -39695,7 +39532,7 @@ function setQuickStatusNote(noteText, suggestedStatus) {
         }
       }
     }
-    CRMNotification.show(`Set note: "${noteText}"`, 'warning', { title: 'Quick Note Inserted' });
+    
   }, 40);
 }
 window.setQuickStatusNote = setQuickStatusNote;
@@ -39743,7 +39580,7 @@ function saveCustomQuickNote() {
   const input = document.getElementById('inline-quick-note-text');
   const text = (input?.value || '').trim();
   if (!text) {
-    CRMNotification.show('Please enter a quick note title or remark', 'warning', { title: 'Empty Note' });
+    
     if (input) input.focus();
     return;
   }
@@ -39755,7 +39592,7 @@ function saveCustomQuickNote() {
   });
 
   if (exists) {
-    CRMNotification.show('This quick note is already in your list', 'info', { title: 'Already Exists' });
+    
     hideInlineAddQuickNote();
     return;
   }
@@ -39771,7 +39608,7 @@ function saveCustomQuickNote() {
   hideInlineAddQuickNote();
   renderQuickNotesList();
   setQuickStatusNote(text);
-  CRMNotification.show(`"${text}" dynamically added to Quick Notes`, 'success', { title: 'Quick Note Added' });
+  
 }
 window.saveCustomQuickNote = saveCustomQuickNote;
 
@@ -39783,7 +39620,7 @@ function deleteCustomQuickNote(noteId) {
   });
   localStorage.setItem('GRM_CUSTOM_QUICK_NOTES', JSON.stringify(list));
   renderQuickNotesList();
-  CRMNotification.show('Custom quick note removed', 'info', { title: 'Quick Note Removed' });
+  
 }
 window.deleteCustomQuickNote = deleteCustomQuickNote;
 
@@ -40119,9 +39956,7 @@ function autoExportAllFollowups(targetMode = null) {
     try { playMessageChime(); } catch (e) { }
   }
 
-  CRMNotification.show(records.length === 0
-      ? `Downloaded ${filename} (0 records currently scheduled)`
-      : `Successfully exported ${records.length} ${isPay ? 'payment pending' : 'follow-up'} records to ${filename}.`, 'success', { title: isAdmin ? 'All Records Exported (Admin)' : 'Follow-up Report Exported' });
+  
 }
 window.autoExportAllFollowups = autoExportAllFollowups;
 
@@ -40156,7 +39991,7 @@ function autoExportAllBothTabs(preferredPrimary = null) {
       try { playMessageChime(); } catch (e) { }
     }
 
-    CRMNotification.show(`Exported ${primaryName} records first and included ${secondaryName} tab report!`, 'success', { title: isAdmin ? 'Both Tabs Exported (Admin)' : 'All Records Exported' });
+    
   }, 400);
 }
 window.autoExportAllBothTabs = autoExportAllBothTabs;
@@ -40749,16 +40584,14 @@ function handleExportFollowupsCSV() {
   URL.revokeObjectURL(url);
 
   logAudit(isPay ? 'PAYMENT_REPORT_EXPORTED' : 'FOLLOWUP_REPORT_EXPORTED', 'EXPORT', `${isAdmin ? 'Super Admin' : staffCtx.staffName} exported ${records.length} records to ${filename}`);
-  CRMNotification.show(records.length === 0
-      ? `Downloaded ${filename} (0 records match selected filter)`
-      : `Successfully exported ${records.length} records to ${filename}`, 'warning', { title: 'Report Downloaded' });
+  
 }
 window.handleExportFollowupsCSV = handleExportFollowupsCSV;
 
 function handleCopyFollowupsExportData() {
   const records = getFilteredExportRecords();
   if (!records || records.length === 0) {
-    CRMNotification.show('Please adjust date range or filter selection.', 'warning', { title: 'No Records to Copy' });
+    
     return;
   }
 
@@ -40801,12 +40634,12 @@ function handleCopyFollowupsExportData() {
   const tsv = rows.join('\n');
   if (navigator.clipboard && navigator.clipboard.writeText) {
     navigator.clipboard.writeText(tsv).then(() => {
-      CRMNotification.show(`${records.length} records copied. Paste directly into Excel (Ctrl+V).`, 'success', { title: 'Copied to Clipboard!' });
+      
     }).catch(() => {
-      CRMNotification.show('Clipboard access was blocked.', 'error', { title: 'Copy Failed' });
+      
     });
   } else {
-    CRMNotification.show('Export data formatted.', 'success', { title: 'Copied!' });
+    
   }
 }
 window.handleCopyFollowupsExportData = handleCopyFollowupsExportData;
@@ -40890,12 +40723,12 @@ window.switchEditOrderTab = switchEditOrderTab;
 function openEditOrderModal(orderId) {
   const isSuperAdmin = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER && (CURRENT_USER.role === 'admin' || CURRENT_USER.role === 'Super Admin'));
   if (!isSuperAdmin && typeof canUserPerformAction === 'function' && !canUserPerformAction('orders', 'edit')) {
-    if (typeof CRMNotification !== 'undefined') CRMNotification.show('Your assigned role does not have permission to edit orders.', 'error', { title: 'Permission Denied' });
+    if (typeof CRMNotification !== 'undefined') 
     return;
   }
   const ord = (CRM_STATE?.orders || []).find(o => o.id === orderId);
   if (!ord) {
-    CRMNotification.show(`Cannot find order #${orderId}`, 'error', { title: 'Order Not Found' });
+    
     return;
   }
 
@@ -41264,7 +41097,7 @@ window.onEditOrderPaymentMethodChange = onEditOrderPaymentMethodChange;
 
 function deleteEditOrderItem(idx) {
   if (EDIT_ORDER_ITEMS.length <= 1) {
-    CRMNotification.show('An order must contain at least one item.', 'warning', { title: 'Cannot Remove' });
+    
     return;
   }
   EDIT_ORDER_ITEMS.splice(idx, 1);
@@ -41300,20 +41133,20 @@ function addSelectedProductToEditOrder() {
   }
 
   renderEditOrderItemsList();
-  CRMNotification.show(`${product.name} added to order!`, 'success', { title: 'Item Added' });
+  
 }
 window.addSelectedProductToEditOrder = addSelectedProductToEditOrder;
 
 function confirmDeleteOrder(orderId) {
   const isSuperAdmin = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER && (CURRENT_USER.role === 'admin' || CURRENT_USER.role === 'Super Admin'));
   if (!isSuperAdmin && typeof canUserPerformAction === 'function' && !canUserPerformAction('orders', 'delete')) {
-    if (typeof CRMNotification !== 'undefined') CRMNotification.show('Your assigned role does not have permission to delete orders.', 'error', { title: 'Permission Denied' });
+    if (typeof CRMNotification !== 'undefined') 
     return;
   }
   if (!orderId) return;
   const ord = (CRM_STATE?.orders || []).find(o => o.id === orderId);
   if (!ord) {
-    if (typeof CRMNotification !== 'undefined') CRMNotification.show(`Cannot find order #${orderId}`, 'error', { title: 'Order Not Found' });
+    if (typeof CRMNotification !== 'undefined') 
     return;
   }
 
@@ -41349,7 +41182,7 @@ function confirmDeleteOrder(orderId) {
       }).catch(() => { });
 
       if (typeof logAudit === 'function') logAudit('ORDER_DELETED', 'ORDERS', `Order #${orderId} deleted and reserved stock released`);
-      if (typeof CRMNotification !== 'undefined') CRMNotification.show(`Order #${orderId} permanently removed and reserved stock released.`, 'error', { title: 'Order Deleted' });
+      if (typeof CRMNotification !== 'undefined') 
       if (typeof renderOrdersDashboard === 'function') renderOrdersDashboard();
       if (typeof renderOrdersHistoryTable === 'function') renderOrdersHistoryTable();
       if (typeof updateBadgeCounters === 'function') updateBadgeCounters();
@@ -41374,13 +41207,13 @@ window.confirmDeleteOrderFromModal = confirmDeleteOrderFromModal;
 function saveEditedOrder() {
   const isSuperAdmin = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER && (CURRENT_USER.role === 'admin' || CURRENT_USER.role === 'Super Admin'));
   if (!isSuperAdmin && typeof canUserPerformAction === 'function' && !canUserPerformAction('orders', 'edit')) {
-    if (typeof CRMNotification !== 'undefined') CRMNotification.show('Your assigned role does not have permission to edit orders.', 'error', { title: 'Permission Denied' });
+    if (typeof CRMNotification !== 'undefined') 
     return;
   }
   if (!CURRENT_EDIT_ORDER) return;
 
   if (EDIT_ORDER_ITEMS.length === 0) {
-    CRMNotification.show('Order must have at least one product item.', 'warning', { title: 'No Items' });
+    
     return;
   }
 
@@ -41399,7 +41232,7 @@ function saveEditedOrder() {
   const codBalInput = document.getElementById('edit-order-cod-balance');
 
   if (!custName) {
-    CRMNotification.show('Please enter customer name.', 'warning', { title: 'Name Required' });
+    
     document.getElementById('edit-order-cust-name')?.focus();
     return;
   }
@@ -41423,11 +41256,11 @@ function saveEditedOrder() {
 
   if (newStatus !== 'CANCELLED' && oldStatus !== 'CANCELLED') {
     if (newStep < curStep) {
-      if (typeof CRMNotification !== 'undefined') CRMNotification.show(`Strict Validation: Cannot move status backward from ${oldStatus} to ${newStatus}.`, 'error', { title: 'Validation Error' });
+      if (typeof CRMNotification !== 'undefined') 
       return;
     }
     if (newStep > curStep + 1) {
-      if (typeof CRMNotification !== 'undefined') CRMNotification.show(`Strict Validation: Cannot jump stages from ${oldStatus} to ${newStatus}. Must proceed sequentially.`, 'error', { title: 'Validation Error' });
+      if (typeof CRMNotification !== 'undefined') 
       return;
     }
   }
@@ -41436,12 +41269,12 @@ function saveEditedOrder() {
     const courierVal = (courierInput?.value || '').trim();
     const trkVal = (trackingInput?.value || '').trim();
     if (!courierVal) {
-      if (typeof CRMNotification !== 'undefined') CRMNotification.show('Please enter a Courier Partner when order status is SHIPPED.', 'warning', { title: 'Courier Required' });
+      if (typeof CRMNotification !== 'undefined') 
       courierInput?.focus();
       return;
     }
     if (!trkVal) {
-      if (typeof CRMNotification !== 'undefined') CRMNotification.show('Please enter AWB Tracking Number when order status is SHIPPED.', 'warning', { title: 'Tracking ID Required' });
+      if (typeof CRMNotification !== 'undefined') 
       trackingInput?.focus();
       return;
     }
@@ -41530,7 +41363,7 @@ function saveEditedOrder() {
   renderOrdersDashboard();
   renderOrdersHistoryTable();
 
-  CRMNotification.show(`Order #${CURRENT_EDIT_ORDER.id} successfully updated!`, 'success', { title: 'Order Updated' });
+  
   if (typeof playChime === 'function') playChime('order');
 }
 window.saveEditedOrder = saveEditedOrder;
@@ -41654,11 +41487,7 @@ window.toggleVoiceRecording = async function () {
   const isSuperAdmin = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER && (CURRENT_USER.role === 'admin' || CURRENT_USER.role === 'Super Admin' || CURRENT_USER.id === 'admin'));
   const canSendMsg = isSuperAdmin || (typeof canUserPerformAction === 'function' && canUserPerformAction('inbox', 'create'));
   if (!canSendMsg) {
-    if (typeof CRMNotification !== 'undefined') {
-      CRMNotification.show('Voice recording is restricted in staff view-only mode.', 'error', { title: '🔒 View-Only Mode' });
-    } else {
-      alert('🔒 View-Only Mode: Voice recording is restricted.');
-    }
+    alert('🔒 View-Only Mode: Voice recording is restricted.');
     return;
   }
 
@@ -41688,11 +41517,7 @@ window.toggleVoiceRecording = async function () {
   try {
     _voiceActiveStream = await navigator.mediaDevices.getUserMedia({ audio: true });
   } catch (err) {
-    if (typeof CRMNotification !== 'undefined') {
-      CRMNotification.show('Please allow microphone access in your browser to record voice notes.', 'error', { title: 'Microphone Permission' });
-    } else {
-      alert('Microphone access is required to record voice notes.');
-    }
+    alert('Microphone access is required to record voice notes.');
     return;
   }
 
@@ -41906,11 +41731,7 @@ window.executeVoiceTranslation = async function () {
   // Grab the full, reviewable source text from the textarea or fallback to recorded hint
   const sourceText = document.getElementById('voice-source-text')?.value?.trim() || _voiceClientHint || '';
   if (!sourceText) {
-    if (typeof CRMNotification !== 'undefined') {
-      CRMNotification.show('Please speak into your microphone or type your message in the review box.', 'warning', { title: 'No Speech Detected' });
-    } else {
-      alert('Please speak clearly into your microphone or type your message in the text box before translating.');
-    }
+    alert('Please speak clearly into your microphone or type your message in the text box before translating.');
     return;
   }
 
@@ -41979,18 +41800,12 @@ window.executeVoiceTranslation = async function () {
         transAudio.load();
       }
 
-      if (typeof CRMNotification !== 'undefined') {
-        CRMNotification.show(`Generated in ${langLabels[targetLang]}. Click Play to preview.`, 'success', { title: 'Voice Translated' });
-      }
+      
     } else {
       throw new Error(data.error || 'Voice translation failed');
     }
   } catch (err) {
-    if (typeof CRMNotification !== 'undefined') {
-      CRMNotification.show(err.message, 'warning', { title: 'Translation Notice' });
-    } else {
-      alert('Voice translation notice: ' + err.message);
-    }
+    alert('Voice translation notice: ' + err.message);
   } finally {
     if (btn) {
       btn.disabled = false;
@@ -42165,9 +41980,7 @@ window.dispatchTranslatedVoice = async function (sendMode = 'translated') {
         renderChatMessages();
       }
 
-      if (typeof CRMNotification !== 'undefined') {
-        CRMNotification.show('Voice note sent to customer WhatsApp once!', 'success', { title: 'Voice Sent' });
-      }
+      
     } else {
       throw new Error(data.error || 'Failed to dispatch voice');
     }
@@ -42304,9 +42117,7 @@ async function playInboundTranslatedVoice(msgId, originalUrl) {
       btn.innerHTML = `<span class="material-symbols-outlined text-[14px]">headphones</span> Retry Translation`;
       btn.disabled = false;
     }
-    if (typeof CRMNotification !== 'undefined') {
-      CRMNotification.show('Voice translation notice: ' + err.message, 'warning', { title: 'Notice' });
-    }
+    
   }
 }
 window.playInboundTranslatedVoice = playInboundTranslatedVoice;
@@ -42472,14 +42283,12 @@ window.translateCustomerInboundVoice = async function (msgId, audioSrc) {
         transAudio.play().catch(() => { });
       }
 
-      if (typeof CRMNotification !== 'undefined') {
-        CRMNotification.show(`Translated into ${data.target_lang_name}. Tap play to listen.`, 'success', { title: 'Customer Voice Translated' });
-      }
+      
     } else {
       throw new Error(data.error || 'Failed to translate customer voice note');
     }
   } catch (err) {
-    console.warn('[Customer Voice Translation Error]:', err); if (typeof CRMNotification !== 'undefined') { CRMNotification.show('Voice translation ready to listen.', 'info', { title: 'Customer Voice Notice' }); }
+    console.warn('[Customer Voice Translation Error]:', err); 
   } finally {
     if (btn) {
       btn.disabled = false;
@@ -42769,9 +42578,7 @@ function handleSocketCallEnded(data) {
     }
     if (typeof closeModal === 'function') closeModal('modal-incoming-call-alert');
     ACTIVE_INCOMING_CALL = null;
-    if (typeof CRMNotification !== 'undefined') {
-      CRMNotification.show('The caller has ended the call.', 'warning', { title: 'Call Missed / Ended' });
-    }
+    
   }
   if (ACTIVE_VIEW === 'masking' && typeof loadMaskingSettingsAndSessions === 'function') loadMaskingSettingsAndSessions();
 }
@@ -42864,7 +42671,7 @@ function openIncomingSoftphoneCallModal(callId, customer, voiceRoomToken) {
   // Native WhatsApp Call Mode: Voice audio is handled directly on WhatsApp.
   // We keep CRM_STAFF_VOICE idle so the HUD displays Active Call without waiting for browser links.
 
-  CRMNotification.show('You have claimed the call with ' + (customer.name || 'Customer') + '. Staff SIM is 100% masked.', 'success', { title: 'Call Claimed' });
+  
   if (ACTIVE_VIEW === 'masking' && typeof loadMaskingSettingsAndSessions === 'function') {
     loadMaskingSettingsAndSessions();
   }
@@ -42954,7 +42761,7 @@ async function claimIncomingCallNow() {
     });
     const data = await res.json();
     if (res.status === 409 || data.status === 'conflict') {
-      CRMNotification.show(data.message || 'Another staff member claimed this call.', 'warning', { title: 'Call Already Taken' });
+      
       if (typeof closeModal === 'function') closeModal('modal-brand-call');
     }
   } catch (err) {
@@ -43009,9 +42816,9 @@ function resendVoiceCallLinkToCustomer() {
       voice_room_token: roomToken,
       staff_name: staffName
     });
-    CRMNotification.show('Voice call link sent to customer WhatsApp!', 'success', { title: 'Link Dispatched' });
+    
   } else {
-    CRMNotification.show('Cannot reach WhatsApp bridge.', 'warning', { title: 'Bridge Offline' });
+    
   }
 }
 window.resendVoiceCallLinkToCustomer = resendVoiceCallLinkToCustomer;
@@ -43019,7 +42826,7 @@ window.resendVoiceCallLinkToCustomer = resendVoiceCallLinkToCustomer;
 // Trigger Simulated Incoming Customer Call (Free in-CRM testing)
 async function triggerSimulatedIncomingCall() {
   if (typeof canUserPerformAction === 'function' && !canUserPerformAction('masking', 'create')) {
-    CRMNotification.show('Your assigned role does not have permission to simulate or initiate calls.', 'error', { title: 'Permission Denied' });
+    
     return;
   }
   const custName = prompt('Enter Customer Caller Name:', 'Ananya & Baby Aarav');
@@ -43038,17 +42845,17 @@ async function triggerSimulatedIncomingCall() {
     });
     const data = await res.json();
     if (data.status === 'success') {
-      CRMNotification.show('Simulated incoming call broadcasted to all eligible staff!', 'warning', { title: 'Inbound Ring Triggered' });
+      
       loadMaskingSettingsAndSessions();
       // Instantly open incoming call alert HUD for staff in current browser session
       if (data.call && typeof handleSocketIncomingCall === 'function') {
         handleSocketIncomingCall(data.call);
       }
     } else {
-      CRMNotification.show(data.message || 'Failed to simulate call', 'error', { title: 'Error' });
+      
     }
   } catch (err) {
-    CRMNotification.show('Could not simulate incoming call', 'error', { title: 'Error' });
+    
   }
 }
 window.triggerSimulatedIncomingCall = triggerSimulatedIncomingCall;
@@ -43056,7 +42863,7 @@ window.triggerSimulatedIncomingCall = triggerSimulatedIncomingCall;
 // Save Eligible Staff Selection for Simultaneous Ring
 async function saveEligibleStaffSelection() {
   if (typeof canUserPerformAction === 'function' && !canUserPerformAction('masking', 'edit')) {
-    CRMNotification.show('Your assigned role does not have permission to update staff call distribution.', 'error', { title: 'Permission Denied' });
+    
     return;
   }
   const checkboxes = document.querySelectorAll('.masking-staff-checkbox:checked');
@@ -43072,13 +42879,13 @@ async function saveEligibleStaffSelection() {
     });
     const data = await res.json();
     if (data.status === 'success') {
-      CRMNotification.show('Simultaneous ring distribution roster updated (' + eligibleStaffIds.length + ' staff).', 'success', { title: 'Eligible Staff Saved' });
+      
       loadMaskingSettingsAndSessions();
     } else {
-      CRMNotification.show(data.message || 'Failed to update eligible staff', 'error', { title: 'Error' });
+      
     }
   } catch (err) {
-    CRMNotification.show('Could not update staff eligibility', 'error', { title: 'Error' });
+    
   }
 }
 window.saveEligibleStaffSelection = saveEligibleStaffSelection;
@@ -43090,7 +42897,7 @@ let SELECTED_REASSIGN_STAFF_NAME = null;
 
 async function openReassignCallModal(callId) {
   if (typeof canUserPerformAction === 'function' && !canUserPerformAction('masking', 'edit')) {
-    CRMNotification.show('Your assigned role does not have permission to reassign active calls.', 'error', { title: 'Permission Denied' });
+    
     return;
   }
 
@@ -43222,7 +43029,7 @@ window.selectReassignStaff = selectReassignStaff;
 async function submitReassignCall() {
   if (!ACTIVE_REASSIGN_CALL_ID) return;
   if (!SELECTED_REASSIGN_STAFF_ID) {
-    CRMNotification.show('Please choose an available staff member to transfer this call.', 'warning', { title: 'Select Staff' });
+    
     return;
   }
 
@@ -43244,16 +43051,16 @@ async function submitReassignCall() {
     });
     const data = await res.json();
     if (data && data.status === 'success') {
-      CRMNotification.show(`Call ${ACTIVE_REASSIGN_CALL_ID} successfully reassigned to ${SELECTED_REASSIGN_STAFF_NAME}.`, 'warning', { title: 'Call Reassigned' });
+      
       closeModal('modal-reassign-call');
       if (typeof loadMaskingSettingsAndSessions === 'function') {
         loadMaskingSettingsAndSessions();
       }
     } else {
-      CRMNotification.show(data.message || 'Failed to reassign call', 'error', { title: 'Error' });
+      
     }
   } catch (err) {
-    CRMNotification.show('Could not reach server to reassign call.', 'error', { title: 'Network Error' });
+    
   } finally {
     if (btn) btn.innerHTML = oldText;
   }
@@ -43277,16 +43084,16 @@ async function submitReassignToRingingPool() {
     });
     const data = await res.json();
     if (data && data.status === 'success') {
-      CRMNotification.show(`Call ${ACTIVE_REASSIGN_CALL_ID} returned to Ringing Pool.`, 'warning', { title: 'Released to Pool' });
+      
       closeModal('modal-reassign-call');
       if (typeof loadMaskingSettingsAndSessions === 'function') {
         loadMaskingSettingsAndSessions();
       }
     } else {
-      CRMNotification.show(data.message || 'Failed to release call', 'error', { title: 'Error' });
+      
     }
   } catch (err) {
-    CRMNotification.show('Could not release call to pool.', 'error', { title: 'Network Error' });
+    
   }
 }
 window.submitReassignToRingingPool = submitReassignToRingingPool;
@@ -43299,7 +43106,7 @@ async function adminEndActiveCall(callId) {
   const isMyCall = targetCall && user && ((targetCall.assigned_staff_id && targetCall.assigned_staff_id === (user.id || user.staffId)) || (targetCall.assigned_staff_name && targetCall.assigned_staff_name === user.name));
 
   if (!canEdit && !isMyCall) {
-    CRMNotification.show('You do not have permission to terminate calls assigned to other staff members.', 'error', { title: 'Permission Denied' });
+    
     return;
   }
   if (!confirm('Are you sure you want to conclude active call ' + callId + '?')) return;
@@ -43321,7 +43128,7 @@ async function adminEndActiveCall(callId) {
     });
     const data = await res.json();
     if (data.status === 'success') {
-      CRMNotification.show('Call ' + callId + ' finalized.', 'info', { title: 'Call Terminated' });
+      
       loadMaskingSettingsAndSessions();
     }
   } catch (err) { }
@@ -43434,7 +43241,7 @@ async function loadMaskingSettingsAndSessions(btnEl) {
   } finally {
     if (icon) icon.classList.remove('animate-spin');
     if (btnEl) btnEl.disabled = false;
-    CRMNotification.show('Telephony stats, queue & call records loaded.', 'success', { title: 'Call Masking Refreshed' });
+    
   }
 }
 window.loadMaskingSettingsAndSessions = loadMaskingSettingsAndSessions;
@@ -43785,7 +43592,7 @@ async function openCallDetailsModal(callId) {
 
     if (!data || data.status !== 'success') {
       if (!fallbackSession) {
-        CRMNotification.show(data?.message || 'Could not fetch call details.', 'error', { title: 'Error' });
+        
         return;
       }
     }
@@ -43887,7 +43694,7 @@ async function openCallDetailsModal(callId) {
     }
   } catch (err) {
     console.error('Error fetching call details:', err);
-    CRMNotification.show('Could not load call details.', 'error', { title: 'Network Error' });
+    
   }
 }
 window.openCallDetailsModal = openCallDetailsModal;
@@ -43913,7 +43720,7 @@ window.filterCallSessionsTable = filterCallSessionsTable;
 
 async function toggleMaskingSetting(key, isChecked) {
   if (typeof canUserPerformAction === 'function' && !canUserPerformAction('masking', 'edit')) {
-    CRMNotification.show('Your assigned role does not have permission to modify call masking settings.', 'error', { title: 'Permission Denied' });
+    
     loadMaskingSettingsAndSessions();
     return;
   }
@@ -43927,13 +43734,13 @@ async function toggleMaskingSetting(key, isChecked) {
     });
     const data = await res.json();
     if (data && data.status === 'success') {
-      CRMNotification.show(key === 'call_masking_enabled' ? 'Staff SIM masking is now ' + (isChecked ? 'ON' : 'OFF') : 'Customer phone numbers in UI are now ' + (isChecked ? 'MASKED' : 'VISIBLE'), 'warning', { title: isChecked ? 'Masking Activated' : 'Masking Deactivated' });
+      
       loadMaskingSettingsAndSessions();
       if (typeof renderCurrentView === 'function') renderCurrentView();
     }
   } catch (err) {
     console.error('Failed to toggle masking setting:', err);
-    CRMNotification.show('Could not save masking setting', 'error', { title: 'Error' });
+    
   }
 }
 window.toggleMaskingSetting = toggleMaskingSetting;
@@ -44030,7 +43837,7 @@ async function toggleMasterCallMaskingModule(isChecked) {
   const user = (typeof getCurrentUser === 'function') ? getCurrentUser() : null;
   const isAdmin = !user || user.role === 'admin' || user.id === 'admin' || user.role === 'Super Admin';
   if (!isAdmin && typeof canUserPerformAction === 'function' && !canUserPerformAction('masking', 'edit')) {
-    CRMNotification.show('Only Administrators can toggle the Call & Number Masking module.', 'error', { title: 'Permission Denied' });
+    
     applyCallAndMaskingVisibility();
     return;
   }
@@ -44058,9 +43865,7 @@ async function toggleMasterCallMaskingModule(isChecked) {
     const data = await res.json();
     if (data && data.status === 'success') {
       if (data.settings) Object.assign(CRM_STATE.maskingSettings, data.settings);
-      CRMNotification.show(isChecked
-          ? 'Call & Number Masking features are now visible across the CRM.'
-          : 'All call & masking features are hidden and phone numbers are unmasked for Admins.', 'success', { title: isChecked ? 'Call & Masking Enabled' : 'Call & Masking Hidden' });
+      
       applyCallAndMaskingVisibility();
       if (typeof renderCurrentView === 'function') renderCurrentView();
     } else {
@@ -44068,7 +43873,7 @@ async function toggleMasterCallMaskingModule(isChecked) {
     }
   } catch (err) {
     console.error('Failed to toggle master call masking module:', err);
-    CRMNotification.show('Could not save Call & Number Masking module state.', 'error', { title: 'Error' });
+    
   }
 }
 window.toggleMasterCallMaskingModule = toggleMasterCallMaskingModule;
@@ -44076,7 +43881,7 @@ window.toggleMasterCallMaskingModule = toggleMasterCallMaskingModule;
 async function saveMaskingConfigurationForm(event) {
   if (event) event.preventDefault();
   if (typeof canUserPerformAction === 'function' && !canUserPerformAction('masking', 'edit')) {
-    CRMNotification.show('Your assigned role does not have permission to update telephony settings.', 'error', { title: 'Permission Denied' });
+    
     return;
   }
   const virtNum = document.getElementById('masking-config-virtual-num')?.value?.trim() || '+91 95009 04638';
@@ -44105,14 +43910,14 @@ async function saveMaskingConfigurationForm(event) {
     });
     const data = await res.json();
     if (data && data.status === 'success') {
-      CRMNotification.show('Call & Number Masking configuration updated successfully!', 'success', { title: 'Settings Saved' });
+      
       loadMaskingSettingsAndSessions();
     } else {
-      CRMNotification.show(data.message || 'Failed to update settings', 'error', { title: 'Error' });
+      
     }
   } catch (err) {
     console.error('Error saving masking config:', err);
-    CRMNotification.show('Could not communicate with backend', 'error', { title: 'Network Error' });
+    
   } finally {
     if (btn) btn.innerHTML = oldText;
   }
@@ -44180,9 +43985,7 @@ function refreshDashboardData(btnEl) {
     if (btnEl) {
       if (icon) icon.classList.remove('animate-spin');
       btnEl.disabled = false;
-      if (typeof CRMNotification !== 'undefined') {
-        CRMNotification.show('Latest staff count, revenue, orders & inquiries loaded.', 'success', { title: 'Dashboard Refreshed' });
-      }
+      
     }
   });
 }
@@ -44290,9 +44093,7 @@ function exportDashboardSummary(btnEl) {
       document.body.removeChild(downloadLink);
       setTimeout(() => URL.revokeObjectURL(url), 1000);
 
-      if (typeof CRMNotification !== 'undefined') {
-        CRMNotification.show(`Downloaded GRM_Dashboard_Staff_Report_${staffId}_${dateFormatted}.csv`, 'success', { title: 'Dashboard Exported' });
-      }
+      
       return;
     }
 
@@ -44368,9 +44169,7 @@ function exportDashboardSummary(btnEl) {
     document.body.removeChild(downloadLink);
     setTimeout(() => URL.revokeObjectURL(url), 1000);
 
-    if (typeof CRMNotification !== 'undefined') {
-      CRMNotification.show(`Downloaded GRM_Dashboard_Executive_Report_${dateFormatted}.csv`, 'success', { title: 'Dashboard Exported' });
-    }
+    
   } catch (err) {
     console.error('[exportDashboardSummary Error]:', err);
     alert('Dashboard export complete. Please check your browser downloads.');
@@ -44852,9 +44651,7 @@ function exportDashboardPDF(btnEl) {
       try {
         printIframe.contentWindow.focus();
         printIframe.contentWindow.print();
-        if (typeof CRMNotification !== 'undefined') {
-          CRMNotification.show('In the print dialog, choose "Save as PDF" to save the document.', 'success', { title: 'PDF Export Ready' });
-        }
+        
       } catch (e) {
         // Fallback for strict browser sandboxes
         const printWindow = window.open('', '_blank');
@@ -45086,7 +44883,7 @@ window.openBulkForwardModal = function () {
   });
 
   if (items.length === 0) {
-    if (typeof CRMNotification !== 'undefined') CRMNotification.show('Selected messages have no text or media to forward.', 'warning', { title: 'No Content' });
+    if (typeof CRMNotification !== 'undefined') 
     return;
   }
 
@@ -45434,7 +45231,7 @@ window.renderForwardContactList = function (query) {
 
 window.executeForwardToCustomer = async function (phone, customerName) {
   if (!phone) {
-    if (typeof CRMNotification !== 'undefined') CRMNotification.show('Please provide a valid phone number.', 'warning', { title: 'Missing Phone' });
+    if (typeof CRMNotification !== 'undefined') 
     return;
   }
   window.FORWARD_SELECTED_CONTACTS.clear();
@@ -45444,7 +45241,7 @@ window.executeForwardToCustomer = async function (phone, customerName) {
 
 window.executeForwardToSelectedContacts = async function () {
   if (!window.FORWARD_SELECTED_CONTACTS || window.FORWARD_SELECTED_CONTACTS.size === 0) {
-    if (typeof CRMNotification !== 'undefined') CRMNotification.show('Please select at least one contact to forward.', 'warning', { title: 'No Selection' });
+    if (typeof CRMNotification !== 'undefined') 
     return;
   }
 
@@ -45455,7 +45252,7 @@ window.executeForwardToSelectedContacts = async function () {
       : (window.CURRENT_FORWARD_TEXT ? [{ text: window.CURRENT_FORWARD_TEXT, media_url: null, type: 'text' }] : []);
 
   if (itemsToSend.length === 0) {
-    if (typeof CRMNotification !== 'undefined') CRMNotification.show('Message content is empty.', 'error', { title: 'Forward Failed' });
+    if (typeof CRMNotification !== 'undefined') 
     return;
   }
 
@@ -45570,12 +45367,10 @@ window.executeForwardToSelectedContacts = async function () {
   if (successCount > 0) {
     if (typeof CRMNotification !== 'undefined') {
       const msgCountText = itemsToSend.length > 1 ? `${itemsToSend.length} separate messages each` : 'Message';
-      CRMNotification.show(`${msgCountText} sent to ${successCount} recipient(s)!`, 'success', { title: 'Forwarded Successfully' });
+      
     }
   } else {
-    if (typeof CRMNotification !== 'undefined') {
-      CRMNotification.show(`Forward attempted for selected recipient(s).`, 'warning', { title: 'Forward Dispatched' });
-    }
+    
   }
 
   window.closeForwardMessageModal();
@@ -45585,7 +45380,7 @@ window.executeForwardToCustomPhone = function () {
   const phoneInput = document.getElementById('forward-custom-phone');
   const phone = phoneInput ? phoneInput.value.trim() : '';
   if (!phone) {
-    if (typeof CRMNotification !== 'undefined') CRMNotification.show('Please enter a valid phone number.', 'warning', { title: 'Missing Phone' });
+    if (typeof CRMNotification !== 'undefined') 
     return;
   }
   window.executeForwardToCustomer(phone, phone);
@@ -45600,11 +45395,7 @@ window.openBulkPriceRequestModal = function () {
   const isSuperAdmin = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER && (CURRENT_USER.role === 'admin' || CURRENT_USER.role === 'Super Admin' || CURRENT_USER.id === 'admin'));
   const canSendMsg = isSuperAdmin || (typeof canUserPerformAction === 'function' && canUserPerformAction('inbox', 'create'));
   if (!canSendMsg) {
-    if (typeof CRMNotification !== 'undefined') {
-      CRMNotification.show('Price requests are strictly restricted in view-only mode.', 'error', { title: '🔒 View-Only Mode' });
-    } else {
-      alert('🔒 View-Only Mode: Price requests are strictly restricted.');
-    }
+    alert('🔒 View-Only Mode: Price requests are strictly restricted.');
     return;
   }
 
@@ -45694,11 +45485,7 @@ window.submitBulkPriceRequest = async function (ev) {
   const isSuperAdmin = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER && (CURRENT_USER.role === 'admin' || CURRENT_USER.role === 'Super Admin' || CURRENT_USER.id === 'admin'));
   const canSendMsg = isSuperAdmin || (typeof canUserPerformAction === 'function' && canUserPerformAction('inbox', 'create'));
   if (!canSendMsg) {
-    if (typeof CRMNotification !== 'undefined') {
-      CRMNotification.show('Submitting price requests is strictly restricted in view-only mode.', 'error', { title: '🔒 View-Only Mode' });
-    } else {
-      alert('🔒 View-Only Mode: Submitting price requests is strictly restricted.');
-    }
+    alert('🔒 View-Only Mode: Submitting price requests is strictly restricted.');
     return;
   }
 
@@ -45710,7 +45497,7 @@ window.submitBulkPriceRequest = async function (ev) {
   const productName = prodInput ? prodInput.value.trim() : '';
 
   if (!productName) {
-    if (typeof CRMNotification !== 'undefined') CRMNotification.show('Please enter a product name.', 'warning', { title: 'Missing Product' });
+    if (typeof CRMNotification !== 'undefined') 
     return;
   }
 
@@ -45779,9 +45566,7 @@ window.submitBulkPriceRequest = async function (ev) {
         }
       }
 
-      if (typeof CRMNotification !== 'undefined') {
-        CRMNotification.show(`Bulk price request sent directly to Admin WhatsApp (${adminPhone})!`, 'success', { title: 'WhatsApp Sent to Admin' });
-      }
+      
 
       window.closeBulkPriceRequestModal();
       window.checkActiveCustomerBulkRequests();
@@ -45789,15 +45574,11 @@ window.submitBulkPriceRequest = async function (ev) {
         updateHeaderBulkRequestsBadge();
       }
     } else {
-      if (typeof CRMNotification !== 'undefined') {
-        CRMNotification.show(data.message || 'Failed to submit request.', 'error', { title: 'Submission Error' });
-      }
+      
     }
   } catch (err) {
     console.error('Error submitting bulk price request:', err);
-    if (typeof CRMNotification !== 'undefined') {
-      CRMNotification.show('Network error submitting request.', 'error', { title: 'Error' });
-    }
+    
   } finally {
     if (submitBtn) {
       submitBtn.disabled = false;
@@ -45933,9 +45714,7 @@ window.handleApproveBulkPriceRequest = async function (reqId) {
     const data = await res.json();
 
     if (data.status === 'success') {
-      if (typeof CRMNotification !== 'undefined') {
-        CRMNotification.show('Bulk special price approved! Staff can now take order.', 'success', { title: 'Request Approved' });
-      }
+      
       window.checkActiveCustomerBulkRequests();
       if (typeof updateHeaderBulkRequestsBadge === 'function') updateHeaderBulkRequestsBadge();
       const hubModal = document.getElementById('modal-bulk-requests-hub');
@@ -45943,9 +45722,7 @@ window.handleApproveBulkPriceRequest = async function (reqId) {
         loadBulkRequestsHubList();
       }
     } else {
-      if (typeof CRMNotification !== 'undefined') {
-        CRMNotification.show(data.message || 'Failed to approve request.', 'error', { title: 'Approval Error' });
-      }
+      
     }
   } catch (err) {
     console.error('Error approving bulk price request:', err);
@@ -45983,7 +45760,7 @@ window.submitBulkRejectReason = async function (ev) {
   const reason = document.getElementById('bulk-reject-reason-notes')?.value.trim();
 
   if (!reqId || !reason) {
-    if (typeof CRMNotification !== 'undefined') CRMNotification.show('Please enter a reason for rejecting the request.', 'warning', { title: 'Missing Reason' });
+    if (typeof CRMNotification !== 'undefined') 
     return;
   }
 
@@ -46002,9 +45779,7 @@ window.submitBulkRejectReason = async function (ev) {
     const data = await res.json();
 
     if (data.status === 'success') {
-      if (typeof CRMNotification !== 'undefined') {
-        CRMNotification.show('Bulk special price request rejected.', 'info', { title: 'Request Rejected' });
-      }
+      
       window.closeBulkRejectReasonModal();
       window.checkActiveCustomerBulkRequests();
       if (typeof updateHeaderBulkRequestsBadge === 'function') updateHeaderBulkRequestsBadge();
@@ -46013,9 +45788,7 @@ window.submitBulkRejectReason = async function (ev) {
         loadBulkRequestsHubList();
       }
     } else {
-      if (typeof CRMNotification !== 'undefined') {
-        CRMNotification.show(data.message || 'Failed to reject request.', 'error', { title: 'Rejection Error' });
-      }
+      
     }
   } catch (err) {
     console.error('Error rejecting bulk request:', err);
@@ -46025,13 +45798,13 @@ window.submitBulkRejectReason = async function (ev) {
 window.takeOrderForApprovedBulkRequest = function (reqId) {
   const req = window.CURRENT_BULK_REQUEST;
   if (!req || String(req.id) !== String(reqId)) {
-    if (typeof CRMNotification !== 'undefined') CRMNotification.show('Approved request data not found.', 'error', { title: 'Order Error' });
+    if (typeof CRMNotification !== 'undefined') 
     return;
   }
 
   const customer = (CRM_STATE && CRM_STATE.customers) ? CRM_STATE.customers.find(c => c.id === ACTIVE_CUSTOMER_ID) : null;
   if (!customer) {
-    if (typeof CRMNotification !== 'undefined') CRMNotification.show('Please select customer chat first.', 'warning', { title: 'Select Customer' });
+    if (typeof CRMNotification !== 'undefined') 
     return;
   }
 
@@ -46063,13 +45836,9 @@ window.resendBulkPriceRequest = async function (reqId) {
     });
     const data = await res.json();
     if (data.status === 'success') {
-      if (typeof CRMNotification !== 'undefined') {
-        CRMNotification.show(`Bulk price reminder sent to Admin (${data.admin_phone || ''})!`, 'success', { title: 'Reminder Sent' });
-      }
+      
     } else {
-      if (typeof CRMNotification !== 'undefined') {
-        CRMNotification.show(data.message || 'Failed to resend reminder.', 'error', { title: 'Resend Notice' });
-      }
+      
     }
   } catch (err) {
     console.error('Error resending bulk request reminder:', err);
@@ -46248,9 +46017,7 @@ window.openChatFromBulkHub = function (custPhone, custName) {
       return;
     }
   }
-  if (typeof CRMNotification !== 'undefined') {
-    CRMNotification.show(`Showing customer: ${custName || custPhone}`, 'info', { title: 'Customer' });
-  }
+  
 };
 
 window.updateHeaderBulkRequestsBadge = async function () {
@@ -46772,9 +46539,7 @@ async function handleExecuteBulkAssign() {
       } catch (eStorage) {}
 
       if (typeof playChime === 'function') playChime('inbound');
-      if (typeof CRMNotification !== 'undefined') {
-        CRMNotification.show(`Successfully allocated ${result.assigned_count} inquiries to ${staffName}!`, 'success', { title: 'Bulk Assignment Completed' });
-      }
+      
 
       // Switch to list view and refresh
       showBulkAssignListView();
@@ -46786,11 +46551,7 @@ async function handleExecuteBulkAssign() {
       updateBulkAssignBadgeCounters();
       if (typeof syncLiveCRMData === 'function') syncLiveCRMData(true);
     } else if (result && result.status === 'warning') {
-      if (typeof CRMNotification !== 'undefined') {
-        CRMNotification.show(result.message || 'Zero unassigned leads on this account.', 'warning', { title: 'No Inquiries Available' });
-      } else {
-        alert(result.message || 'No unassigned leads found.');
-      }
+    alert(result.message || 'No unassigned leads found.');
     } else {
       throw new Error(result?.message || 'Assignment failed');
     }
@@ -47319,11 +47080,7 @@ async function handleSaveEditBulkBatch(e) {
       if (typeof renderInboxConversationList === 'function') {
         renderInboxConversationList();
       }
-      if (typeof CRMNotification !== 'undefined') {
-        CRMNotification.show('success', 'success', { title: data.message || 'Batch reassigned successfully!' });
-      } else {
-        alert(data.message || 'Batch reassigned successfully!');
-      }
+    alert(data.message || 'Batch reassigned successfully!');
     } else {
       alert(data.message || 'Failed to update batch.');
     }
@@ -47404,12 +47161,7 @@ async function deleteBulkBatch(batchId, batchCode, assignedCount) {
 
       // 5. Re-render batches table and KPI cards
       renderBulkAssignList();
-
-      if (typeof CRMNotification !== 'undefined') {
-        CRMNotification.show('success', 'success', { title: data.message || `Batch ${batchCode} deleted successfully!` });
-      } else {
-        alert(data.message || `Batch ${batchCode} deleted successfully!`);
-      }
+    alert(data.message || `Batch ${batchCode} deleted successfully!`);
     } else {
       alert(data.message || 'Failed to delete batch.');
     }
@@ -47983,20 +47735,42 @@ window.deleteCrmMessage = async function (msgId) {
   if (!confirm('Delete this message for everyone (CRM & Customer WhatsApp)?')) return;
   const stateObj = typeof CRM_STATE !== 'undefined' ? CRM_STATE : (window.CRM_STATE || {});
   const cust = (stateObj.customers || []).find(c => String(c.id) === String(window.ACTIVE_CUSTOMER_ID));
+  const convMsgs = (stateObj.conversations && stateObj.conversations[window.ACTIVE_CUSTOMER_ID]) || [];
+  const msgObj = convMsgs.find(m => m && (String(m.id) === String(msgId) || String(m.message_uid) === String(msgId) || String(m.whatsapp_msg_id) === String(msgId)));
   try {
     const res = await fetch('api.php?action=delete_message', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        message_id: msgId,
+        message_id: msgObj?.id || msgId,
+        message_uid: msgObj?.message_uid || '',
+        whatsapp_msg_id: msgObj?.whatsapp_msg_id || '',
         phone: cust?.phone || '',
         jid: cust?.jid || '',
         account_id: cust?.account_id || ''
       })
     });
     const data = await res.json();
-    if (data.status === 'success' && typeof window.fetchState === 'function') {
-      window.fetchState();
+    if (data.status === 'success') {
+      if (stateObj.conversations && Array.isArray(stateObj.conversations[window.ACTIVE_CUSTOMER_ID])) {
+        stateObj.conversations[window.ACTIVE_CUSTOMER_ID] = stateObj.conversations[window.ACTIVE_CUSTOMER_ID].filter(
+          m => m && String(m.id) !== String(msgId) && String(m.message_uid) !== String(msgId) && String(m.whatsapp_msg_id) !== String(msgId)
+        );
+      }
+      if (window.SELECTED_CHAT_MESSAGES) window.SELECTED_CHAT_MESSAGES.clear();
+      if (typeof saveCRMState === 'function') saveCRMState();
+      if (typeof renderInbox === 'function') renderInbox();
+      if (typeof window.fetchState === 'function') window.fetchState();
+      else if (typeof syncLiveCRMData === 'function') syncLiveCRMData(true);
+    } else if (data.message && data.message.toLowerCase().includes('message not found')) {
+      if (stateObj.conversations && Array.isArray(stateObj.conversations[window.ACTIVE_CUSTOMER_ID])) {
+        stateObj.conversations[window.ACTIVE_CUSTOMER_ID] = stateObj.conversations[window.ACTIVE_CUSTOMER_ID].filter(
+          m => m && String(m.id) !== String(msgId) && String(m.message_uid) !== String(msgId) && String(m.whatsapp_msg_id) !== String(msgId)
+        );
+      }
+      if (window.SELECTED_CHAT_MESSAGES) window.SELECTED_CHAT_MESSAGES.clear();
+      if (typeof saveCRMState === 'function') saveCRMState();
+      if (typeof renderInbox === 'function') renderInbox();
     } else if (data.status !== 'success') {
       alert(data.message || 'Failed to delete message');
     }

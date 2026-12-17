@@ -1758,6 +1758,29 @@ async function initAccountSession(accountId, label = 'WhatsApp Account') {
             try {
                 if (!Array.isArray(receiptUpdates)) return;
                 for (const ru of receiptUpdates) {
+                    if (ru.key?.id && ru.key?.fromMe && ru.receipt && (ru.receipt.readTimestamp || ru.receipt.readAt)) {
+                        console.log(`[READ RECEIPT] message-receipt.update: msgId=${ru.key.id}, account=${accountId}, readAt=${ru.receipt.readTimestamp || ru.receipt.readAt}`);
+                        try {
+                            const r = await fetch(`${PHP_API_BASE}/api.php?action=update_message_status`, {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({
+                                    message_uid: ru.key.id,
+                                    status: 'READ',
+                                    account_id: accountId
+                                })
+                            });
+                            const resText = await r.text();
+                            console.log(`[READ RECEIPT -> PHP] HTTP ${r.status}: ${resText}`);
+                            io.emit('message_status_update', {
+                                message_uid: ru.key.id,
+                                account_id: accountId,
+                                status: 'READ'
+                            });
+                        } catch (err) {
+                            console.error(`[READ RECEIPT ERROR]:`, err.message);
+                        }
+                    }
                     if (ru.receipt && (ru.receipt.readTimestamp || ru.receipt.readAt)) {
                         const jid = ru.key?.remoteJid;
                         if (!jid || jid.includes('@g.us') || jid === 'status@broadcast') continue;
@@ -1828,9 +1851,10 @@ async function initAccountSession(accountId, label = 'WhatsApp Account') {
                 else if (statusNum === 5) statusUpper = 'PLAYED';
                 else if (statusNum !== 2) continue;
 
+                console.log(`[MSG STATUS] messages.update: msgId=${msgId}, account=${accountId}, status=${statusUpper} (${statusNum})`);
                 try {
                     const apiUrl = `${PHP_API_BASE}/api.php?action=update_message_status`;
-                    await fetch(apiUrl, {
+                    const r = await fetch(apiUrl, {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({
@@ -1839,7 +1863,11 @@ async function initAccountSession(accountId, label = 'WhatsApp Account') {
                             account_id: accountId
                         })
                     });
-                } catch (_) {}
+                    const resText = await r.text();
+                    console.log(`[MSG STATUS -> PHP] HTTP ${r.status}: ${resText}`);
+                } catch (err) {
+                    console.error(`[MSG STATUS ERROR]:`, err.message);
+                }
 
                 io.emit('message_status_update', {
                     message_uid: msgId,
@@ -2846,6 +2874,13 @@ async function sendWhatsAppMessage(target, text, accountId = null, mediaUrl = nu
     const jid = resolveDestinationJid(target);
     if (!jid) {
         throw new Error('Invalid phone number or JID.');
+    }
+
+    const normalizeJidUser = (val) => String(val || '').split('@')[0].split(':')[0].replace(/\D/g, '');
+    const ownDigits = normalizeJidUser(activeAcc.sock?.user?.id || activeAcc.connectedNumber);
+    const destDigits = normalizeJidUser(jid);
+    if (ownDigits && destDigits && ownDigits === destDigits) {
+        throw new Error('Recipient JID cannot be the connected WhatsApp account itself.');
     }
 
     // Send exact message from CRM without duplicate brand wrapping or bottom tagline
