@@ -9158,13 +9158,16 @@ function renderChatMessages() {
     if (!m) return false;
     const waId = m.whatsapp_msg_id ? `wa:${m.whatsapp_msg_id}` : null;
     const uid = m.message_uid ? `uid:${m.message_uid}` : null;
-    const contentKey = `c:${m.direction || ''}|${(m.text || m.message_text || '').trim()}|${m.media_url || ''}|${m.time || ''}`;
-    if ((waId && _seenRenderKeys.has(waId)) || (uid && _seenRenderKeys.has(uid)) || _seenRenderKeys.has(contentKey)) {
+    const txtTrim = (m.text || m.message_text || '').trim();
+    const contentKey = `c:${m.direction || ''}|${txtTrim}|${m.media_url || ''}|${m.time || ''}`;
+    const textTimeKey = txtTrim ? `tt:${m.direction || ''}|${txtTrim}|${m.time || ''}` : null;
+    if ((waId && _seenRenderKeys.has(waId)) || (uid && _seenRenderKeys.has(uid)) || _seenRenderKeys.has(contentKey) || (textTimeKey && _seenRenderKeys.has(textTimeKey))) {
       return false;
     }
     if (waId) _seenRenderKeys.add(waId);
     if (uid) _seenRenderKeys.add(uid);
     _seenRenderKeys.add(contentKey);
+    if (textTimeKey) _seenRenderKeys.add(textTimeKey);
     return true;
   });
 
