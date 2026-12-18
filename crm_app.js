@@ -9153,7 +9153,20 @@ function renderChatMessages() {
     rawMessages = mergedList;
   }
 
-  const messages = rawMessages;
+  const _seenRenderKeys = new Set();
+  const messages = rawMessages.filter(m => {
+    if (!m) return false;
+    const waId = m.whatsapp_msg_id ? `wa:${m.whatsapp_msg_id}` : null;
+    const uid = m.message_uid ? `uid:${m.message_uid}` : null;
+    const contentKey = `c:${m.direction || ''}|${(m.text || m.message_text || '').trim()}|${m.media_url || ''}|${m.time || ''}`;
+    if ((waId && _seenRenderKeys.has(waId)) || (uid && _seenRenderKeys.has(uid)) || _seenRenderKeys.has(contentKey)) {
+      return false;
+    }
+    if (waId) _seenRenderKeys.add(waId);
+    if (uid) _seenRenderKeys.add(uid);
+    _seenRenderKeys.add(contentKey);
+    return true;
+  });
 
   const t = window.t || ((k, f) => f || k);
 
