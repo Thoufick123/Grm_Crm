@@ -14324,6 +14324,11 @@ window.reconcileOutboundMessageIdentity = function (customerId, tempId, serverDa
 
 function persistOutboundMessageToBackend(params) {
   if (!params || (!params.phone && !params.customer_id)) return;
+  window._recentOutboundKeys = window._recentOutboundKeys || new Set();
+  const outKey = `${params.customer_id || params.phone}|${params.text || ''}|${params.media_url || ''}|${params.temp_client_id || ''}`;
+  if (window._recentOutboundKeys.has(outKey)) return;
+  window._recentOutboundKeys.add(outKey);
+  setTimeout(() => window._recentOutboundKeys.delete(outKey), 5000);
   try {
     fetch('api.php?action=record_outbound_message', {
       method: 'POST',
