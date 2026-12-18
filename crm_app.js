@@ -9160,7 +9160,8 @@ function renderChatMessages() {
     const uid = m.message_uid ? `uid:${m.message_uid}` : null;
     const txtTrim = (m.text || m.message_text || '').trim();
     const contentKey = `c:${m.direction || ''}|${txtTrim}|${m.media_url || ''}|${m.time || ''}`;
-    const textTimeKey = txtTrim ? `tt:${m.direction || ''}|${txtTrim}|${m.time || ''}` : (m.media_url ? `img:${m.direction || ''}|${m.time || ''}` : null);
+    const isPhotoPlaceholder = !txtTrim || (typeof isGenericPhotoLabel === 'function' && isGenericPhotoLabel(txtTrim));
+    const textTimeKey = (m.media_url && isPhotoPlaceholder) ? `img:${m.direction || ''}|${m.time || ''}` : (txtTrim ? `tt:${m.direction || ''}|${txtTrim}|${m.time || ''}` : null);
     if ((waId && _seenRenderKeys.has(waId)) || (uid && _seenRenderKeys.has(uid)) || _seenRenderKeys.has(contentKey) || (textTimeKey && _seenRenderKeys.has(textTimeKey))) {
       return false;
     }
