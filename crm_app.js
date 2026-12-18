@@ -46074,8 +46074,18 @@ function renderBulkAssignModule() {
   const isSuperAdmin = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER)
     ? (CURRENT_USER.role === 'admin' || CURRENT_USER.id === 'admin' || CURRENT_USER.role === 'Super Admin' || (CURRENT_USER.title && CURRENT_USER.title.includes('Admin Manager')))
     : (ACTIVE_ROLE === 'admin');
+  const canCreateBulk = isSuperAdmin || (typeof canUserPerformAction === 'function' ? canUserPerformAction('bulk-assign', 'create') : true);
 
-  if (window.ACTIVE_BULK_VIEW === 'create') {
+  const addBtn = document.getElementById('btn-toggle-add-bulk');
+  if (addBtn) {
+    addBtn.disabled = !canCreateBulk;
+    addBtn.classList.toggle('opacity-50', !canCreateBulk);
+    addBtn.classList.toggle('cursor-not-allowed', !canCreateBulk);
+    addBtn.classList.toggle('cursor-pointer', canCreateBulk);
+    addBtn.title = canCreateBulk ? 'Create a new bulk assignment batch' : 'View-Only: Creating bulk assignments is not permitted';
+  }
+
+  if (window.ACTIVE_BULK_VIEW === 'create' && canCreateBulk) {
     showAddBulkAssignPage();
   } else {
     showBulkAssignListView();
@@ -46085,6 +46095,8 @@ function renderBulkAssignModule() {
 window.renderBulkAssignModule = renderBulkAssignModule;
 
 function showAddBulkAssignPage() {
+  const canCreateBulk = (typeof canUserPerformAction === 'function') ? canUserPerformAction('bulk-assign', 'create') : true;
+  if (!canCreateBulk) return;
   window.ACTIVE_BULK_VIEW = 'create';
   const listView = document.getElementById('bulk-assign-list-view');
   const createView = document.getElementById('bulk-assign-create-view');
@@ -46804,15 +46816,15 @@ async function renderBulkAssignList() {
               <span class="material-symbols-outlined text-[14px]">visibility</span>
               <span>View Details</span>
             </button>
-            <button type="button" onclick="openEditBulkBatchModal('${b.id || b.batch_code}')"
-              title="Edit Batch Assignment Details"
-              class="px-2.5 py-1 bg-blue-50 hover:bg-blue-600 hover:text-white text-blue-700 border border-blue-200 rounded-lg text-xs font-bold transition inline-flex items-center gap-1 cursor-pointer shadow-2xs">
+            <button type="button" ${(typeof canUserPerformAction !== 'function' || canUserPerformAction('bulk-assign', 'edit')) ? `onclick="openEditBulkBatchModal('${b.id || b.batch_code}')"` : 'disabled'}
+              title="${(typeof canUserPerformAction !== 'function' || canUserPerformAction('bulk-assign', 'edit')) ? 'Edit Batch Assignment Details' : 'View-Only: Editing is not permitted'}"
+              class="px-2.5 py-1 bg-blue-50 text-blue-700 border border-blue-200 rounded-lg text-xs font-bold transition inline-flex items-center gap-1 shadow-2xs ${(typeof canUserPerformAction !== 'function' || canUserPerformAction('bulk-assign', 'edit')) ? 'hover:bg-blue-600 hover:text-white cursor-pointer' : 'opacity-50 cursor-not-allowed'}">
               <span class="material-symbols-outlined text-[14px]">edit</span>
               <span>Edit</span>
             </button>
-            <button type="button" onclick="deleteBulkBatch('${b.id || b.batch_code}', '${escapeHtml(b.batch_code || b.id)}', ${b.assigned_count || 0})"
-              title="Delete Batch & Unassign Inquiries"
-              class="px-2.5 py-1 bg-rose-50 hover:bg-rose-600 hover:text-white text-rose-700 border border-rose-200 rounded-lg text-xs font-bold transition inline-flex items-center gap-1 cursor-pointer shadow-2xs">
+            <button type="button" ${(typeof canUserPerformAction !== 'function' || canUserPerformAction('bulk-assign', 'delete')) ? `onclick="deleteBulkBatch('${b.id || b.batch_code}', '${escapeHtml(b.batch_code || b.id)}', ${b.assigned_count || 0})"` : 'disabled'}
+              title="${(typeof canUserPerformAction !== 'function' || canUserPerformAction('bulk-assign', 'delete')) ? 'Delete Batch & Unassign Inquiries' : 'View-Only: Deleting is not permitted'}"
+              class="px-2.5 py-1 bg-rose-50 text-rose-700 border border-rose-200 rounded-lg text-xs font-bold transition inline-flex items-center gap-1 shadow-2xs ${(typeof canUserPerformAction !== 'function' || canUserPerformAction('bulk-assign', 'delete')) ? 'hover:bg-rose-600 hover:text-white cursor-pointer' : 'opacity-50 cursor-not-allowed'}">
               <span class="material-symbols-outlined text-[14px]">delete</span>
               <span>Delete</span>
             </button>
@@ -47116,6 +47128,7 @@ async function handleSaveEditBulkBatch(e) {
 window.handleSaveEditBulkBatch = handleSaveEditBulkBatch;
 
 async function deleteBulkBatch(batchId, batchCode, assignedCount) {
+  if (typeof canUserPerformAction === 'function' && !canUserPerformAction('bulk-assign', 'delete')) return;
   const confirmed = confirm(
     `Are you sure you want to delete Batch ${batchCode || batchId}?\n\n` +
     `• All ${assignedCount || ''} assigned customer inquiries will be unassigned.\n` +
