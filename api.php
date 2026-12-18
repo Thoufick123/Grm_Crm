@@ -2020,7 +2020,8 @@ if ($action === 'create_staff' && $_SERVER['REQUEST_METHOD'] === 'POST') {
 
     try {
         $staffId = $staff['id'] ?? ('staff_' . str_pad(rand(1, 99), 2, '0', STR_PAD_LEFT));
-        $username = !empty($staff['username']) ? $staff['username'] : (!empty($staff['id']) ? $staff['id'] : strtolower(explode(' ', $staff['name'])[0]));
+        $firstNameSlug = strtolower(preg_replace('/[^a-zA-Z0-9_]/', '', explode(' ', trim($staff['name']))[0] ?? ''));
+        $username = !empty($staff['username']) ? $staff['username'] : (!empty($firstNameSlug) ? $firstNameSlug : $staffId);
         $password = $staff['password'] ?? 'staff123';
         $hashedPassword = password_hash($password, PASSWORD_BCRYPT);
         $avatar = $staff['avatar'] ?? strtoupper(substr($staff['name'], 0, 2));
