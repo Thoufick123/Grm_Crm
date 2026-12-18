@@ -47895,7 +47895,6 @@ window.deleteCrmMessage = async function (msgId) {
     alert('Delete time limit (10 minutes) has expired.');
     return;
   }
-  if (!confirm('Delete this message for everyone (CRM & Customer WhatsApp)?')) return;
   const prevMsgs = [...convMsgs];
 
   // Optimistic instant UI update so first click responds immediately
