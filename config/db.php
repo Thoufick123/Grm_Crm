@@ -91,15 +91,13 @@ $isValidBridge = function($url) use ($isLocalServer, $isLocalhostUrl, $isWebHost
     return true;
 };
 
-$activeBridge = '';
-if (!empty($envConfig['BRIDGE_URL']) && $isValidBridge($envConfig['BRIDGE_URL'])) {
-    $activeBridge = rtrim($envConfig['BRIDGE_URL'], '/');
-} elseif ($dynamicBridgeUrl && $isValidBridge($dynamicBridgeUrl)) {
+$activeBridge = null;
+if ($dynamicBridgeUrl && $isValidBridge($dynamicBridgeUrl)) {
     $activeBridge = $dynamicBridgeUrl;
-} elseif ($isLocalServer) {
-    $activeBridge = 'http://localhost:3000';
+} elseif (!empty($envConfig['BRIDGE_URL']) && $isValidBridge($envConfig['BRIDGE_URL'])) {
+    $activeBridge = rtrim($envConfig['BRIDGE_URL'], '/');
 } else {
-    error_log('BRIDGE_URL configuration missing or invalid for remote host. Set BRIDGE_URL in .env or bridge_url in whatsapp_account_config.json.');
+    $activeBridge = $isLocalServer ? 'http://localhost:3000' : 'https://mediumturquoise-dugong-987946.hostingersite.com';
 }
 
 define('BRIDGE_URL', $activeBridge);
