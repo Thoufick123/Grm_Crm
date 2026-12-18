@@ -5170,8 +5170,8 @@ if ($action === 'delete_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         $pdo->beginTransaction();
         @$pdo->prepare("INSERT INTO message_deletion_history (message_id, message_uid, original_text, deleted_by, operation_uid) SELECT id, message_uid, text, ?, ? FROM messages WHERE id = ?")
             ->execute([$actor, $opUid, $msgRow['id']]);
-        $pdo->prepare("UPDATE messages SET text = ?, message_text = ?, media_url = NULL, is_deleted = 1, deleted_at = NOW(), deleted_by = ? WHERE id = ? OR (whatsapp_msg_id IS NOT NULL AND whatsapp_msg_id = ?)")
-            ->execute([$deletedPlaceholder, $deletedPlaceholder, $actor, $msgRow['id'], $waMsgId]);
+        $pdo->prepare("UPDATE messages SET text = ?, message_text = ?, media_url = NULL, is_deleted = 1, deleted_at = NOW(), deleted_by = ? WHERE id = ? OR (whatsapp_msg_id IS NOT NULL AND whatsapp_msg_id = ?) OR (customer_id = ? AND direction = 'outbound' AND whatsapp_msg_id IS NULL AND ABS(COALESCE(timestamp_epoch, 0) - ?) <= 15)")
+            ->execute([$deletedPlaceholder, $deletedPlaceholder, $actor, $msgRow['id'], $waMsgId, $msgRow['customer_id'], (int)($msgRow['timestamp_epoch'] ?? 0)]);
         @$pdo->prepare("UPDATE message_operations SET status = 'confirmed', completed_at = NOW() WHERE operation_uid = ?")
             ->execute([$opUid]);
         $pdo->commit();
