@@ -47874,6 +47874,12 @@ window.deleteCrmMessage = async function (msgId) {
       return m;
     });
   }
+  if (cust && Array.isArray(stateObj.conversations?.[window.ACTIVE_CUSTOMER_ID])) {
+    const latestMsg = stateObj.conversations[window.ACTIVE_CUSTOMER_ID].slice(-1)[0];
+    if (latestMsg) {
+      cust.lastMessage = latestMsg.text || latestMsg.message_text || '🚫 This message was deleted';
+    }
+  }
   if (window.SELECTED_CHAT_MESSAGES) window.SELECTED_CHAT_MESSAGES.clear();
   if (typeof saveCRMState === 'function') saveCRMState();
   if (typeof renderInbox === 'function') renderInbox();
@@ -47906,7 +47912,13 @@ window.deleteCrmMessage = async function (msgId) {
           return m;
         });
       }
-      if (window.SELECTED_CHAT_MESSAGES) window.SELECTED_CHAT_MESSAGES.clear();
+      if (cust && Array.isArray(stateObj.conversations?.[window.ACTIVE_CUSTOMER_ID])) {
+    const latestMsg = stateObj.conversations[window.ACTIVE_CUSTOMER_ID].slice(-1)[0];
+    if (latestMsg) {
+      cust.lastMessage = latestMsg.text || latestMsg.message_text || '🚫 This message was deleted';
+    }
+  }
+  if (window.SELECTED_CHAT_MESSAGES) window.SELECTED_CHAT_MESSAGES.clear();
       if (typeof saveCRMState === 'function') saveCRMState();
       if (typeof renderInbox === 'function') renderInbox();
       if (typeof renderActiveChat === 'function') renderActiveChat();
@@ -47919,7 +47931,13 @@ window.deleteCrmMessage = async function (msgId) {
           m => m && String(m.id) !== String(msgId) && String(m.message_uid) !== String(msgId) && String(m.whatsapp_msg_id) !== String(msgId)
         );
       }
-      if (window.SELECTED_CHAT_MESSAGES) window.SELECTED_CHAT_MESSAGES.clear();
+      if (cust && Array.isArray(stateObj.conversations?.[window.ACTIVE_CUSTOMER_ID])) {
+    const latestMsg = stateObj.conversations[window.ACTIVE_CUSTOMER_ID].slice(-1)[0];
+    if (latestMsg) {
+      cust.lastMessage = latestMsg.text || latestMsg.message_text || '🚫 This message was deleted';
+    }
+  }
+  if (window.SELECTED_CHAT_MESSAGES) window.SELECTED_CHAT_MESSAGES.clear();
       if (typeof saveCRMState === 'function') saveCRMState();
       if (typeof renderInbox === 'function') renderInbox();
     } else if (data.status !== 'success') {
