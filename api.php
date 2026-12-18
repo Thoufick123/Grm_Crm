@@ -4947,12 +4947,20 @@ if ($action === 'edit_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
             echo json_encode(['status' => 'error', 'message' => 'Message not found']);
             exit;
         }
+        if (!empty($msgRow['timestamp_epoch']) && (time() - (int)$msgRow['timestamp_epoch']) > 600) {
+            echo json_encode(['status' => 'error', 'message' => 'Delete time limit (10 minutes) has expired']);
+            exit;
+        }
         if (($msgRow['direction'] ?? '') !== 'outbound') {
             echo json_encode(['status' => 'error', 'message' => 'Only outbound messages can be edited']);
             exit;
         }
         if (!empty($msgRow['is_deleted'])) {
             echo json_encode(['status' => 'error', 'message' => 'Deleted messages cannot be edited']);
+            exit;
+        }
+        if (!empty($msgRow['timestamp_epoch']) && (time() - (int)$msgRow['timestamp_epoch']) > 300) {
+            echo json_encode(['status' => 'error', 'message' => 'Edit time limit (5 minutes) has expired']);
             exit;
         }
 
@@ -4962,11 +4970,6 @@ if ($action === 'edit_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
             $pdo->prepare("UPDATE messages SET text = ?, message_text = ?, is_edited = 1, edited_at = NOW(), edited_by = ? WHERE id = ?")
                 ->execute([$newText, $newText, $actor, $msgRow['id']]);
             echo json_encode(['status' => 'success', 'message' => 'Message edited in CRM', 'message_id' => $msgRow['id'], 'new_text' => $newText]);
-            exit;
-        }
-        if (!empty($msgRow['timestamp_epoch']) && (time() - (int)$msgRow['timestamp_epoch']) > 900) {
-            // WhatsApp allows editing within 15 minutes
-            echo json_encode(['status' => 'error', 'message' => 'WhatsApp edit time limit (15 minutes) has expired']);
             exit;
         }
 
@@ -5068,7 +5071,7 @@ if ($action === 'delete_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         }
         $altUid = trim((string)($data['message_uid'] ?? ''));
         $altWaId = trim((string)($data['whatsapp_msg_id'] ?? ''));
-        $sql = "SELECT id, message_uid, whatsapp_msg_id, whatsapp_key_json, remote_jid, customer_id, account_id, sender_jid, direction FROM messages WHERE id = ? OR message_uid = ? OR whatsapp_msg_id = ? OR temp_client_id = ?";
+        $sql = "SELECT id, message_uid, whatsapp_msg_id, whatsapp_key_json, remote_jid, customer_id, account_id, sender_jid, direction, timestamp_epoch FROM messages WHERE id = ? OR message_uid = ? OR whatsapp_msg_id = ? OR temp_client_id = ?";
         $params = [$msgId, $msgId, $msgId, $msgId];
         if ($altUid !== '') {
             $sql .= " OR message_uid = ?";
@@ -5085,6 +5088,10 @@ if ($action === 'delete_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
 
         if (!$msgRow) {
             echo json_encode(['status' => 'error', 'message' => 'Message not found']);
+            exit;
+        }
+        if (!empty($msgRow['timestamp_epoch']) && (time() - (int)$msgRow['timestamp_epoch']) > 600) {
+            echo json_encode(['status' => 'error', 'message' => 'Delete time limit (10 minutes) has expired']);
             exit;
         }
         if (($msgRow['direction'] ?? '') !== 'outbound') {
