@@ -12810,17 +12810,10 @@ function renderCustomer360Panel() {
   }
 
   if (!ACTIVE_CUSTOMER_ID || !customer) {
-    panel.innerHTML = `
-      <div class="h-full flex flex-col items-center justify-center text-center text-slate-400 p-6 select-none">
-        <div class="w-12 h-12 rounded-full bg-slate-100 flex items-center justify-center mb-2 text-slate-300">
-          <span class="material-symbols-outlined text-[28px]">person</span>
-        </div>
-        <p class="text-xs font-semibold text-slate-600">No Customer Selected</p>
-        <p class="text-[11px] text-slate-400 mt-1">Select a conversation from the left to view customer details and order history</p>
-      </div>
-    `;
+    panel.classList.add('hidden');
     return;
   }
+  panel.classList.remove('hidden');
   const assignedStaffId = query?.assignedTo || query?.assigned_to || customer?.assignedTo || customer?.assigned_to || 'UNASSIGNED';
   const staff = (assignedStaffId && assignedStaffId !== 'UNASSIGNED')
     ? (CRM_STATE.staffList || []).find(s => s && (s.id === assignedStaffId || String(s.id) === String(assignedStaffId) || s.name === assignedStaffId || s.username === assignedStaffId))
