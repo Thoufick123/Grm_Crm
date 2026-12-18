@@ -23676,7 +23676,7 @@ function renderCatalogGridFromList(list) {
                   </button>
 
                   ${actionBtns.length > 0 ? `
-                    <div class="grid grid-cols-${actionBtns.length} gap-1.5">
+                    <div class="grid gap-1.5" style="grid-template-columns: repeat(${actionBtns.length}, minmax(0, 1fr));">
                       ${actionBtns.join('')}
                     </div>
                   ` : ''}
