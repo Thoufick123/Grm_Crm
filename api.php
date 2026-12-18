@@ -5906,6 +5906,19 @@ if ($action === 'receive_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
             } catch (Exception $eCol) {}
         }
 
+        // Deduplicate outbound fromMe echoes against recent send_message rows
+        if ($direction === 'outbound' && !empty($customerId)) {
+            $dupStmt = $pdo->prepare("SELECT id FROM `messages` WHERE `customer_id` = ? AND `direction` = 'outbound' AND `whatsapp_msg_id` IS NULL AND ABS(COALESCE(`timestamp_epoch`, 0) - ?) <= 15 ORDER BY id DESC LIMIT 1");
+            $dupStmt->execute([$customerId, (int)$timestampEpoch]);
+            $existingOutId = $dupStmt->fetchColumn();
+            if ($existingOutId) {
+                $pdo->prepare("UPDATE `messages` SET `whatsapp_msg_id` = ?, `status` = 'DELIVERED' WHERE `id` = ?")
+                    ->execute([$msgUid, $existingOutId]);
+                echo json_encode(['status' => 'success', 'deduplicated' => true, 'message_id' => $existingOutId]);
+                exit;
+            }
+        }
+
         // Insert message (Deduplicated with UNIQUE message_uid, all values stored!)
         try {
             $pdo->prepare("
