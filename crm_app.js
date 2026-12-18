@@ -47633,7 +47633,23 @@ window.toggleMobileChatActions = function (force) {
 };
 
 // === Edit & Delete Sent Messages (CRM + Customer WhatsApp) ===
+function getCrmMsgEpochSeconds(msgObj) {
+  if (!msgObj) return 0;
+  const raw = Number(msgObj.timestamp_epoch || msgObj.timestamp || 0);
+  if (!raw || Number.isNaN(raw)) return 0;
+  return raw > 1e12 ? Math.floor(raw / 1000) : Math.floor(raw);
+}
+
 window.editCrmMessage = function (msgId, currentText) {
+  const stateObjPre = typeof CRM_STATE !== 'undefined' ? CRM_STATE : (window.CRM_STATE || {});
+  const convMsgsPre = (stateObjPre.conversations && stateObjPre.conversations[window.ACTIVE_CUSTOMER_ID]) || [];
+  const msgObjPre = convMsgsPre.find(m => m && (String(m.id) === String(msgId) || String(m.message_uid) === String(msgId) || String(m.whatsapp_msg_id) === String(msgId)));
+  const msgEpoch = getCrmMsgEpochSeconds(msgObjPre);
+  if (msgEpoch > 0 && (Math.floor(Date.now() / 1000) - msgEpoch) > 300) {
+    alert('Edit time limit (5 minutes) has expired.');
+    return;
+  }
+
   const existing = document.getElementById('grm-edit-msg-modal');
   if (existing) existing.remove();
 
@@ -47789,12 +47805,17 @@ window.deleteCustomerFromDirectory = async function (customerId) {
 };
 
 window.deleteCrmMessage = async function (msgId) {
-  if (!confirm('Delete this message for everyone (CRM & Customer WhatsApp)?')) return;
   const stateObj = typeof CRM_STATE !== 'undefined' ? CRM_STATE : (window.CRM_STATE || {});
   const cust = (stateObj.customers || []).find(c => String(c.id) === String(window.ACTIVE_CUSTOMER_ID));
   const convMsgs = (stateObj.conversations && stateObj.conversations[window.ACTIVE_CUSTOMER_ID]) || [];
-  const prevMsgs = [...convMsgs];
   const msgObj = convMsgs.find(m => m && (String(m.id) === String(msgId) || String(m.message_uid) === String(msgId) || String(m.whatsapp_msg_id) === String(msgId)));
+  const msgEpoch = getCrmMsgEpochSeconds(msgObj);
+  if (msgEpoch > 0 && (Math.floor(Date.now() / 1000) - msgEpoch) > 600) {
+    alert('Delete time limit (10 minutes) has expired.');
+    return;
+  }
+  if (!confirm('Delete this message for everyone (CRM & Customer WhatsApp)?')) return;
+  const prevMsgs = [...convMsgs];
 
   // Optimistic instant UI removal so first click responds immediately
   if (stateObj.conversations && Array.isArray(stateObj.conversations[window.ACTIVE_CUSTOMER_ID])) {

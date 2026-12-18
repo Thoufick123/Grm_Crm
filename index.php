@@ -67,23 +67,21 @@ if ($pdo) {
 // Load the complete HTML application from index.html (single source of truth for full UI, sidebar, headers & modals)
 $html = file_get_contents(__DIR__ . '/index.html');
 
+// Inject <base href="..."> so relative assets (crm_app.js, css/, js/, assets/, api.php) resolve from app root on rewritten routes like /chats
+$baseDir = rtrim(str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'] ?? '/index.php')), '/');
+$baseHref = ($baseDir === '' ? '' : $baseDir) . '/';
+$html = str_ireplace('<head>', "<head>\n  <base href=\"" . htmlspecialchars($baseHref, ENT_QUOTES, 'UTF-8') . "\">", $html);
+
 // Cache bust crm_app.js dynamically so browser always gets latest version without caching
 $jsVer = file_exists(__DIR__ . '/crm_app.js') ? filemtime(__DIR__ . '/crm_app.js') : time();
 $html = preg_replace('/crm_app\.js(\?v=[^\"]*)?/', 'crm_app.js?v=' . $jsVer, $html);
 
 // Inject the server-side authentication session script and bridge URL into <head>
-$isLocalHost = empty($_SERVER['HTTP_HOST']) || in_array(strtolower(explode(':', $_SERVER['HTTP_HOST'])[0]), ['localhost', '127.0.0.1', '::1']);
-$bridgeUrl = defined('BRIDGE_URL') ? BRIDGE_URL : ($isLocalHost ? 'http://localhost:3000' : 'https://mediumturquoise-dugong-987946.hostingersite.com');
-if (!$isLocalHost && (strpos($bridgeUrl, 'localhost') !== false || strpos($bridgeUrl, '127.0.0.1') !== false)) {
-    $bridgeUrl = 'https://mediumturquoise-dugong-987946.hostingersite.com';
-}
+$bridgeUrl = defined('BRIDGE_URL') ? BRIDGE_URL : '';
 $sessionScript = '<script>
   (function() {
     var isRemote = window.location.hostname !== "localhost" && window.location.hostname !== "127.0.0.1";
     var bUrl = ' . json_encode($bridgeUrl) . ';
-    if (isRemote && (!bUrl || bUrl.indexOf("localhost") !== -1 || bUrl.indexOf("127.0.0.1") !== -1)) {
-      bUrl = "https://mediumturquoise-dugong-987946.hostingersite.com";
-    }
     window.BRIDGE_URL = bUrl;
     try {
       if (isRemote) {
@@ -92,7 +90,11 @@ $sessionScript = '<script>
           localStorage.removeItem("GRM_BRIDGE_URL");
         }
       }
-      localStorage.setItem("GRM_BRIDGE_URL", bUrl);
+      if (bUrl) {
+        localStorage.setItem("GRM_BRIDGE_URL", bUrl);
+      } else {
+        localStorage.removeItem("GRM_BRIDGE_URL");
+      }
     } catch(e) {}
   })();
   window.PHP_USER_SESSION = ' . json_encode($currentUser) . ';

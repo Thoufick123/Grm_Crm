@@ -44,10 +44,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $errorMessage = 'Please enter both username and password.';
     } else {
         $matchedUser = null;
+        $dbError = false;
 
         // 1. Check MySQL Database
         $pdo = getDBConnection();
-        if ($pdo) {
+        if (!$pdo) {
+            $dbError = true;
+            error_log("DB Login Error: getDBConnection() returned null");
+        } else {
             try {
                 $stmt = $pdo->prepare("SELECT * FROM `users` WHERE LOWER(`username`) = LOWER(?) OR LOWER(`id`) = LOWER(?) OR LOWER(`email`) = LOWER(?) LIMIT 1");
                 $stmt->execute([$username, $username, $username]);
@@ -62,7 +66,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             $newHash = password_hash($password, PASSWORD_BCRYPT);
                             $upStmt = $pdo->prepare("UPDATE `users` SET `password` = ? WHERE `id` = ?");
                             $upStmt->execute([$newHash, $dbUser['id']]);
-                        } catch (Exception $e) {}
+                        } catch (Exception $e) {
+                            error_log("DB Password Upgrade Error: " . $e->getMessage());
+                        }
                     }
 
                     if ($isPassValid) {
@@ -80,21 +86,32 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     }
                 }
             } catch (Exception $e) {
+                $dbError = true;
                 error_log("DB Login Error: " . $e->getMessage());
             }
         }
 
         if ($matchedUser) {
+            session_regenerate_id(true);
             $_SESSION['user'] = $matchedUser;
             $_SESSION['logged_in_at'] = time();
 
             if ($remember) {
-                setcookie('GRM_REMEMBER_USER', base64_encode(json_encode($matchedUser)), time() + (86400 * 30), "/");
+                $isHttps = !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off';
+                setcookie('GRM_REMEMBER_USER', base64_encode(json_encode($matchedUser)), [
+                    'expires' => time() + (86400 * 30),
+                    'path' => '/',
+                    'secure' => $isHttps,
+                    'httponly' => true,
+                    'samesite' => 'Lax'
+                ]);
             }
 
             // Redirect immediately to main PHP dashboard
             header("Location: index.php");
             exit;
+        } elseif ($dbError) {
+            $errorMessage = 'Service temporarily unavailable. Please try again shortly.';
         } else {
             $errorMessage = 'Invalid username or password. Please try again.';
         }
