@@ -12813,6 +12813,8 @@ function renderCustomer360Panel() {
     panel.classList.add('hidden');
     return;
   }
+  panel.style.bottom = '76px';
+  panel.style.maxHeight = 'calc(100% - 76px)';
   const assignedStaffId = query?.assignedTo || query?.assigned_to || customer?.assignedTo || customer?.assigned_to || 'UNASSIGNED';
   const staff = (assignedStaffId && assignedStaffId !== 'UNASSIGNED')
     ? (CRM_STATE.staffList || []).find(s => s && (s.id === assignedStaffId || String(s.id) === String(assignedStaffId) || s.name === assignedStaffId || s.username === assignedStaffId))
@@ -47848,15 +47850,20 @@ window.deleteCrmMessage = async function (msgId) {
   if (!confirm('Delete this message for everyone (CRM & Customer WhatsApp)?')) return;
   const prevMsgs = [...convMsgs];
 
-  // Optimistic instant UI removal so first click responds immediately
+  // Optimistic instant UI update so first click responds immediately
   if (stateObj.conversations && Array.isArray(stateObj.conversations[window.ACTIVE_CUSTOMER_ID])) {
-    stateObj.conversations[window.ACTIVE_CUSTOMER_ID] = stateObj.conversations[window.ACTIVE_CUSTOMER_ID].filter(
-      m => m && String(m.id) !== String(msgId) && String(m.message_uid) !== String(msgId) && String(m.whatsapp_msg_id) !== String(msgId)
-    );
+    stateObj.conversations[window.ACTIVE_CUSTOMER_ID] = prevMsgs.map(m => {
+      if (m && (String(m.id) === String(msgId) || String(m.message_uid) === String(msgId) || String(m.whatsapp_msg_id) === String(msgId))) {
+        return { ...m, text: '🚫 This message was deleted', message_text: '🚫 This message was deleted', media_url: null, is_deleted: 1 };
+      }
+      return m;
+    });
   }
   if (window.SELECTED_CHAT_MESSAGES) window.SELECTED_CHAT_MESSAGES.clear();
   if (typeof saveCRMState === 'function') saveCRMState();
   if (typeof renderInbox === 'function') renderInbox();
+  if (typeof renderActiveChat === 'function') renderActiveChat();
+  if (typeof renderChatMessages === 'function') renderChatMessages();
 
   try {
     const res = await fetch('api.php?action=delete_message', {
