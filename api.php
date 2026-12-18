@@ -5042,6 +5042,22 @@ if ($action === 'edit_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     exit;
 }
 
+if ($action === 'update_outbound_whatsapp_id' && $_SERVER['REQUEST_METHOD'] === 'POST') {
+    $data = json_decode(file_get_contents('php://input'), true) ?: $_POST;
+    $tempId = trim((string)($data['temp_client_id'] ?? ''));
+    $msgUid = trim((string)($data['message_uid'] ?? ''));
+    $waId = trim((string)($data['whatsapp_msg_id'] ?? ''));
+    $waKey = !empty($data['whatsapp_key']) ? (is_string($data['whatsapp_key']) ? $data['whatsapp_key'] : json_encode($data['whatsapp_key'])) : null;
+    $remoteJid = trim((string)($data['remote_jid'] ?? ''));
+    $accountId = trim((string)($data['account_id'] ?? 'account_1'));
+    if ($waId !== '' && ($tempId !== '' || $msgUid !== '')) {
+        $stmt = $pdo->prepare("UPDATE `messages` SET `whatsapp_msg_id` = ?, `whatsapp_key_json` = COALESCE(?, `whatsapp_key_json`), `remote_jid` = COALESCE(NULLIF(?, ''), `remote_jid`), `status` = 'DELIVERED' WHERE `account_id` = ? AND (`temp_client_id` = ? OR `message_uid` = ?) LIMIT 1");
+        $stmt->execute([$waId, $waKey, $remoteJid, $accountId, $tempId, $msgUid]);
+    }
+    echo json_encode(['status' => 'success']);
+    exit;
+}
+
 if ($action === 'webhook_message_revoke' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     $data = json_decode(file_get_contents('php://input'), true) ?: $_POST;
     $waId = trim((string)($data['whatsapp_msg_id'] ?? ''));

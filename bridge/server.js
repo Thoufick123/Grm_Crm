@@ -4210,20 +4210,13 @@ app.post('/api/send', async (req, res) => {
         const target = directPhoneJid || (jid && !jid.includes('@lid') ? jid : (directPhoneJid || jid || phone));
         const result = await sendWhatsAppMessage(target, finalTextToSend, accountId, imageTarget, sendMediaList);
         if (result?.whatsapp_msg_id) PROCESSED_MESSAGE_IDS.add(result.whatsapp_msg_id);
-        callCrmApi('record_outbound_message', {
-            phone: phone || '',
-            text: finalTextToSend || '',
-            jid: result?.remote_jid || result?.jid || jid || null,
-            remote_jid: result?.remote_jid || result?.jid || jid || null,
+        callCrmApi('update_outbound_whatsapp_id', {
+            temp_client_id: req.body?.temp_client_id || null,
+            message_uid: req.body?.message_uid || req.body?.messageUid || null,
             whatsapp_msg_id: result?.whatsapp_msg_id || result?.message_id || null,
             whatsapp_key: result?.whatsapp_key || null,
-            accountId: accountId || 'account_1',
-            media_url: persistTarget,
-            media_urls: persistMediaList.length > 1 ? persistMediaList : undefined,
-            customer_id: req.body?.customerId || null,
-            message_uid: req.body?.message_uid || req.body?.messageUid || null,
-            temp_client_id: req.body?.temp_client_id || null,
-            status: 'DELIVERED'
+            remote_jid: result?.remote_jid || result?.jid || jid || null,
+            account_id: accountId || 'account_1'
         }).catch(() => {});
         res.json(result);
     } catch (err) {
