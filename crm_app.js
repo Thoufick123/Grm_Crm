@@ -9501,7 +9501,7 @@ function renderChatMessages() {
           ` : ''}
         </div>
       `;
-    } else if (isImage) {
+    } else if (isImage && !msg.is_deleted && msg.text !== '🚫 This message was deleted') {
       const rawUrlItems = [];
       albumMsgs.forEach(am => {
         parseMessageMediaUrls(am).forEach(u => {
@@ -12813,7 +12813,6 @@ function renderCustomer360Panel() {
     panel.classList.add('hidden');
     return;
   }
-  panel.classList.remove('hidden');
   const assignedStaffId = query?.assignedTo || query?.assigned_to || customer?.assignedTo || customer?.assigned_to || 'UNASSIGNED';
   const staff = (assignedStaffId && assignedStaffId !== 'UNASSIGNED')
     ? (CRM_STATE.staffList || []).find(s => s && (s.id === assignedStaffId || String(s.id) === String(assignedStaffId) || s.name === assignedStaffId || s.username === assignedStaffId))
