@@ -34725,7 +34725,9 @@ function generateFreshAccountQR(accountId) {
   const _isSuperAdminQr = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER && (CURRENT_USER.role === 'admin' || CURRENT_USER.role === 'Super Admin'));
   if (!_isSuperAdminQr && typeof canUserPerformAction === 'function') {
     if (!canUserPerformAction('settings', 'create')) {
-      if (typeof CRMNotification !== 'undefined') 
+      if (typeof CRMNotification !== 'undefined' && typeof CRMNotification.show === 'function') {
+        CRMNotification.show('View-Only: Linking new WhatsApp numbers is not permitted.', 'warning');
+      }
       return;
     }
   }
@@ -34802,7 +34804,9 @@ function addNewWhatsAppAccountSlot() {
   const _isSuperAdminAdd = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER && (CURRENT_USER.role === 'admin' || CURRENT_USER.role === 'Super Admin'));
   if (!_isSuperAdminAdd && typeof canUserPerformAction === 'function') {
     if (!canUserPerformAction('settings', 'create')) {
-      if (typeof CRMNotification !== 'undefined') 
+      if (typeof CRMNotification !== 'undefined' && typeof CRMNotification.show === 'function') {
+        CRMNotification.show('View-Only: Linking new WhatsApp numbers is not permitted.', 'warning');
+      }
       return;
     }
   }
