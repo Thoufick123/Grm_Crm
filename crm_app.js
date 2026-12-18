@@ -47852,7 +47852,36 @@ window.deleteCustomerFromDirectory = async function (customerId) {
   }
 };
 
+window.grmConfirmModal = function (message, title = 'Confirm Action') {
+  return new Promise((resolve) => {
+    const existing = document.getElementById('grm-confirm-modal');
+    if (existing) existing.remove();
+    const modal = document.createElement('div');
+    modal.id = 'grm-confirm-modal';
+    modal.className = 'fixed inset-0 z-[9999] bg-black/60 flex items-center justify-center p-4';
+    modal.innerHTML = `
+      <div class="w-full max-w-sm rounded-2xl overflow-hidden shadow-2xl border border-slate-200 bg-white text-slate-800">
+        <div class="px-5 py-4 border-b border-slate-100 flex items-center gap-2.5">
+          <span class="material-symbols-outlined text-rose-500 text-[20px]">help</span>
+          <h3 class="font-bold text-sm text-slate-900">${title}</h3>
+        </div>
+        <div class="px-5 py-4 text-xs text-slate-600 leading-relaxed">${message}</div>
+        <div class="px-5 py-3 bg-slate-50 flex justify-end gap-2">
+          <button type="button" id="grm-confirm-cancel" class="px-3.5 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-200 transition cursor-pointer">Cancel</button>
+          <button type="button" id="grm-confirm-ok" class="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-rose-600 text-white hover:bg-rose-700 transition cursor-pointer">Confirm</button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(modal);
+    const cleanup = (val) => { modal.remove(); resolve(val); };
+    document.getElementById('grm-confirm-cancel').onclick = () => cleanup(false);
+    document.getElementById('grm-confirm-ok').onclick = () => cleanup(true);
+    modal.onclick = (e) => { if (e.target === modal) cleanup(false); };
+  });
+};
+
 window.deleteCrmMessage = async function (msgId) {
+  if (!(await window.grmConfirmModal('Delete this message for everyone (CRM & Customer WhatsApp)?', 'Delete Message'))) return;
   const stateObj = typeof CRM_STATE !== 'undefined' ? CRM_STATE : (window.CRM_STATE || {});
   const cust = (stateObj.customers || []).find(c => String(c.id) === String(window.ACTIVE_CUSTOMER_ID));
   const convMsgs = (stateObj.conversations && stateObj.conversations[window.ACTIVE_CUSTOMER_ID]) || [];
