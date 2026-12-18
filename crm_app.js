@@ -449,7 +449,13 @@ function initRolePermissionsState() {
   }
 
   // Strictly purge ALL legacy hardcoded demo roles from memory and persistent storage
+  // unless the user is currently editing that role name in the Role Base matrix
+  const activeInputRole = (typeof document !== 'undefined' && document.getElementById('role-input-name'))
+    ? document.getElementById('role-input-name').value.trim()
+    : '';
+  const activeMatrix = (typeof ACTIVE_MATRIX_ROLE !== 'undefined' && ACTIVE_MATRIX_ROLE) ? ACTIVE_MATRIX_ROLE : '';
   LEGACY_HARDCODED_DEMO_ROLES.forEach(legacyRole => {
+    if (legacyRole === activeInputRole || legacyRole === activeMatrix) return;
     if (CRM_STATE.rolePermissions[legacyRole]) {
       delete CRM_STATE.rolePermissions[legacyRole];
     }
