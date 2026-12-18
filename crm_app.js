@@ -47883,9 +47883,12 @@ window.deleteCrmMessage = async function (msgId) {
     console.log('[GRM Delete] API response:', data);
     if (data.status === 'success') {
       if (stateObj.conversations && Array.isArray(stateObj.conversations[window.ACTIVE_CUSTOMER_ID])) {
-        stateObj.conversations[window.ACTIVE_CUSTOMER_ID] = prevMsgs.filter(
-          m => m && String(m.id) !== String(msgId) && String(m.message_uid) !== String(msgId) && String(m.whatsapp_msg_id) !== String(msgId)
-        );
+        stateObj.conversations[window.ACTIVE_CUSTOMER_ID] = prevMsgs.map(m => {
+          if (m && (String(m.id) === String(msgId) || String(m.message_uid) === String(msgId) || String(m.whatsapp_msg_id) === String(msgId))) {
+            return { ...m, text: '🚫 This message was deleted', message_text: '🚫 This message was deleted', media_url: null, is_deleted: 1 };
+          }
+          return m;
+        });
       }
       if (window.SELECTED_CHAT_MESSAGES) window.SELECTED_CHAT_MESSAGES.clear();
       if (typeof saveCRMState === 'function') saveCRMState();
