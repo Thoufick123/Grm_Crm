@@ -36278,13 +36278,15 @@ function handleCreateNewStaff(event) {
   CRM_STATE.staffList.push(newStaff);
   saveCRMState();
 
+  const derivedUsername = (name.trim().split(/\s+/)[0] || '').toLowerCase().replace(/[^a-z0-9_]/g, '') || newStaffId;
+
   // Persist to MySQL database via api.php
   fetch('api.php?action=create_staff', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       id: newStaffId,
-      username: newStaffId,
+      username: derivedUsername,
       name: name,
       email: newStaff.email,
       phone: phone,
