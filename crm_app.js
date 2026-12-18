@@ -12814,7 +12814,9 @@ function renderCustomer360Panel() {
     return;
   }
   panel.style.bottom = '76px';
+  panel.style.height = 'calc(100% - 76px)';
   panel.style.maxHeight = 'calc(100% - 76px)';
+  panel.style.overflowY = 'auto';
   const assignedStaffId = query?.assignedTo || query?.assigned_to || customer?.assignedTo || customer?.assigned_to || 'UNASSIGNED';
   const staff = (assignedStaffId && assignedStaffId !== 'UNASSIGNED')
     ? (CRM_STATE.staffList || []).find(s => s && (s.id === assignedStaffId || String(s.id) === String(assignedStaffId) || s.name === assignedStaffId || s.username === assignedStaffId))
@@ -47877,6 +47879,8 @@ window.deleteCrmMessage = async function (msgId) {
   if (typeof renderInbox === 'function') renderInbox();
   if (typeof renderActiveChat === 'function') renderActiveChat();
   if (typeof renderChatMessages === 'function') renderChatMessages();
+  const delTextEl = document.getElementById(`msg-text-${msgId}`) || document.querySelector(`[data-msg-id="${msgId}"] .msg-text-content`);
+  if (delTextEl) delTextEl.textContent = '🚫 This message was deleted';
 
   try {
     const res = await fetch('api.php?action=delete_message', {
