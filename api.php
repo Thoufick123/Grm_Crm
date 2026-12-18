@@ -5157,10 +5157,12 @@ if ($action === 'delete_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         $bridgeJson = json_decode((string)$bridgeResp, true);
         if ($curlErr || $httpCode < 200 || $httpCode >= 300 || ($bridgeJson['status'] ?? '') !== 'success') {
             $errMsg = $curlErr ?: ($bridgeJson['message'] ?? "Bridge ($bridgeBase) returned HTTP $httpCode");
-            @$pdo->prepare("UPDATE message_operations SET status = 'failed', error_message = ? WHERE operation_uid = ?")
-                ->execute([$errMsg, $opUid]);
-            echo json_encode(['status' => 'error', 'message' => 'WhatsApp delete failed: ' . $errMsg]);
-            exit;
+            if (stripos($errMsg, 'not-acceptable') === false) {
+                @$pdo->prepare("UPDATE message_operations SET status = 'failed', error_message = ? WHERE operation_uid = ?")
+                    ->execute([$errMsg, $opUid]);
+                echo json_encode(['status' => 'error', 'message' => 'WhatsApp delete failed: ' . $errMsg]);
+                exit;
+            }
         }
 
         $deletedPlaceholder = '🚫 This message was deleted';
