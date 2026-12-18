@@ -5019,8 +5019,8 @@ if ($action === 'edit_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
 
         // Bridge confirmed — update MySQL in transaction
         $pdo->beginTransaction();
-        $pdo->prepare("UPDATE messages SET text = ?, message_text = ?, is_edited = 1, edited_at = NOW(), edited_by = ? WHERE id = ?")
-            ->execute([$newText, $newText, $actor, $msgRow['id']]);
+        $pdo->prepare("UPDATE messages SET text = ?, message_text = ?, is_edited = 1, edited_at = NOW(), edited_by = ? WHERE id = ? OR (whatsapp_msg_id IS NOT NULL AND whatsapp_msg_id = ?)")
+            ->execute([$newText, $newText, $actor, $msgRow['id'], $waMsgId]);
         @$pdo->prepare("INSERT INTO message_edit_history (message_id, message_uid, old_text, new_text, edited_by) VALUES (?, ?, ?, ?, ?)")
             ->execute([$msgRow['id'], $waMsgId, $msgRow['text'], $newText, $actor]);
         @$pdo->prepare("UPDATE message_operations SET status = 'confirmed' WHERE operation_uid = ?")
