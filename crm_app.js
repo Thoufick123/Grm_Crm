@@ -9517,7 +9517,7 @@ function renderChatMessages() {
       rawUrlItems.forEach(rawU => {
         const resolvedU = resolveAppMediaUrl(rawU);
         const isBadTrunc = resolvedU && resolvedU.startsWith('data:image/') && resolvedU.length < 500;
-        if (resolvedU && !isBadTrunc) {
+        if (resolvedU && !isBadTrunc && !validPhotos.some(vp => vp.src === resolvedU)) {
           validPhotos.push({ raw: rawU, src: resolvedU });
         }
       });
