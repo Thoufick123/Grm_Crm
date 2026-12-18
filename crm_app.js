@@ -13221,19 +13221,19 @@ function renderCustomer360Panel() {
               </span>
               <div id="enquiry-quick-notes-list" class="flex items-center gap-1 flex-wrap">
                 <!-- Default Presets -->
-                <button type="button" ${isQueryEditing ? `onclick="setQuickStatusNote('Order Complete', 'CONVERTED')"` : `disabled`} class="px-2 py-0.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 rounded-lg text-[10px] font-bold transition flex items-center gap-1 ${isQueryEditing ? 'cursor-pointer active:scale-95 shadow-2xs' : 'opacity-60 cursor-not-allowed select-none'}">
+                <button type="button" ${(canEditEnqPerm && isQueryEditing) ? `onclick="setQuickStatusNote('Order Complete', 'CONVERTED')"` : `disabled`} class="px-2 py-0.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 rounded-lg text-[10px] font-bold transition flex items-center gap-1 ${(canEditEnqPerm && isQueryEditing) ? 'cursor-pointer active:scale-95 shadow-2xs' : 'opacity-60 cursor-not-allowed select-none'}">
                   <span>📦 Order Complete</span>
                 </button>
-                <button type="button" ${isQueryEditing ? `onclick="setQuickStatusNote('Callback Promise - Customer requested call back', 'FOLLOW_UP')"` : `disabled`} class="px-2 py-0.5 bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 rounded-lg text-[10px] font-bold transition flex items-center gap-1 ${isQueryEditing ? 'cursor-pointer active:scale-95 shadow-2xs' : 'opacity-60 cursor-not-allowed select-none'}">
+                <button type="button" ${(canEditEnqPerm && isQueryEditing) ? `onclick="setQuickStatusNote('Callback Promise - Customer requested call back', 'FOLLOW_UP')"` : `disabled`} class="px-2 py-0.5 bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 rounded-lg text-[10px] font-bold transition flex items-center gap-1 ${(canEditEnqPerm && isQueryEditing) ? 'cursor-pointer active:scale-95 shadow-2xs' : 'opacity-60 cursor-not-allowed select-none'}">
                   <span>📞 Callback Promise</span>
                 </button>
-                <button type="button" ${isQueryEditing ? `onclick="setQuickStatusNote('Price Quoted / Catalog Shared', 'IN_PROGRESS')"` : `disabled`} class="px-2 py-0.5 bg-purple-50 hover:bg-purple-100 text-purple-800 border border-purple-200 rounded-lg text-[10px] font-bold transition flex items-center gap-1 ${isQueryEditing ? 'cursor-pointer active:scale-95 shadow-2xs' : 'opacity-60 cursor-not-allowed select-none'}">
+                <button type="button" ${(canEditEnqPerm && isQueryEditing) ? `onclick="setQuickStatusNote('Price Quoted / Catalog Shared', 'IN_PROGRESS')"` : `disabled`} class="px-2 py-0.5 bg-purple-50 hover:bg-purple-100 text-purple-800 border border-purple-200 rounded-lg text-[10px] font-bold transition flex items-center gap-1 ${(canEditEnqPerm && isQueryEditing) ? 'cursor-pointer active:scale-95 shadow-2xs' : 'opacity-60 cursor-not-allowed select-none'}">
                   <span>💬 Price Quoted</span>
                 </button>
-                <button type="button" ${isQueryEditing ? `onclick="setQuickStatusNote('Payment Pending - Advance requested', 'PENDING')"` : `disabled`} class="px-2 py-0.5 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 rounded-lg text-[10px] font-bold transition flex items-center gap-1 ${isQueryEditing ? 'cursor-pointer active:scale-95 shadow-2xs' : 'opacity-60 cursor-not-allowed select-none'}">
+                <button type="button" ${(canEditEnqPerm && isQueryEditing) ? `onclick="setQuickStatusNote('Payment Pending - Advance requested', 'PENDING')"` : `disabled`} class="px-2 py-0.5 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 rounded-lg text-[10px] font-bold transition flex items-center gap-1 ${(canEditEnqPerm && isQueryEditing) ? 'cursor-pointer active:scale-95 shadow-2xs' : 'opacity-60 cursor-not-allowed select-none'}">
                   <span>💳 Advance Pending</span>
                 </button>
-                <button type="button" ${isQueryEditing ? `onclick="setQuickStatusNote('Customer Not Interested / Opt-Out', 'DND')"` : `disabled`} class="px-2 py-0.5 bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-200 rounded-lg text-[10px] font-bold transition flex items-center gap-1 ${isQueryEditing ? 'cursor-pointer active:scale-95 shadow-2xs' : 'opacity-60 cursor-not-allowed select-none'}">
+                <button type="button" ${(canEditEnqPerm && isQueryEditing) ? `onclick="setQuickStatusNote('Customer Not Interested / Opt-Out', 'DND')"` : `disabled`} class="px-2 py-0.5 bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-200 rounded-lg text-[10px] font-bold transition flex items-center gap-1 ${(canEditEnqPerm && isQueryEditing) ? 'cursor-pointer active:scale-95 shadow-2xs' : 'opacity-60 cursor-not-allowed select-none'}">
                   <span>🚫 Not Interested</span>
                 </button>
                 <!-- Custom Quick Notes from localStorage -->
@@ -13245,9 +13245,9 @@ function renderCustomer360Panel() {
             const noteId = typeof n === 'string' ? n : (n.id || noteText);
             if (!noteText) return '';
             return `
-                        <div class="inline-flex items-center gap-1 px-2 py-0.5 bg-amber-50/90 text-amber-900 border border-amber-300 rounded-lg text-[10px] font-bold transition shadow-2xs group max-w-full min-w-0 overflow-hidden ${isQueryEditing ? 'hover:bg-amber-100 cursor-pointer active:scale-95' : 'opacity-60 cursor-not-allowed select-none'}" ${isQueryEditing ? `onclick="setQuickStatusNote('${noteText.replace(/'/g, "\\'")}')"` : ''} title="${isQueryEditing ? `Click to insert '${noteText}'` : 'Touch Edit Enquiry Status to use'}">
+                        <div class="inline-flex items-center gap-1 px-2 py-0.5 bg-amber-50/90 text-amber-900 border border-amber-300 rounded-lg text-[10px] font-bold transition shadow-2xs group max-w-full min-w-0 overflow-hidden ${(canEditEnqPerm && isQueryEditing) ? 'hover:bg-amber-100 cursor-pointer active:scale-95' : 'opacity-60 cursor-not-allowed select-none'}" ${(canEditEnqPerm && isQueryEditing) ? `onclick="setQuickStatusNote('${noteText.replace(/'/g, "\\'")}')"` : ''} title="${(canEditEnqPerm && isQueryEditing) ? `Click to insert '${noteText}'` : 'View-Only Access'}">
                           <span class="truncate block max-w-[150px] break-all" title="${noteText}">📌 ${noteText}</span>
-                          ${isQueryEditing ? `
+                          ${(canEditEnqPerm && isQueryEditing) ? `
                             <button type="button" onclick="event.stopPropagation(); deleteCustomQuickNote('${noteId}')" class="text-amber-400 hover:text-rose-600 rounded p-0.5 hover:bg-rose-50 flex items-center transition shrink-0" title="Delete quick note">
                               <span class="material-symbols-outlined text-[10px]">close</span>
                             </button>
@@ -13261,7 +13261,7 @@ function renderCustomer360Panel() {
       })()}
               </div>
 
-              ${isQueryEditing ? `
+              ${(canEditEnqPerm && isQueryEditing) ? `
                 <!-- Inline Add Quick Note Trigger (Visible ONLY in Admin Edit Mode) -->
                 <button type="button" id="btn-show-add-quick-note" onclick="showInlineAddQuickNote()" class="px-1.5 py-0.5 bg-slate-100 hover:bg-amber-100 text-slate-600 hover:text-amber-900 border border-dashed border-slate-300 hover:border-amber-400 rounded-lg text-[10px] font-bold transition flex items-center gap-0.5 cursor-pointer active:scale-95 shadow-2xs" title="Add new quick note dynamically">
                   <span class="material-symbols-outlined text-[12px] text-amber-600">add</span>
