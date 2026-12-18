@@ -34867,12 +34867,16 @@ function addNewWhatsAppAccountSlot() {
     body: JSON.stringify({ accountId: slotId, label: label })
   }).catch(() => { });
 
-  // 2. Notify bridge server if running
+  // 2. Notify bridge server if running, then generate QR
   fetch(`${getBridgeBaseUrl()}/api/accounts/add`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ label, accountId: slotId })
-  }).catch(() => { });
+  }).then(() => {
+    generateFreshAccountQR(slotId);
+  }).catch(() => {
+    setTimeout(() => generateFreshAccountQR(slotId), 350);
+  });
 
   // Broadcast to other tabs in the same browser immediately
   broadcastWhatsAppSyncEvent({
@@ -34885,11 +34889,6 @@ function addNewWhatsAppAccountSlot() {
   renderQuickLineSwitcher();
   renderPhoneSwitcherDropdown();
   updateConfiguredPhoneDisplays();
-
-  // Automatically start QR generation for the new slot
-  setTimeout(() => {
-    generateFreshAccountQR(slotId);
-  }, 350);
 
   
 }
