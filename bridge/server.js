@@ -1426,13 +1426,13 @@ async function initAccountSession(accountId, label = 'WhatsApp Account') {
 
                 clearReconnectTimer(accountId);
 
-                let reconnectDelay = 3500;
+                let reconnectDelay = 5000;
                 if (statusCode === 515) {
-                    reconnectDelay = 1200;
+                    reconnectDelay = 2000;
                 } else if (isReplaced) {
-                    reconnectDelay = 10000;
+                    reconnectDelay = 30000;
                 } else {
-                    reconnectDelay = Math.min(30000, 1500 * Math.pow(1.5, Math.min(currentLock.attempts, 6))) + Math.floor(Math.random() * 800);
+                    reconnectDelay = Math.min(60000, 5000 * Math.pow(1.5, Math.min(currentLock.attempts, 6))) + Math.floor(Math.random() * 1000);
                 }
 
                 console.log(`[QR Bridge - ${accountId}] Scheduling reconnection attempt #${currentLock.attempts} in ${reconnectDelay}ms (${reasonStr})`);
