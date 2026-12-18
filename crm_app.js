@@ -48119,7 +48119,7 @@ window.editSelectedBulkMessage = function () {
 window.deleteSelectedBulkMessages = async function () {
   const selected = Array.from(window.SELECTED_CHAT_MESSAGES || []);
   if (selected.length === 0) return;
-  if (!confirm(`Delete ${selected.length} selected message(s) for everyone (CRM & Customer WhatsApp)?`)) return;
+  if (selected.length > 1 && !confirm(`Delete ${selected.length} selected message(s) for everyone (CRM & Customer WhatsApp)?`)) return;
   for (const msgId of selected) {
     await window.deleteCrmMessage(msgId);
   }
