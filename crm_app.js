@@ -36469,11 +36469,18 @@ window.handleRoleSelectChange = function (newRole) {
   renderRolePermissionsMatrix(newRole);
 };
 
+function getEffectiveMatrixRole() {
+  const roleInput = document.getElementById('role-input-name');
+  const typed = roleInput && roleInput.value ? roleInput.value.trim() : '';
+  return typed || ACTIVE_MATRIX_ROLE;
+}
+
 // Update header checkboxes based on the current role's permission matrix
 function updateRoleMatrixHeaderCheckboxes() {
   window.updateRoleMatrixHeaderCheckboxes = updateRoleMatrixHeaderCheckboxes;
-  const rolePerms = (CRM_STATE.rolePermissions && CRM_STATE.rolePermissions[ACTIVE_MATRIX_ROLE]) || {};
-  const isSuperAdmin = ACTIVE_MATRIX_ROLE === 'Super Admin';
+  const effectiveRole = getEffectiveMatrixRole();
+  const rolePerms = (CRM_STATE.rolePermissions && CRM_STATE.rolePermissions[effectiveRole]) || {};
+  const isSuperAdmin = effectiveRole === 'Super Admin';
   const totalMods = (CRM_MODULE_DEFINITIONS || []).length;
 
   ['view', 'create', 'edit', 'delete'].forEach(action => {
@@ -36550,17 +36557,18 @@ function updateRoleMatrixHeaderCheckboxes() {
 // Toggle an action (view, create, edit, delete, or all) across ALL 12 modules
 window.handleToggleActionForAllModules = function (action, isChecked) {
   initRolePermissionsState();
-  if (ACTIVE_MATRIX_ROLE === 'Super Admin') {
-    
-    renderRolePermissionsMatrix(ACTIVE_MATRIX_ROLE);
+  const effectiveRole = getEffectiveMatrixRole();
+  if (effectiveRole === 'Super Admin') {
+    renderRolePermissionsMatrix(effectiveRole);
     return;
   }
 
-  if (!CRM_STATE.rolePermissions[ACTIVE_MATRIX_ROLE]) {
-    CRM_STATE.rolePermissions[ACTIVE_MATRIX_ROLE] = {};
+  ACTIVE_MATRIX_ROLE = effectiveRole;
+  if (!CRM_STATE.rolePermissions[effectiveRole]) {
+    CRM_STATE.rolePermissions[effectiveRole] = {};
   }
 
-  const rolePerms = CRM_STATE.rolePermissions[ACTIVE_MATRIX_ROLE];
+  const rolePerms = CRM_STATE.rolePermissions[effectiveRole];
 
   CRM_MODULE_DEFINITIONS.forEach(mod => {
     if (!rolePerms[mod.key]) {
@@ -36596,29 +36604,31 @@ window.handleToggleActionForAllModules = function (action, isChecked) {
 
 window.handleToggleModuleAction = function (moduleKey, action, isChecked) {
   initRolePermissionsState();
-  if (ACTIVE_MATRIX_ROLE === 'Super Admin') return;
+  const effectiveRole = getEffectiveMatrixRole();
+  if (effectiveRole === 'Super Admin') return;
 
-  if (!CRM_STATE.rolePermissions[ACTIVE_MATRIX_ROLE]) {
-    CRM_STATE.rolePermissions[ACTIVE_MATRIX_ROLE] = {};
+  ACTIVE_MATRIX_ROLE = effectiveRole;
+  if (!CRM_STATE.rolePermissions[effectiveRole]) {
+    CRM_STATE.rolePermissions[effectiveRole] = {};
   }
-  if (!CRM_STATE.rolePermissions[ACTIVE_MATRIX_ROLE][moduleKey]) {
-    CRM_STATE.rolePermissions[ACTIVE_MATRIX_ROLE][moduleKey] = { view: false, create: false, edit: false, delete: false };
+  if (!CRM_STATE.rolePermissions[effectiveRole][moduleKey]) {
+    CRM_STATE.rolePermissions[effectiveRole][moduleKey] = { view: false, create: false, edit: false, delete: false };
   }
 
-  CRM_STATE.rolePermissions[ACTIVE_MATRIX_ROLE][moduleKey][action] = isChecked;
+  CRM_STATE.rolePermissions[effectiveRole][moduleKey][action] = isChecked;
 
   // Keep sub-modules of inbox (autoreply, broadcast, enquiries) in sync with inbox permissions
   if (moduleKey === 'inbox') {
     ['autoreply', 'broadcast', 'enquiries'].forEach(subKey => {
-      if (!CRM_STATE.rolePermissions[ACTIVE_MATRIX_ROLE][subKey]) {
-        CRM_STATE.rolePermissions[ACTIVE_MATRIX_ROLE][subKey] = { view: false, create: false, edit: false, delete: false };
+      if (!CRM_STATE.rolePermissions[effectiveRole][subKey]) {
+        CRM_STATE.rolePermissions[effectiveRole][subKey] = { view: false, create: false, edit: false, delete: false };
       }
-      CRM_STATE.rolePermissions[ACTIVE_MATRIX_ROLE][subKey][action] = isChecked;
+      CRM_STATE.rolePermissions[effectiveRole][subKey][action] = isChecked;
     });
   }
 
   // Update master all checkbox for this module
-  const p = CRM_STATE.rolePermissions[ACTIVE_MATRIX_ROLE][moduleKey];
+  const p = CRM_STATE.rolePermissions[effectiveRole][moduleKey];
   const allEl = document.getElementById(`role-mod-all-${moduleKey}`);
   if (allEl) allEl.checked = (p.view && p.create && p.edit && p.delete);
 
