@@ -5019,8 +5019,8 @@ if ($action === 'edit_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
 
         // Bridge confirmed — update MySQL in transaction
         $pdo->beginTransaction();
-        $pdo->prepare("UPDATE messages SET text = ?, message_text = ?, is_edited = 1, edited_at = NOW(), edited_by = ? WHERE id = ? OR (whatsapp_msg_id IS NOT NULL AND whatsapp_msg_id = ?)")
-            ->execute([$newText, $newText, $actor, $msgRow['id'], $waMsgId]);
+        $pdo->prepare("UPDATE messages SET text = ?, message_text = ?, is_edited = 1, edited_at = NOW(), edited_by = ? WHERE id = ? OR (whatsapp_msg_id IS NOT NULL AND whatsapp_msg_id = ?) OR (customer_id = ? AND direction = 'outbound' AND whatsapp_msg_id IS NULL AND text = ? AND ABS(COALESCE(timestamp_epoch, 0) - ?) <= 15)")
+            ->execute([$newText, $newText, $actor, $msgRow['id'], $waMsgId, $msgRow['customer_id'], $msgRow['text'], (int)($msgRow['timestamp_epoch'] ?? 0)]);
         @$pdo->prepare("INSERT INTO message_edit_history (message_id, message_uid, old_text, new_text, edited_by) VALUES (?, ?, ?, ?, ?)")
             ->execute([$msgRow['id'], $waMsgId, $msgRow['text'], $newText, $actor]);
         @$pdo->prepare("UPDATE message_operations SET status = 'confirmed' WHERE operation_uid = ?")
@@ -5038,6 +5038,18 @@ if ($action === 'edit_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($pdo->inTransaction()) $pdo->rollBack();
         echo json_encode(['status' => 'error', 'message' => $e->getMessage()]);
     }
+    exit;
+}
+
+if ($action === 'webhook_message_revoke' && $_SERVER['REQUEST_METHOD'] === 'POST') {
+    $data = json_decode(file_get_contents('php://input'), true) ?: $_POST;
+    $waId = trim((string)($data['whatsapp_msg_id'] ?? ''));
+    if ($waId !== '') {
+        $deletedPlaceholder = '🚫 This message was deleted';
+        $pdo->prepare("UPDATE messages SET text = ?, message_text = ?, media_url = NULL, is_deleted = 1, deleted_at = NOW(), deleted_by = 'whatsapp' WHERE whatsapp_msg_id = ?")
+            ->execute([$deletedPlaceholder, $deletedPlaceholder, $waId]);
+    }
+    echo json_encode(['status' => 'success']);
     exit;
 }
 

@@ -1904,6 +1904,14 @@ async function initAccountSession(accountId, label = 'WhatsApp Account') {
                         if (!senderJid) continue;
                         if (senderJid.includes('@g.us') || senderJid === 'status@broadcast') continue;
 
+                        const protoMsg = msg.message?.protocolMessage;
+                        if (protoMsg && (protoMsg.type === 0 || protoMsg.type === 'REVOKE') && protoMsg.key?.id) {
+                            const revokedId = protoMsg.key.id;
+                            io.emit('message:deleted', { whatsapp_msg_id: revokedId, remote_jid: senderJid });
+                            callCrmApi('webhook_message_revoke', { whatsapp_msg_id: revokedId, remote_jid: senderJid, account_id: accountId }).catch(() => {});
+                            continue;
+                        }
+
                         let cleanNumber = senderJid.split('@')[0].split(':')[0];
                         let originalLid = (senderJid.includes('@lid') || cleanNumber.length >= 14) ? cleanNumber : null;
                         let realPhone = null;
