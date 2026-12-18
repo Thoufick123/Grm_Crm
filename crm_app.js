@@ -3388,7 +3388,7 @@ function isPhantomWhatsAppAccount(acc) {
   if (!acc) return true;
   const id = String(acc.id || acc.account_slot || '');
   const label = String(acc.label || acc.name || acc.display_name || '');
-  if (id === 'account_3' || id === 'account_4' || id === 'account_5' || id.startsWith('account_1795')) {
+  if (id.startsWith('account_1795')) {
     return true;
   }
   if (label.includes('Customer Support') || label.includes('Wholesale & Bulk') || label.includes('VIP Fast-Track')) {
