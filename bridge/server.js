@@ -4209,6 +4209,7 @@ app.post('/api/send', async (req, res) => {
             : null;
         const target = directPhoneJid || (jid && !jid.includes('@lid') ? jid : (directPhoneJid || jid || phone));
         const result = await sendWhatsAppMessage(target, finalTextToSend, accountId, imageTarget, sendMediaList);
+        if (result?.whatsapp_msg_id) PROCESSED_MESSAGE_IDS.add(result.whatsapp_msg_id);
         callCrmApi('record_outbound_message', {
             phone: phone || '',
             text: finalTextToSend || '',
