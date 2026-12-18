@@ -5117,8 +5117,9 @@ if ($action === 'delete_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         $waKey = !empty($msgRow['whatsapp_key_json']) ? json_decode($msgRow['whatsapp_key_json'], true) : null;
         $waMsgId = (is_array($waKey) && !empty($waKey['id'])) ? $waKey['id'] : ($msgRow['whatsapp_msg_id'] ?? null);
         if (empty($waMsgId) || preg_match('/^\d{13}$/', (string)$waMsgId) || strpos((string)$waMsgId, 'wamid_') === 0 || strpos((string)$waMsgId, 'msg_') === 0) {
-            $delStmt = $pdo->prepare("DELETE FROM `messages` WHERE `id` = ?");
-            $delStmt->execute([$msgRow['id']]);
+            $deletedPlaceholder = '🚫 This message was deleted';
+            $pdo->prepare("UPDATE messages SET text = ?, message_text = ?, media_url = NULL, is_deleted = 1, deleted_at = NOW(), deleted_by = ? WHERE id = ?")
+                ->execute([$deletedPlaceholder, $deletedPlaceholder, $actor, $msgRow['id']]);
             echo json_encode(['status' => 'success', 'message' => 'Message deleted from CRM']);
             exit;
         }
