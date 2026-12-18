@@ -16735,6 +16735,7 @@ async function resetInboxMessages(skipAlert, targetAccountId) {
       })
     });
     const data = await res.json();
+    console.log('[GRM Delete] API response:', data);
     if (data.status === 'success') {
       if (CRM_STATE) {
         if (isDeviceScoped) {
@@ -23724,6 +23725,7 @@ function triggerCardPhotoUpload(productId, sku) {
         body: formData
       });
       const data = await res.json();
+    console.log('[GRM Delete] API response:', data);
       if (data && data.status === 'success' && data.url) {
         const uploadedUrl = data.url;
 
@@ -24942,6 +24944,7 @@ function handleProductImageFileSelect(event) {
         body: formData
       });
       const data = await res.json();
+    console.log('[GRM Delete] API response:', data);
       if (data && data.status === 'success' && data.url) {
         CURRENT_PRODUCT_IMAGE_DATA = data.url;
         if (previewStatus) previewStatus.innerText = 'Saved on server & ready to share';
@@ -25835,6 +25838,7 @@ function handleMatrixVariantImageUpload(index, fileInput) {
         body: formData
       });
       const data = await res.json();
+    console.log('[GRM Delete] API response:', data);
       if (data && data.status === 'success' && data.url) {
         if (PRODUCT_VARIANTS_MATRIX[index]) {
           PRODUCT_VARIANTS_MATRIX[index].image = data.url;
@@ -30083,6 +30087,7 @@ async function refreshCatalogStockFromAPI(btnEl) {
     const res = await fetch('api.php?action=get_all');
     if (res.ok) {
       const data = await res.json();
+    console.log('[GRM Delete] API response:', data);
       const payload = data.data || data;
       if (payload.products && Array.isArray(payload.products)) {
         mergeCatalogProductsWithDB(payload.products);
@@ -35324,6 +35329,7 @@ async function handleExportBackupJSON(customEmailOverride) {
     });
 
     const data = await res.json();
+    console.log('[GRM Delete] API response:', data);
     const isOk = data && (data.success === true || data.status === 'success');
     if (!isOk) {
       alert('Failed to initiate backup authorization request: ' + (data.error || data.message || 'Unknown error'));
@@ -35467,6 +35473,7 @@ async function pollBackupApprovalStatus(requestCode) {
   try {
     const res = await fetch(`api.php?action=check_backup_request_status&request_code=${encodeURIComponent(requestCode)}`);
     const data = await res.json();
+    console.log('[GRM Delete] API response:', data);
     const isOk = data && (data.success === true || data.status === 'success');
     if (!isOk) return;
 
@@ -41711,6 +41718,7 @@ async function uploadOriginalStaffAudio() {
         body: formData
       });
       const data = await res.json();
+    console.log('[GRM Delete] API response:', data);
       if (data.success && data.voice_message_id) {
         _voiceUploadedMsgId = data.voice_message_id;
         _voiceUploadedAudioUrl = data.audio_url;
@@ -41802,6 +41810,7 @@ window.executeVoiceTranslation = async function () {
       })
     });
     const data = await res.json();
+    console.log('[GRM Delete] API response:', data);
     if (data.success && data.translated_audio_url) {
       _voiceCurrentTranslationId = data.translation_id;
       _voiceCurrentTransAudioUrl = data.translated_audio_url;
@@ -41916,6 +41925,7 @@ window.dispatchTranslatedVoice = async function (sendMode = 'translated') {
       })
     });
     const data = await res.json();
+    console.log('[GRM Delete] API response:', data);
     if (data.success) {
       // Immediately reset voice recorder and close panel so user cannot re-click
       window.resetVoiceRecorder();
@@ -42121,6 +42131,7 @@ async function playInboundTranslatedVoice(msgId, originalUrl) {
       })
     });
     const data = await res.json();
+    console.log('[GRM Delete] API response:', data);
     if (data.status === 'success' && data.translated_audio_url) {
       const audioEl = document.getElementById(`audio-${msgId}`);
       if (audioEl) {
@@ -42159,6 +42170,7 @@ async function syncCustomerMessagesFromDB(customerId) {
     }
     const res = await fetch(`api.php?action=get_customer_messages&customer_id=${encodeURIComponent(customerId)}${phoneParam}`);
     const data = await res.json();
+    console.log('[GRM Delete] API response:', data);
     if (data.status === 'success' && Array.isArray(data.messages) && data.messages.length > 0) {
       if (!CRM_STATE.conversations) CRM_STATE.conversations = {};
 
@@ -42285,6 +42297,7 @@ window.translateCustomerInboundVoice = async function (msgId, audioSrc) {
       })
     });
     const data = await res.json();
+    console.log('[GRM Delete] API response:', data);
     if (data.success && data.translated_audio_url) {
       if (CRM_STATE && CRM_STATE.conversations && CRM_STATE.conversations[custId]) {
         const targetMsg = CRM_STATE.conversations[custId].find(m => m && String(m.id) === String(msgId));
@@ -42785,6 +42798,7 @@ async function claimIncomingCallNow() {
       })
     });
     const data = await res.json();
+    console.log('[GRM Delete] API response:', data);
     if (res.status === 409 || data.status === 'conflict') {
       
       if (typeof closeModal === 'function') closeModal('modal-brand-call');
@@ -42869,6 +42883,7 @@ async function triggerSimulatedIncomingCall() {
       })
     });
     const data = await res.json();
+    console.log('[GRM Delete] API response:', data);
     if (data.status === 'success') {
       
       loadMaskingSettingsAndSessions();
@@ -42903,6 +42918,7 @@ async function saveEligibleStaffSelection() {
       })
     });
     const data = await res.json();
+    console.log('[GRM Delete] API response:', data);
     if (data.status === 'success') {
       
       loadMaskingSettingsAndSessions();
@@ -42961,6 +42977,7 @@ async function openReassignCallModal(callId) {
   try {
     const res = await fetch('api.php?action=get_masking_settings');
     const data = await res.json();
+    console.log('[GRM Delete] API response:', data);
     const staffList = (data && data.status === 'success' && Array.isArray(data.staff))
       ? data.staff
       : (CRM_STATE?.staffList || []);
@@ -43075,6 +43092,7 @@ async function submitReassignCall() {
       })
     });
     const data = await res.json();
+    console.log('[GRM Delete] API response:', data);
     if (data && data.status === 'success') {
       
       closeModal('modal-reassign-call');
@@ -43108,6 +43126,7 @@ async function submitReassignToRingingPool() {
       })
     });
     const data = await res.json();
+    console.log('[GRM Delete] API response:', data);
     if (data && data.status === 'success') {
       
       closeModal('modal-reassign-call');
@@ -43152,6 +43171,7 @@ async function adminEndActiveCall(callId) {
       })
     });
     const data = await res.json();
+    console.log('[GRM Delete] API response:', data);
     if (data.status === 'success') {
       
       loadMaskingSettingsAndSessions();
@@ -43758,6 +43778,7 @@ async function toggleMaskingSetting(key, isChecked) {
       body: JSON.stringify(payload)
     });
     const data = await res.json();
+    console.log('[GRM Delete] API response:', data);
     if (data && data.status === 'success') {
       
       loadMaskingSettingsAndSessions();
@@ -43888,6 +43909,7 @@ async function toggleMasterCallMaskingModule(isChecked) {
       })
     });
     const data = await res.json();
+    console.log('[GRM Delete] API response:', data);
     if (data && data.status === 'success') {
       if (data.settings) Object.assign(CRM_STATE.maskingSettings, data.settings);
       
@@ -43934,6 +43956,7 @@ async function saveMaskingConfigurationForm(event) {
       })
     });
     const data = await res.json();
+    console.log('[GRM Delete] API response:', data);
     if (data && data.status === 'success') {
       
       loadMaskingSettingsAndSessions();
@@ -45568,6 +45591,7 @@ window.submitBulkPriceRequest = async function (ev) {
       body: JSON.stringify(payload)
     });
     const data = await res.json();
+    console.log('[GRM Delete] API response:', data);
 
     if (data.status === 'success') {
       // Direct client bridge dispatch: guarantees WhatsApp message delivery directly from the active browser session
@@ -45624,6 +45648,7 @@ window.checkActiveCustomerBulkRequests = async function () {
     const url = custDigits ? `api.php?action=get_bulk_price_requests&customer_phone=${encodeURIComponent(custDigits)}&limit=5` : 'api.php?action=get_bulk_price_requests&limit=5';
     const res = await fetch(url);
     const data = await res.json();
+    console.log('[GRM Delete] API response:', data);
 
     if (data.status === 'success' && data.requests && data.requests.length > 0) {
       const activeReq = data.requests[0];
@@ -45737,6 +45762,7 @@ window.handleApproveBulkPriceRequest = async function (reqId) {
       })
     });
     const data = await res.json();
+    console.log('[GRM Delete] API response:', data);
 
     if (data.status === 'success') {
       
@@ -45802,6 +45828,7 @@ window.submitBulkRejectReason = async function (ev) {
       })
     });
     const data = await res.json();
+    console.log('[GRM Delete] API response:', data);
 
     if (data.status === 'success') {
       
@@ -45860,6 +45887,7 @@ window.resendBulkPriceRequest = async function (reqId) {
       body: JSON.stringify({ id: reqId })
     });
     const data = await res.json();
+    console.log('[GRM Delete] API response:', data);
     if (data.status === 'success') {
       
     } else {
@@ -45919,6 +45947,7 @@ window.loadBulkRequestsHubList = async function (status) {
     const url = filter === 'ALL' ? 'api.php?action=get_bulk_price_requests&limit=50' : `api.php?action=get_bulk_price_requests&status=${encodeURIComponent(filter)}&limit=50`;
     const res = await fetch(url);
     const data = await res.json();
+    console.log('[GRM Delete] API response:', data);
 
     const requests = (data && data.requests) ? data.requests : [];
     if (filter === 'PENDING') {
@@ -46053,6 +46082,7 @@ window.updateHeaderBulkRequestsBadge = async function () {
   try {
     const res = await fetch('api.php?action=get_bulk_price_requests&status=PENDING&limit=20');
     const data = await res.json();
+    console.log('[GRM Delete] API response:', data);
     const count = (data && data.count) ? parseInt(data.count, 10) : 0;
 
     if (count > 0) {
@@ -46297,6 +46327,7 @@ async function onBulkAccountChange() {
   try {
     const res = await fetch(`api.php?action=get_unassigned_enquiries_count&account_id=${encodeURIComponent(accountId)}&account_number=${encodeURIComponent(accountNumber)}`);
     const data = await res.json();
+    console.log('[GRM Delete] API response:', data);
     if (data && data.status === 'success' && typeof data.count === 'number') {
       const serverCount = data.count;
       window.CURRENT_BULK_UNASSIGNED_COUNT = serverCount;
@@ -46612,6 +46643,7 @@ async function renderBulkAssignList() {
   try {
     const res = await fetch('api.php?action=get_bulk_assignments');
     const data = await res.json();
+    console.log('[GRM Delete] API response:', data);
     if (data && data.status === 'success' && Array.isArray(data.batches)) {
       batches = data.batches;
       window.CACHED_BULK_BATCHES = batches;
@@ -46933,6 +46965,7 @@ async function openBulkBatchDetailsModal(batchId) {
   try {
     const res = await fetch(`api.php?action=get_bulk_batch_details&batch_id=${encodeURIComponent(batchId)}`);
     const data = await res.json();
+    console.log('[GRM Delete] API response:', data);
 
     if (data && data.status === 'success') {
       window._BATCH_DETAILS_CACHE = window._BATCH_DETAILS_CACHE || new Map();
@@ -47066,6 +47099,7 @@ async function handleSaveEditBulkBatch(e) {
       })
     });
     const data = await res.json();
+    console.log('[GRM Delete] API response:', data);
     if (data && data.status === 'success') {
       if (Array.isArray(window.CACHED_BULK_BATCHES)) {
         const b = window.CACHED_BULK_BATCHES.find(x => x.id === batchId || x.batch_code === batchId);
@@ -47135,6 +47169,7 @@ async function deleteBulkBatch(batchId, batchCode, assignedCount) {
       method: 'POST'
     });
     const data = await res.json();
+    console.log('[GRM Delete] API response:', data);
     if (data && data.status === 'success') {
       const custIds = new Set((data.customer_ids || []).map(String));
       const queryIds = new Set((data.query_ids || []).map(String));
@@ -47738,6 +47773,7 @@ window.editCrmMessage = function (msgId, currentText) {
         })
       });
       const data = await res.json();
+    console.log('[GRM Delete] API response:', data);
       console.log('[GRM Edit] API response:', data);
       if (data.status === 'success') {
         if (msgObj) {
@@ -47814,6 +47850,7 @@ window.deleteCustomerFromDirectory = async function (customerId) {
       body: JSON.stringify({ customer_id: customerId })
     });
     const data = await res.json();
+    console.log('[GRM Delete] API response:', data);
     if (data.status === 'success') {
       if (typeof CRM_STATE !== 'undefined' && CRM_STATE) {
         if (Array.isArray(CRM_STATE.customers)) {
@@ -47877,6 +47914,7 @@ window.deleteCrmMessage = async function (msgId) {
       })
     });
     const data = await res.json();
+    console.log('[GRM Delete] API response:', data);
     if (data.status === 'success') {
       if (stateObj.conversations && Array.isArray(stateObj.conversations[window.ACTIVE_CUSTOMER_ID])) {
         stateObj.conversations[window.ACTIVE_CUSTOMER_ID] = stateObj.conversations[window.ACTIVE_CUSTOMER_ID].filter(
