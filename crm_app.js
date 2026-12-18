@@ -47725,9 +47725,30 @@ window.editCrmMessage = function (msgId, currentText) {
       console.log('[GRM Edit] API response:', data);
       if (data.status === 'success') {
         if (msgObj) {
+          if (data.message_id) msgObj.id = data.message_id;
+          if (data.whatsapp_msg_id) msgObj.whatsapp_msg_id = data.whatsapp_msg_id;
           msgObj.text = updated;
           msgObj.message_text = updated;
           msgObj.is_edited = 1;
+        }
+        const convList = stateObj.conversations && stateObj.conversations[window.ACTIVE_CUSTOMER_ID];
+        if (Array.isArray(convList)) {
+          const seenIds = new Set();
+          stateObj.conversations[window.ACTIVE_CUSTOMER_ID] = convList.filter(x => {
+            if (!x) return false;
+            const isMatch = String(x.id) === String(msgId) || String(x.id) === String(data.message_id) || String(x.message_uid) === String(msgId) || (data.whatsapp_msg_id && String(x.whatsapp_msg_id) === String(data.whatsapp_msg_id));
+            if (isMatch) {
+              if (data.message_id) x.id = data.message_id;
+              if (data.whatsapp_msg_id) x.whatsapp_msg_id = data.whatsapp_msg_id;
+              x.text = updated;
+              x.message_text = updated;
+              x.is_edited = 1;
+              const dedupKey = String(x.id || x.whatsapp_msg_id || x.message_uid);
+              if (seenIds.has(dedupKey)) return false;
+              seenIds.add(dedupKey);
+            }
+            return true;
+          });
         }
         modal.remove();
         if (typeof window.cancelBulkMessageSelect === 'function') window.cancelBulkMessageSelect();
@@ -47739,12 +47760,11 @@ window.editCrmMessage = function (msgId, currentText) {
         if (textEl) textEl.textContent = updated;
         if (cust && Array.isArray(cust.messages)) {
           const m = cust.messages.find(x => String(x.id) === String(msgId) || String(x.id) === String(data.message_id) || String(x.message_uid) === String(msgId));
-          if (m) { m.text = updated; m.message_text = updated; m.is_edited = 1; }
-        }
-        const convList = stateObj.conversations && stateObj.conversations[window.ACTIVE_CUSTOMER_ID];
-        if (Array.isArray(convList)) {
-          const cm = convList.find(x => String(x.id) === String(msgId) || String(x.id) === String(data.message_id) || String(x.message_uid) === String(msgId));
-          if (cm) { cm.text = updated; cm.message_text = updated; cm.is_edited = 1; }
+          if (m) {
+            if (data.message_id) m.id = data.message_id;
+            if (data.whatsapp_msg_id) m.whatsapp_msg_id = data.whatsapp_msg_id;
+            m.text = updated; m.message_text = updated; m.is_edited = 1;
+          }
         }
         if (typeof renderChatMessages === 'function') renderChatMessages();
         else if (typeof renderActiveChatMessages === 'function') renderActiveChatMessages();
