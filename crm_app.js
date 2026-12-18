@@ -34317,7 +34317,17 @@ function fetchQRBridgeStatus(btnEl) {
         if (!res || res.status !== 'success' || !Array.isArray(res.accounts)) {
           throw new Error('Invalid bridge status payload');
         }
-        applyUpdatedAccountsDelta(res.accounts, true);
+        const deletedSet = new Set(Array.isArray(CRM_STATE?.deletedSlots) ? CRM_STATE.deletedSlots : []);
+        const bridgeIds = new Set(res.accounts.map(a => a && a.id).filter(Boolean));
+        const mergedAccounts = [...res.accounts];
+        if (Array.isArray(CRM_STATE?.whatsappLines)) {
+          CRM_STATE.whatsappLines.forEach(localAcc => {
+            if (localAcc && localAcc.id && !bridgeIds.has(localAcc.id) && !deletedSet.has(localAcc.id)) {
+              mergedAccounts.push(localAcc);
+            }
+          });
+        }
+        applyUpdatedAccountsDelta(mergedAccounts, true);
         updateQRBridgeUI(res);
         const primary = res.accounts.find(a => a.id === 'account_1') || res.accounts[0];
         if (primary) {
