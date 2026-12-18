@@ -5349,16 +5349,18 @@ function getAvailableWhatsAppAccounts() {
     };
   });
 
-  // Append any additional custom account slots (added manually by user)
-  if (Array.isArray(CRM_STATE?.whatsappLines)) {
-    CRM_STATE.whatsappLines.forEach(acc => {
-      if (acc && acc.id && acc.id !== 'account_1') {
-        if (!accountsList.some(d => d.id === acc.id)) {
-          accountsList.push(JSON.parse(JSON.stringify(acc)));
-        }
+  // Append any additional custom account slots (added manually by user or from Bridge)
+  const extraSources = [
+    ...(Array.isArray(CRM_STATE?.whatsappLines) ? CRM_STATE.whatsappLines : []),
+    ...(Array.isArray(MULTI_ACCOUNTS_STATE) ? MULTI_ACCOUNTS_STATE : [])
+  ];
+  extraSources.forEach(acc => {
+    if (acc && acc.id && acc.id !== 'account_1') {
+      if (!accountsList.some(d => d.id === acc.id)) {
+        accountsList.push(JSON.parse(JSON.stringify(acc)));
       }
-    });
-  }
+    }
+  });
 
   // Filter out deleted slots
   if (Array.isArray(CRM_STATE?.deletedSlots)) {
