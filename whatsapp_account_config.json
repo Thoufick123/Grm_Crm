@@ -1,24 +1,31 @@
 {
     "id": 1,
     "business_name": "GRM Garments Business Hub",
-    "display_name": "GRM Garments Official",
+    "display_name": "Primary WhatsApp",
     "brand_name": "Primary WhatsApp",
     "brand_tagline": "Premium Kids & Maternity Wear",
-    "phone_number": "Awaiting Link",
+    "phone_number": "+91 99435 57998",
     "phone_number_id": "109823471928374",
     "waba_id": "982374619283745",
     "access_token": "EAABwzLIX124BA...",
     "webhook_verify_token": "GRM_WHATSAPP_SECRET_VERIFY_TOKEN_2026",
     "provider": "QR_CODE_BRIDGE",
-    "status": "DISCONNECTED",
-    "last_sync": "2026-12-17 16:38:19",
+    "status": "CONNECTED",
+    "last_sync": "2026-12-18 13:31:09",
     "connected_lines": [
         {
             "id": "account_1",
             "label": "Primary WhatsApp",
-            "phone_number": "Awaiting Link",
+            "phone_number": "+91 99435 57998",
             "brand_name": "GRM Garments Central",
-            "status": "DISCONNECTED"
+            "status": "CONNECTED"
+        },
+        {
+            "id": "account_3",
+            "label": "Line 3: Test",
+            "phone_number": "Awaiting Link",
+            "status": "DISCONNECTED",
+            "qr_code": null
         }
     ],
     "autoReplyEnabled": false,
@@ -213,5 +220,6 @@
         }
     ],
     "bridge_url": "https:\/\/mediumturquoise-dugong-987946.hostingersite.com",
-    "last_bridge_sync": "2026-11-07 10:04:03"
+    "last_bridge_sync": "2026-11-07 10:04:03",
+    "account_id": "account_1"
 }
