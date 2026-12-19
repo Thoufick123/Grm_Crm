@@ -9531,10 +9531,16 @@ function renderChatMessages() {
       });
 
       const validPhotos = [];
+      const seenFingerprints = new Set();
       rawUrlItems.forEach(rawU => {
         const resolvedU = resolveAppMediaUrl(rawU);
         const isBadTrunc = resolvedU && resolvedU.startsWith('data:image/') && resolvedU.length < 500;
-        if (resolvedU && !isBadTrunc && !validPhotos.some(vp => vp.src === resolvedU)) {
+        // Deduplicate by resolved URL or by filename/basename (handles local data/relative vs server uploads/ URL)
+        const baseName = resolvedU && !resolvedU.startsWith('data:')
+          ? resolvedU.split('?')[0].split('/').pop()
+          : '';
+        if (resolvedU && !isBadTrunc && !validPhotos.some(vp => vp.src === resolvedU) && (!baseName || !seenFingerprints.has(baseName))) {
+          if (baseName) seenFingerprints.add(baseName);
           validPhotos.push({ raw: rawU, src: resolvedU });
         }
       });
