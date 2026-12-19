@@ -2871,16 +2871,36 @@ function ingestInboundMessage(payload, suppressChime = false) {
 
   if (!matchingMessage && isOutboundMsg) {
     const isMediaOutbound = Boolean(msgType === 'image' || msgType === 'audio' || mediaUrl || payloadMediaUrls.length > 0);
+    const payloadTempId = payload.temp_client_id ? String(payload.temp_client_id) : '';
+    const payloadWaId = payload.whatsapp_msg_id ? String(payload.whatsapp_msg_id) : '';
+    const payloadCaption = String(messageText || '').trim();
+    const payloadIsGeneric = typeof isGenericPhotoLabel === 'function' ? isGenericPhotoLabel(payloadCaption) : !payloadCaption;
     matchingMessage = existingMsgs.find(m => {
-      if (m.sender !== 'staff') return false;
+      if (!m || m.sender !== 'staff') return false;
+      if (payloadTempId && m.temp_client_id && String(m.temp_client_id) === payloadTempId) return true;
+      if (payloadWaId && m.whatsapp_msg_id && String(m.whatsapp_msg_id) === payloadWaId) return true;
+      const dt = Math.abs(msgTimestamp - Number(m.timestamp || 0));
       if (isMediaOutbound) {
         const mUrls = parseMessageMediaUrls(m);
         if (mUrls.length > 0 && payloadMediaUrls.length > 0) {
-          return String(mUrls[0]).slice(-30) === String(payloadMediaUrls[0]).slice(-30) && mUrls.length === payloadMediaUrls.length;
+          if (String(mUrls[0]).slice(-30) === String(payloadMediaUrls[0]).slice(-30) && mUrls.length === payloadMediaUrls.length) {
+            return true;
+          }
+          // Fallback 1: same non-generic caption (e.g. Stock & Share product details) within 60s
+          const mCaption = String(m.text || '').trim();
+          if (!payloadIsGeneric && mCaption && mCaption === payloadCaption && mUrls.length === payloadMediaUrls.length && dt < 60000) {
+            return true;
+          }
+          // Fallback 2: optimistic data:image/ URL matched against server-saved URL within 15s (same media count)
+          const mIsData = String(mUrls[0]).startsWith('data:');
+          const pIsData = String(payloadMediaUrls[0]).startsWith('data:');
+          if (mIsData !== pIsData && !m.whatsapp_msg_id && mUrls.length === payloadMediaUrls.length && dt < 15000) {
+            return true;
+          }
         }
         return false;
       }
-      return String(m.text || '') === String(messageText) && Math.abs(msgTimestamp - Number(m.timestamp || 0)) < 120000;
+      return String(m.text || '') === String(messageText) && dt < 120000;
     });
   }
 
@@ -2905,7 +2925,8 @@ function ingestInboundMessage(payload, suppressChime = false) {
     matchingMessage.message_uid = payloadUid || matchingMessage.message_uid;
     matchingMessage.status = payload.status || 'DELIVERED';
     matchingMessage.timestamp = matchingMessage.timestamp || msgTimestamp;
-    if (mediaUrl && !matchingMessage.media_url) matchingMessage.media_url = mediaUrl;
+    if (payload.whatsapp_msg_id) matchingMessage.whatsapp_msg_id = payload.whatsapp_msg_id;
+    if (mediaUrl && (!matchingMessage.media_url || (String(matchingMessage.media_url).startsWith('data:') && !String(mediaUrl).startsWith('data:')))) matchingMessage.media_url = mediaUrl;
     if (payloadMediaUrls.length > 1) matchingMessage.media_urls = payloadMediaUrls;
     if (albumParentId && !matchingMessage.album_parent_id) matchingMessage.album_parent_id = albumParentId;
   } else if (!matchingMessage) {
@@ -14312,15 +14333,37 @@ window.reconcileOutboundMessageIdentity = function (customerId, tempId, serverDa
     if (newUid) m.message_uid = newUid;
     if (newWaId) m.whatsapp_msg_id = newWaId;
     if (newRemoteJid) m.remote_jid = newRemoteJid;
+    if (serverData.media_url && (!m.media_url || String(m.media_url).startsWith('data:'))) {
+      m.media_url = serverData.media_url;
+    }
+    if (Array.isArray(serverData.media_urls) && serverData.media_urls.length > 0) {
+      m.media_urls = serverData.media_urls;
+    }
     if (serverData.status && serverData.status !== 'success') m.status = serverData.status;
+  };
+  const dedupeList = (list) => {
+    if (!Array.isArray(list)) return list;
+    const seen = new Set();
+    return list.filter(m => {
+      if (!m) return false;
+      const keys = [];
+      if (m.whatsapp_msg_id) keys.push(`wa:${m.whatsapp_msg_id}`);
+      if (m.message_uid) keys.push(`uid:${m.message_uid}`);
+      if (m.temp_client_id) keys.push(`tmp:${m.temp_client_id}`);
+      if (keys.some(k => seen.has(k))) return false;
+      keys.forEach(k => seen.add(k));
+      return true;
+    });
   };
   if (customerId && stateObj.conversations && Array.isArray(stateObj.conversations[customerId])) {
     stateObj.conversations[customerId].forEach(m => { if (matchMsg(m)) applyFields(m); });
+    stateObj.conversations[customerId] = dedupeList(stateObj.conversations[customerId]);
   }
   if (Array.isArray(stateObj.customers)) {
     const cust = stateObj.customers.find(c => c && String(c.id) === String(customerId));
     if (cust && Array.isArray(cust.messages)) {
       cust.messages.forEach(m => { if (matchMsg(m)) applyFields(m); });
+      cust.messages = dedupeList(cust.messages);
     }
   }
   if (tempId && window.SELECTED_CHAT_MESSAGES && window.SELECTED_CHAT_MESSAGES.has(String(tempId))) {
