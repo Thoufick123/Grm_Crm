@@ -19,13 +19,6 @@
             "phone_number": "+91 99435 57998",
             "brand_name": "GRM Garments Central",
             "status": "CONNECTED"
-        },
-        {
-            "id": "account_3",
-            "label": "Line 3: Test",
-            "phone_number": "Awaiting Link",
-            "status": "DISCONNECTED",
-            "qr_code": null
         }
     ],
     "autoReplyEnabled": false,

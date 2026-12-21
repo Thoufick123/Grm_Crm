@@ -22983,7 +22983,6 @@ function renderDashboard() {
             <div class="min-w-0 flex-1 overflow-hidden">
               <p class="font-bold text-slate-800 text-xs truncate flex items-center gap-1.5">
                 <span class="truncate">${cust ? cust.name : t('common.customer', 'Customer')}</span>
-                <span class="font-mono text-slate-400 text-[10px] shrink-0 font-normal">(${q.id})</span>
               </p>
               <p class="text-slate-500 text-[11px] truncate mt-0.5 overflow-hidden whitespace-nowrap">${q.queryText}</p>
             </div>
@@ -44048,55 +44047,12 @@ window.onEditOrderStatusChange = onEditOrderStatusChange;
  * Dynamically refreshes dashboard metrics & syncs state with MySQL backend.
  */
 function refreshDashboardData(btnEl) {
-  let icon = null;
   if (btnEl) {
-    icon = btnEl.querySelector('.material-symbols-outlined');
+    const icon = btnEl.querySelector('.material-symbols-outlined');
     if (icon) icon.classList.add('animate-spin');
     btnEl.disabled = true;
   }
-
-  const syncPromise = (typeof fetch === 'function')
-    ? fetch('api.php?action=get_all')
-      .then(r => r.json())
-      .then(res => {
-        const data = res.data || res;
-        if (data) {
-          if (typeof applyAuthoritativeDatabaseState === 'function') {
-            applyAuthoritativeDatabaseState(data);
-          } else {
-            if (data.products && Array.isArray(data.products) && typeof mergeCatalogProductsWithDB === 'function') {
-              mergeCatalogProductsWithDB(data.products);
-            }
-            if (data.customers && Array.isArray(data.customers)) {
-              CRM_STATE.customers = data.customers;
-            }
-          }
-        }
-      })
-      .catch(err => {
-        console.warn('[refreshDashboardData] Local sync fallback:', err);
-      })
-    : Promise.resolve();
-
-  syncPromise.finally(() => {
-    // Re-render dashboard components
-    if (typeof renderDashboard === 'function') renderDashboard();
-    if (typeof updateDashboardKPIs === 'function') updateDashboardKPIs();
-    if (typeof updateBadgeCounters === 'function') updateBadgeCounters();
-
-    // Update synced timestamp indicator
-    const timeLabel = document.getElementById('dash-last-synced-label');
-    if (timeLabel) {
-      const now = new Date();
-      timeLabel.innerText = 'Last synchronized at ' + now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-    }
-
-    if (btnEl) {
-      if (icon) icon.classList.remove('animate-spin');
-      btnEl.disabled = false;
-      
-    }
-  });
+  window.location.reload();
 }
 window.refreshDashboardData = refreshDashboardData;
 
@@ -44235,9 +44191,9 @@ function exportDashboardSummary(btnEl) {
 
     // 2. STAFF ROSTER & CONVERSION PERFORMANCE
     csv += '--- STAFF ROSTER & PERFORMANCE SNAPSHOT ---\r\n';
-    csv += 'Staff ID,Staff Name,Role,Status,Email,Phone,Active Leads,Orders Converted\r\n';
+    csv += 'Staff Name,Role,Status,Email,Active Leads,Orders Converted\r\n';
     (CRM_STATE.staffList || []).forEach(s => {
-      csv += `"${s.id || ''}","${(s.name || '').replace(/"/g, '""')}","${(s.role || '').replace(/"/g, '""')}","${s.status || 'ACTIVE'}","${s.email || ''}","${s.phone || ''}",${s.activeQueries || 0},${s.converted || 0}\r\n`;
+      csv += `"${(s.name || '').replace(/"/g, '""')}","${(s.role || '').replace(/"/g, '""')}","${s.status || 'ACTIVE'}","${s.email || ''}",${s.activeQueries || 0},${s.converted || 0}\r\n`;
     });
     csv += '\r\n';
 
@@ -44249,23 +44205,31 @@ function exportDashboardSummary(btnEl) {
     });
     csv += '\r\n';
 
+    const resolveStaffName = (val) => {
+      if (!val || val === 'UNASSIGNED') return val || '';
+      const s = (CRM_STATE.staffList || []).find(st => st && (st.id === val || String(st.id) === String(val)));
+      return s ? (s.name || val) : val;
+    };
+
     // 4. ACTIVE CUSTOMER ENQUIRIES
     csv += '--- ACTIVE CUSTOMER ENQUIRIES & LEADS ---\r\n';
-    csv += 'Query ID,Customer Name,Phone,Status,Priority,Assigned To,Latest Message,Created At\r\n';
+    csv += 'Customer Name,Phone,Status,Priority,Assigned To,Latest Message,Created At\r\n';
     (CRM_STATE.queries || []).forEach(q => {
       const cust = (CRM_STATE.customers || []).find(c => c.id === q.customerId);
       const custName = cust ? cust.name : 'Customer';
       const custPhone = cust ? (cust.phone || cust.whatsapp || '') : '';
       const msg = (q.queryText || q.lastMessage || '').replace(/"/g, '""').replace(/\r?\n/g, ' ');
-      csv += `"${q.id || ''}","${custName.replace(/"/g, '""')}","${custPhone}","${q.status || 'NEW'}","${q.priority || 'NORMAL'}","${q.assignedTo || 'UNASSIGNED'}","${msg}","${q.createdAt || ''}"\r\n`;
+      const assignedName = resolveStaffName(q.assignedTo || 'UNASSIGNED').replace(/"/g, '""');
+      csv += `"${custName.replace(/"/g, '""')}","${custPhone}","${q.status || 'NEW'}","${q.priority || 'NORMAL'}","${assignedName}","${msg}","${q.createdAt || ''}"\r\n`;
     });
     csv += '\r\n';
 
     // 5. SCHEDULED FOLLOW-UPS
     csv += '--- SCHEDULED CUSTOMER FOLLOW-UPS ---\r\n';
-    csv += 'Follow-up ID,Customer Name,Assigned To,Scheduled Date,Scheduled Time,Status,Priority,Reason\r\n';
+    csv += 'Customer Name,Assigned To,Scheduled Date,Status,Priority,Reason\r\n';
     (CRM_STATE.followups || []).forEach(f => {
-      csv += `"${f.id || ''}","${(f.customerName || '').replace(/"/g, '""')}","${f.assignedTo || ''}","${f.dateStr || ''}","${f.timeStr || ''}","${f.status || 'PENDING'}","${f.priority || 'NORMAL'}","${(f.reason || '').replace(/"/g, '""').replace(/\r?\n/g, ' ')}"\r\n`;
+      const assignedName = resolveStaffName(f.assignedTo || '').replace(/"/g, '""');
+      csv += `"${(f.customerName || '').replace(/"/g, '""')}","${assignedName}","${f.dateStr || ''}","${f.status || 'PENDING'}","${f.priority || 'NORMAL'}","${(f.reason || '').replace(/"/g, '""').replace(/\r?\n/g, ' ')}"\r\n`;
     });
 
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
@@ -44380,7 +44344,6 @@ function exportDashboardPDF(btnEl) {
           <td><span class="badge badge-emerald">ACTIVE</span></td>
           <td style="text-align:center; font-weight:700; color:#1d4ed8;">${scopedQueries.length}</td>
           <td style="text-align:center; font-weight:700; color:#059669;">${scopedOrders.length}</td>
-          <td style="font-family:monospace; color:#64748b; font-size:11px;">${escapeHtml(staffId)}</td>
         </tr>
       `;
 
@@ -44407,12 +44370,12 @@ function exportDashboardPDF(btnEl) {
         const snippet = (q.queryText || q.lastMessage || '').slice(0, 70);
         return `
           <tr>
-            <td style="font-weight:700; color:#0f172a;">${escapeHtml(cName)}</td>
-            <td style="font-family:monospace; color:#64748b; font-size:11px;">${escapeHtml(cPhone)}</td>
+            <td style="font-weight:700; color:#0f172a; white-space:nowrap;">${escapeHtml(cName)}</td>
+            <td style="font-family:monospace; color:#64748b; font-size:11px; white-space:nowrap;">${escapeHtml(cPhone)}</td>
             <td><span class="badge badge-blue">${escapeHtml(staffName)}</span></td>
             <td><span class="badge ${q.status === 'NEW' ? 'badge-emerald' : 'badge-slate'}">${escapeHtml(q.status || 'NEW')}</span></td>
-            <td style="color:#475569; font-size:11px; max-width:240px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(snippet)}</td>
-            <td style="color:#94a3b8; font-family:monospace; font-size:11px;">${escapeHtml(q.createdAt || '')}</td>
+            <td style="color:#475569; font-size:11px; max-width:160px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(snippet)}</td>
+            <td style="color:#94a3b8; font-family:monospace; font-size:11px; white-space:nowrap;">${escapeHtml(q.createdAt || '')}</td>
           </tr>
         `;
       }).join('') || `<tr><td colspan="6" style="text-align:center; color:#94a3b8; padding:16px;">No inquiries currently assigned to ${escapeHtml(staffName)}.</td></tr>`;
@@ -44459,9 +44422,8 @@ function exportDashboardPDF(btnEl) {
           </td>
           <td style="text-align:center; font-weight:700; color:#1d4ed8;">${s.activeQueries || 0}</td>
           <td style="text-align:center; font-weight:700; color:#059669;">${s.converted || 0}</td>
-          <td style="font-family:monospace; color:#64748b; font-size:11px;">${escapeHtml(s.phone || '—')}</td>
         </tr>
-      `).join('') || '<tr><td colspan="6" style="text-align:center; color:#94a3b8; padding:16px;">No staff members listed.</td></tr>';
+      `).join('') || '<tr><td colspan="5" style="text-align:center; color:#94a3b8; padding:16px;">No staff members listed.</td></tr>';
 
       // 2. Orders Rows
       orderRows = (CRM_STATE.orders || []).slice(0, 50).map(o => `
@@ -44488,8 +44450,8 @@ function exportDashboardPDF(btnEl) {
         const snippet = (q.queryText || q.lastMessage || '').slice(0, 70);
         return `
           <tr>
-            <td style="font-weight:700; color:#0f172a;">${escapeHtml(cName)}</td>
-            <td style="font-family:monospace; color:#64748b; font-size:11px;">${escapeHtml(cPhone)}</td>
+            <td style="font-weight:700; color:#0f172a; white-space:nowrap;">${escapeHtml(cName)}</td>
+            <td style="font-family:monospace; color:#64748b; font-size:11px; white-space:nowrap;">${escapeHtml(cPhone)}</td>
             <td>
               <span class="badge ${q.assignedTo === 'UNASSIGNED' ? 'badge-amber' : 'badge-blue'}">
                 ${escapeHtml(q.assignedTo || 'UNASSIGNED')}
@@ -44500,8 +44462,8 @@ function exportDashboardPDF(btnEl) {
                 ${escapeHtml(q.status || 'NEW')}
               </span>
             </td>
-            <td style="color:#475569; font-size:11px; max-width:240px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(snippet)}</td>
-            <td style="color:#94a3b8; font-family:monospace; font-size:11px;">${escapeHtml(q.createdAt || '')}</td>
+            <td style="color:#475569; font-size:11px; max-width:160px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(snippet)}</td>
+            <td style="color:#94a3b8; font-family:monospace; font-size:11px; white-space:nowrap;">${escapeHtml(q.createdAt || '')}</td>
           </tr>
         `;
       }).join('') || '<tr><td colspan="6" style="text-align:center; color:#94a3b8; padding:16px;">No inquiries recorded.</td></tr>';
@@ -44641,7 +44603,6 @@ function exportDashboardPDF(btnEl) {
               <th>Status</th>
               <th style="text-align:center;">Active Leads</th>
               <th style="text-align:center;">Converted</th>
-              <th>Contact</th>
             </tr>
           </thead>
           <tbody>
