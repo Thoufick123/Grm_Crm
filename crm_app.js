@@ -12533,6 +12533,13 @@ function renderBotAutomationAndChosenProductsCard(customer) {
       if (!combined.includes(searchQuery)) return false;
     }
 
+    if (typeof isStockQtyEnabled === 'function' && !isStockQtyEnabled()) {
+      const prodRef = (CRM_STATE.products || []).find(pr => String(pr.id) === String(item.id) || (item.sku && pr.sku === item.sku));
+      if (prodRef && (prodRef.inStock === false || (prodRef.inStock === undefined && Number(prodRef.stock || 0) <= 0))) {
+        return false;
+      }
+    }
+
     return true;
   });
 
@@ -23380,7 +23387,59 @@ function filterCatalogGrid() {
   }
 }
 
+function isStockQtyEnabled() {
+  return localStorage.getItem('grm_stock_qty_enabled') === 'true';
+}
+window.isStockQtyEnabled = isStockQtyEnabled;
+
+function updateStockQtyToggleUI() {
+  const enabled = isStockQtyEnabled();
+  const btn = document.getElementById('btn-toggle-stock-qty');
+  const lbl = document.getElementById('btn-toggle-stock-qty-label');
+  if (lbl) lbl.textContent = enabled ? 'Stock Qty: ON' : 'Stock Qty: OFF';
+  if (btn) {
+    btn.className = enabled
+      ? 'px-3.5 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold rounded-xl transition flex items-center gap-1.5 border border-emerald-300 shadow-sm cursor-pointer'
+      : 'px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl transition flex items-center gap-1.5 border border-slate-300 shadow-sm cursor-pointer';
+  }
+}
+
+function toggleStockQtyManagement() {
+  const next = !isStockQtyEnabled();
+  localStorage.setItem('grm_stock_qty_enabled', next ? 'true' : 'false');
+  updateStockQtyToggleUI();
+  if (typeof renderCatalogGrid === 'function') renderCatalogGrid();
+  if (typeof renderInboxProductSidebar === 'function') renderInboxProductSidebar();
+  if (typeof renderDashboard === 'function') renderDashboard();
+}
+window.toggleStockQtyManagement = toggleStockQtyManagement;
+
+function toggleProductAvailability(productId) {
+  const p = (CRM_STATE.products || []).find(item => String(item.id) === String(productId));
+  if (!p) return;
+  const currentlyInStock = (p.inStock !== undefined) ? Boolean(p.inStock) : (Number(p.stock || 0) > 0);
+  const nextInStock = !currentlyInStock;
+  p.inStock = nextInStock;
+  if (!nextInStock) {
+    p.stock = 0;
+  } else if (Number(p.stock || 0) <= 0) {
+    p.stock = 1;
+  }
+  if (typeof saveStateToLocalStorage === 'function') saveStateToLocalStorage();
+  if (typeof fetch === 'function') {
+    fetch('api.php?action=update_product', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: p.id, stock: p.stock, inStock: p.inStock })
+    }).catch(() => {});
+  }
+  if (typeof renderCatalogGrid === 'function') renderCatalogGrid();
+  if (typeof renderInboxProductSidebar === 'function') renderInboxProductSidebar();
+}
+window.toggleProductAvailability = toggleProductAvailability;
+
 function renderCatalogGrid(search) {
+  updateStockQtyToggleUI();
   if (typeof ACTIVE_VIEW !== 'undefined' && ACTIVE_VIEW !== 'catalog') return;
   if (typeof populateCatalogCategoryFilters === 'function') {
     const catSelect = document.getElementById('catalog-category-filter');
@@ -23545,7 +23604,12 @@ function renderCatalogGridFromList(list) {
     const available = p.availableStock !== undefined ? p.availableStock : (physical - reserved);
 
     let stockBadge = '';
-    if (available > 5) {
+    if (!isStockQtyEnabled()) {
+      const isAvail = (p.inStock !== undefined) ? Boolean(p.inStock) : (available > 0 || Number(p.stock || 0) > 0);
+      stockBadge = isAvail
+        ? `<button type="button" onclick="event.stopPropagation(); toggleProductAvailability('${p.id}')" class="bg-emerald-100/90 hover:bg-emerald-200 backdrop-blur-sm text-emerald-800 text-[10px] font-extrabold px-2.5 py-0.5 rounded-full border border-emerald-300 flex items-center gap-1 shadow-sm cursor-pointer" title="Click to mark Out of Stock"><span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> In Stock</button>`
+        : `<button type="button" onclick="event.stopPropagation(); toggleProductAvailability('${p.id}')" class="bg-rose-100/90 hover:bg-rose-200 backdrop-blur-sm text-rose-800 text-[10px] font-extrabold px-2.5 py-0.5 rounded-full border border-rose-300 flex items-center gap-1 shadow-sm cursor-pointer" title="Click to mark In Stock"><span class="w-1.5 h-1.5 rounded-full bg-rose-500"></span> Out of Stock</button>`;
+    } else if (available > 5) {
       stockBadge = `<span class="bg-emerald-100/90 backdrop-blur-sm text-emerald-800 text-[10px] font-extrabold px-2.5 py-0.5 rounded-full border border-emerald-300 flex items-center gap-1 shadow-sm"><span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> In Stock (${available})</span>`;
     } else if (available > 0) {
       stockBadge = `<span class="bg-amber-100/90 backdrop-blur-sm text-amber-800 text-[10px] font-extrabold px-2.5 py-0.5 rounded-full border border-amber-300 flex items-center gap-1 animate-pulse shadow-sm"><span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span> Only ${available} Left</span>`;
