@@ -2524,6 +2524,16 @@
                   <span class="material-symbols-outlined text-[19px]">add_photo_alternate</span>
                 </button>
 
+                <!-- Camera Capture Input (Mobile fallback) & Button -->
+                <input type="file" id="chat-camera-file-input" accept="image/*" capture="environment" class="hidden"
+                  onchange="handleChatImageFileSelected(event)">
+                <button type="button" id="btn-chat-camera-capture"
+                  onclick="openChatCameraCapture()"
+                  class="flex p-2 bg-slate-100 hover:bg-emerald-50 text-slate-600 hover:text-emerald-700 border border-slate-200 hover:border-emerald-300 rounded-xl transition shrink-0 items-center justify-center shadow-2xs cursor-pointer"
+                  title="Take Photo with Camera &amp; Send">
+                  <span class="material-symbols-outlined text-[19px]">photo_camera</span>
+                </button>
+
                 <!-- Input Field: Message Text (Always visible on mobile & desktop) -->
                 <input type="text" id="chat-input-text"
                   placeholder="Type a message or response..."
