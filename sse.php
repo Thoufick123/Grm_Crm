@@ -90,6 +90,8 @@ $lastCallsMtime = file_exists($callsFile) ? (int)filemtime($callsFile) : 0;
 // Track emitted message IDs during this connection to prevent duplicates
 $emittedMsgUids = [];
 $emittedAsgnUids = [];
+$emittedStatusKeys = [];
+$statusQueueFile = __DIR__ . '/live_status_updates.json';
 
 while (true) {
     // Break immediately if browser closed tab or aborted connection
@@ -109,6 +111,7 @@ while (true) {
     clearstatcache(true, $callsFile);
     clearstatcache(true, $cUpdatesFile);
     clearstatcache(true, $accUpdatesFile);
+    clearstatcache(true, $statusQueueFile);
 
     // --- CHECK 1: New Inbound Messages from live_messages_queue.json ---
     if (file_exists($messagesFile)) {
@@ -362,25 +365,32 @@ while (true) {
     }
 
     // --- CHECK 6: Message Status / Read Receipt Updates ---
-    $statusQueueFile = __DIR__ . '/live_status_updates.json';
     if (file_exists($statusQueueFile)) {
         $sq = json_decode(@file_get_contents($statusQueueFile), true) ?: [];
+        $maxStatusEpoch = $since;
         foreach ($sq as $su) {
             $suEpoch = (int)($su['timestamp_epoch'] ?? 0);
-            if ($suEpoch > $since) {
+            $suUid = (string)($su['message_uid'] ?? '');
+            $suWaId = (string)($su['whatsapp_msg_id'] ?? '');
+            $suStatus = (string)($su['status'] ?? 'SENT');
+            $suKey = $suUid . '|' . $suWaId . '|' . $suStatus . '|' . $suEpoch;
+            if ($suEpoch >= ($since - 1) && !isset($emittedStatusKeys[$suKey])) {
+                $emittedStatusKeys[$suKey] = true;
                 echo "id: {$suEpoch}\n";
                 echo "event: message_status_update\n";
                 echo "data: " . json_encode([
                     'type' => 'message_status_update',
                     'data' => [
-                        'message_uid' => $su['message_uid'] ?? '',
+                        'message_uid' => $suUid,
+                        'whatsapp_msg_id' => $suWaId,
                         'account_id' => $su['account_id'] ?? 'account_1',
-                        'status' => $su['status'] ?? 'SENT'
+                        'status' => $suStatus
                     ]
                 ], JSON_UNESCAPED_UNICODE) . "\n\n";
-                if ($suEpoch > $since) $since = $suEpoch;
+                if ($suEpoch > $maxStatusEpoch) $maxStatusEpoch = $suEpoch;
             }
         }
+        if ($maxStatusEpoch > $since) $since = $maxStatusEpoch;
     }
 
     // --- EMIT REAL-TIME SSE EVENT WHEN NEW DATA ARRIVES ---

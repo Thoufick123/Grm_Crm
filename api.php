@@ -8527,7 +8527,7 @@ if ($action === 'assign_query' && $_SERVER['REQUEST_METHOD'] === 'POST') {
             if ($assignedTo !== 'UNASSIGNED') {
                 $pdo->prepare("
                     UPDATE `users` 
-                    SET `active_queries` = (SELECT COUNT(*) FROM `queries` WHERE `assigned_to` = ? AND `status` NOT IN ('RESOLVED', 'CLOSED', 'DND'))
+                    SET `active_queries` = (SELECT COUNT(DISTINCT `customer_id`) FROM `queries` WHERE `assigned_to` = ? AND `status` NOT IN ('RESOLVED', 'CLOSED', 'DND'))
                     WHERE `id` = ?
                 ")->execute([$assignedTo, $assignedTo]);
             }
@@ -9228,7 +9228,7 @@ if ($action === 'execute_bulk_assign' && $_SERVER['REQUEST_METHOD'] === 'POST') 
             // Update staff user active query counter
             $pdo->prepare("
                 UPDATE `users` 
-                SET `active_queries` = (SELECT COUNT(*) FROM `queries` WHERE `assigned_to` = ? AND `status` NOT IN ('RESOLVED', 'CLOSED', 'DND'))
+                SET `active_queries` = (SELECT COUNT(DISTINCT `customer_id`) FROM `queries` WHERE `assigned_to` = ? AND `status` NOT IN ('RESOLVED', 'CLOSED', 'DND'))
                 WHERE `id` = ? OR `username` = ?
             ")->execute([$staffId, $staffId, $staffId]);
 
@@ -9514,13 +9514,13 @@ if ($action === 'edit_bulk_assignment') {
         try {
             $pdo->prepare("
                 UPDATE `users` 
-                SET `active_queries` = (SELECT COUNT(*) FROM `queries` WHERE `assigned_to` = ? AND `status` NOT IN ('RESOLVED', 'CLOSED', 'DND'))
+                SET `active_queries` = (SELECT COUNT(DISTINCT `customer_id`) FROM `queries` WHERE `assigned_to` = ? AND `status` NOT IN ('RESOLVED', 'CLOSED', 'DND'))
                 WHERE `id` = ? OR `username` = ?
             ")->execute([$oldStaffId, $oldStaffId, $oldStaffId]);
 
             $pdo->prepare("
                 UPDATE `users` 
-                SET `active_queries` = (SELECT COUNT(*) FROM `queries` WHERE `assigned_to` = ? AND `status` NOT IN ('RESOLVED', 'CLOSED', 'DND'))
+                SET `active_queries` = (SELECT COUNT(DISTINCT `customer_id`) FROM `queries` WHERE `assigned_to` = ? AND `status` NOT IN ('RESOLVED', 'CLOSED', 'DND'))
                 WHERE `id` = ? OR `username` = ?
             ")->execute([$newStaffId, $newStaffId, $newStaffId]);
         } catch (Exception $eUsr) {}
@@ -9604,7 +9604,7 @@ if ($action === 'delete_bulk_assignment') {
         try {
             $pdo->prepare("
                 UPDATE `users` 
-                SET `active_queries` = (SELECT COUNT(*) FROM `queries` WHERE `assigned_to` = ? AND `status` NOT IN ('RESOLVED', 'CLOSED', 'DND'))
+                SET `active_queries` = (SELECT COUNT(DISTINCT `customer_id`) FROM `queries` WHERE `assigned_to` = ? AND `status` NOT IN ('RESOLVED', 'CLOSED', 'DND'))
                 WHERE `id` = ? OR `username` = ?
             ")->execute([$staffId, $staffId, $staffId]);
         } catch (Exception $eUsr) {}

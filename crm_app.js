@@ -3628,26 +3628,37 @@ function initSSEStream() {
         const parsed = JSON.parse(event.data);
         const d = parsed?.data || parsed;
         const msgUid = d?.message_uid;
+        const waMsgId = d?.whatsapp_msg_id;
         const accId = d?.account_id;
         const rawStatus = d?.status;
-        if (!msgUid || !rawStatus) return;
+        if ((!msgUid && !waMsgId) || !rawStatus) return;
 
         const st = String(rawStatus).toUpperCase();
+        const matchIds = [msgUid, waMsgId].filter(Boolean).map(String);
+        let stateUpdated = false;
         if (typeof CRM_STATE !== 'undefined' && CRM_STATE && CRM_STATE.conversations) {
           Object.values(CRM_STATE.conversations).forEach(list => {
             if (!Array.isArray(list)) return;
             list.forEach(m => {
-              if (m && (m.message_uid === msgUid || m.whatsapp_msg_id === msgUid)) {
-                if (!accId || !m.account_id || m.account_id === accId) {
+              if (!m) return;
+              const isMatch = matchIds.includes(String(m.message_uid || '')) || matchIds.includes(String(m.whatsapp_msg_id || ''));
+              if (isMatch && (!accId || !m.account_id || m.account_id === accId)) {
+                if (m.status !== st) {
                   m.status = st;
+                  stateUpdated = true;
                 }
               }
             });
           });
         }
+        if (stateUpdated && typeof saveCRMState === 'function') saveCRMState();
 
-        const safeId = (typeof CSS !== 'undefined' && CSS.escape) ? CSS.escape(msgUid) : msgUid;
-        const wrapper = document.querySelector(`[data-wa-msg-id="${safeId}"]`);
+        let wrapper = null;
+        for (const idCandidate of matchIds) {
+          const safeId = (typeof CSS !== 'undefined' && CSS.escape) ? CSS.escape(idCandidate) : idCandidate;
+          wrapper = document.querySelector(`[data-wa-msg-id="${safeId}"]`);
+          if (wrapper) break;
+        }
         if (wrapper) {
           const domAcc = wrapper.getAttribute('data-wa-account-id');
           if (!accId || !domAcc || domAcc === accId) {
@@ -17175,7 +17186,13 @@ function handleConfirmAssignment(event) {
       logAudit('STAFF_ASSIGNMENT', 'STAFF_ASSIGN', `Assigned query ${query.id} to ${staff.name} by Admin. Note: ${note || 'None'}`);
     }
 
-    staff.activeQueries += 1;
+    if (oldStaff !== staffId) {
+      if (oldStaff && oldStaff !== 'UNASSIGNED') {
+        const prevStaff = (CRM_STATE.staffList || []).find(s => s && (s.id === oldStaff || s.name === oldStaff));
+        if (prevStaff && prevStaff.activeQueries > 0) prevStaff.activeQueries -= 1;
+      }
+      staff.activeQueries = (staff.activeQueries || 0) + 1;
+    }
 
     // Asynchronously sync query assignment to MySQL Database
     fetch('api.php?action=assign_query', {
