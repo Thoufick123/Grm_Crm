@@ -13321,14 +13321,6 @@ function renderCustomer360Panel() {
             <textarea id="query-status-notes-input" rows="2" ${(canEditEnqPerm && isQueryEditing) ? '' : 'disabled'} placeholder="Add customer remarks, discussion summary, reason for status change, or callback promise..." class="w-full ${(canEditEnqPerm && isQueryEditing) ? 'bg-amber-50/40 border-amber-300 text-slate-900 focus:bg-white focus:ring-1 focus:ring-brand-wa font-medium' : 'bg-slate-100/90 border-slate-200 text-slate-700 cursor-not-allowed select-none font-medium'} border rounded-xl p-2 text-xs transition">${query.statusNotes || ''}</textarea>
           </div>
 
-          <!-- Query Meta Priority Details (Query ID and Schedule Action removed) -->
-          <div class="bg-slate-50 p-3 rounded-xl border border-slate-200 text-xs">
-            <div class="flex justify-between items-center">
-              <span class="text-slate-500 font-medium">${t('common.priority', 'Priority:')}</span>
-              <span class="font-bold ${query.priority === 'URGENT' ? 'text-rose-600 bg-rose-50 px-2 py-0.5 rounded border border-rose-200' : 'text-amber-700'}">${query.priority}</span>
-            </div>
-          </div>
-
           <!-- DYNAMIC PAYMENT PENDING MODULE (Appears when Pending / Follow-up is selected) -->
           ${(() => {
         const isPaySaved = Boolean(
