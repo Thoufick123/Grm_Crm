@@ -7416,40 +7416,6 @@
       </section>
 
     </main>
-
-    <!-- ========================================================================= -->
-    <!-- MOBILE BOTTOM APP BAR (Visible only on Mobile & Tablet screens < lg)      -->
-    <!-- Provides 1-tap thumb navigation for native app experience                  -->
-    <!-- ========================================================================= -->
-    <nav id="mobile-bottom-app-bar"
-      class="flex lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 items-center justify-around py-1.5 px-2 shadow-2xl">
-      <button type="button" onclick="switchView('dashboard')" id="mobile-nav-dashboard"
-        class="flex flex-col items-center justify-center py-1 px-3 rounded-xl transition text-emerald-600 font-bold text-[10px] cursor-pointer">
-        <span class="material-symbols-outlined text-[22px]">space_dashboard</span>
-        <span>Dashboard</span>
-      </button>
-      <button type="button" onclick="mobileBackToConversations(); switchView('inbox')" id="mobile-nav-inbox"
-        class="flex flex-col items-center justify-center py-1 px-3 rounded-xl transition text-slate-500 hover:text-emerald-600 text-[10px] cursor-pointer relative">
-        <span class="material-symbols-outlined text-[22px]">chat</span>
-        <span id="mobile-badge-unread" class="hidden absolute top-0.5 right-2 w-2 h-2 rounded-full bg-emerald-500 ring-2 ring-white"></span>
-        <span>Inbox</span>
-      </button>
-      <button type="button" onclick="switchView('followups')" id="mobile-nav-followups"
-        class="flex flex-col items-center justify-center py-1 px-3 rounded-xl transition text-slate-500 hover:text-emerald-600 text-[10px] cursor-pointer">
-        <span class="material-symbols-outlined text-[22px]">schedule</span>
-        <span>Follow-up</span>
-      </button>
-      <button type="button" onclick="switchView('orders')" id="mobile-nav-orders"
-        class="flex flex-col items-center justify-center py-1 px-3 rounded-xl transition text-slate-500 hover:text-emerald-600 text-[10px] cursor-pointer">
-        <span class="material-symbols-outlined text-[22px]">shopping_bag</span>
-        <span>Orders</span>
-      </button>
-      <button type="button" onclick="toggleSidebar()" id="mobile-nav-menu"
-        class="flex flex-col items-center justify-center py-1 px-3 rounded-xl transition text-slate-500 hover:text-emerald-600 text-[10px] cursor-pointer">
-        <span class="material-symbols-outlined text-[22px]">menu</span>
-        <span>Menu</span>
-      </button>
-    </nav>
   </div>
 
 
