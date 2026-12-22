@@ -23391,6 +23391,10 @@ function updateStockQtyToggleUI() {
       ? 'px-3.5 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold rounded-xl transition flex items-center gap-1.5 border border-emerald-300 shadow-sm cursor-pointer'
       : 'px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl transition flex items-center gap-1.5 border border-slate-300 shadow-sm cursor-pointer';
   }
+  const stockWrapper = document.getElementById('prod-form-stock-wrapper');
+  if (stockWrapper) {
+    stockWrapper.style.display = enabled ? '' : 'none';
+  }
 }
 
 function toggleStockQtyManagement() {
@@ -23769,11 +23773,13 @@ function renderCatalogGridFromList(list) {
                       <span class="material-symbols-outlined text-[13px]">payments</span> Price
                     </button>
                   `);
-          actionBtns.push(`
+          if (isStockQtyEnabled()) {
+            actionBtns.push(`
                     <button onclick="openQuickStockModal('${p.id}')" class="px-1 py-1.5 bg-white hover:bg-blue-50 text-blue-800 border border-blue-200 rounded-xl font-semibold text-[11px] flex items-center justify-center gap-0.5 transition cursor-pointer" title="Quick restock &amp; reason notes">
                       <span class="material-symbols-outlined text-[13px]">warehouse</span> Stock
                     </button>
                   `);
+          }
           actionBtns.push(`
                     <button onclick="openEditProductModal('${p.id || p.sku}')" class="px-1 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 rounded-xl font-bold text-[11px] flex items-center justify-center gap-0.5 transition cursor-pointer" title="Overall Edit: Full Product Master">
                       <span class="material-symbols-outlined text-[13px] text-amber-700">edit_note</span> Edit
@@ -23964,12 +23970,14 @@ function openProductVariantsModal(groupKey) {
               ${vMrp > vPrice ? `<div class="text-[10px] text-slate-400 line-through">₹${vMrp} <span class="text-emerald-700 font-bold text-[9px]">${discount}% OFF</span></div>` : ''}
             </div>
 
+            ${isStockQtyEnabled() ? `
             <div class="text-right border-l border-slate-200 pl-3">
               <p class="text-[9px] text-slate-500 uppercase font-bold">Physical Stock</p>
               <p class="font-mono font-extrabold text-xs ${vAvail > 0 ? 'text-emerald-800' : 'text-rose-600'}">
                 ${vPhys} <span class="text-[10px] font-normal text-slate-400">(${vAvail} sellable)</span>
               </p>
             </div>
+            ` : ''}
 
             <!-- Actions for this specific variant -->
             <div class="flex items-center gap-1.5 border-l border-slate-200 pl-3 flex-wrap justify-end">
@@ -23978,10 +23986,12 @@ function openProductVariantsModal(groupKey) {
                 <span>WA</span>
               </button>
               ${canCatEdit ? `
+                ${isStockQtyEnabled() ? `
                 <button onclick="openQuickStockModal('${v.id || v.sku}')" class="px-2 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-lg transition shadow-xs flex items-center gap-1 text-[11px] font-semibold cursor-pointer" title="Quick restock this specific variant">
                   <span class="material-symbols-outlined text-[14px]">warehouse</span>
                   <span>Stock</span>
                 </button>
+                ` : ''}
                 <button onclick="openEditProductModal('${v.id || v.sku}')" class="px-2 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 rounded-lg transition shadow-xs flex items-center gap-1 text-[11px] font-bold cursor-pointer" title="Edit full details of this variant">
                   <span class="material-symbols-outlined text-[14px] text-amber-700">edit_note</span>
                   <span>Edit</span>
@@ -24219,7 +24229,7 @@ function renderCatalogTableFromList(list) {
               <button onclick="openDirectShareModal('${p.id}', false)" class="p-1.5 bg-brand-wa hover:bg-brand-waDark text-white rounded-lg transition shadow-xs flex items-center justify-center cursor-pointer" title="Send direct to any WhatsApp phone number">
                 <span class="material-symbols-outlined text-[15px]">send</span>
               </button>
-              ${canCatEdit ? `
+              ${canCatEdit && isStockQtyEnabled() ? `
                 <button onclick="openQuickStockModal('${p.id}')" class="p-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-lg transition shadow-xs flex items-center justify-center cursor-pointer" title="Quick restock &amp; reason notes">
                   <span class="material-symbols-outlined text-[15px]">warehouse</span>
                 </button>
@@ -26741,8 +26751,9 @@ function openAddProductModal() {
   if (document.getElementById('prod-form-fabric')) document.getElementById('prod-form-fabric').value = '';
   document.getElementById('prod-form-price').value = '';
   document.getElementById('prod-form-mrp').value = '';
-  document.getElementById('prod-form-physical').value = '';
+  document.getElementById('prod-form-physical').value = isStockQtyEnabled() ? '' : '1';
   document.getElementById('prod-form-reserved').value = '0';
+  updateStockQtyToggleUI();
 
   if (document.getElementById('matrix-bulk-price')) document.getElementById('matrix-bulk-price').value = '';
   if (document.getElementById('matrix-bulk-mrp')) document.getElementById('matrix-bulk-mrp').value = '';
@@ -26810,6 +26821,7 @@ function openEditProductModal(productId) {
 
   const icon = document.getElementById('modal-product-icon');
   if (icon) icon.innerText = 'edit_note';
+  if (typeof updateStockQtyToggleUI === 'function') updateStockQtyToggleUI();
 
   const formIdEl = document.getElementById('prod-form-id');
   if (formIdEl) formIdEl.value = (p.id !== undefined && p.id !== null) ? p.id : (p.sku || '');
