@@ -8395,7 +8395,7 @@ function mobileOpenCustomerProfile() {
     rightPanel.classList.add('flex');
     rightPanel.style.position = 'fixed';
     rightPanel.style.inset = '0';
-    rightPanel.style.zIndex = '70';
+    rightPanel.style.zIndex = '65';
     rightPanel.style.width = '100%';
     rightPanel.style.maxWidth = '100vw';
     rightPanel.style.backgroundColor = '#ffffff';
@@ -8994,9 +8994,9 @@ function handleResponsiveLayout() {
   }
 
   if (!USER_MANUAL_PANEL_TOGGLE) {
-    if (vpw < 960 && IS_RIGHT_PANEL_OPEN) {
+    if (vpw < 1280 && IS_RIGHT_PANEL_OPEN) {
       toggleRightPanel(false, false);
-    } else if (vpw >= 960 && !IS_RIGHT_PANEL_OPEN) {
+    } else if (vpw >= 1280 && !IS_RIGHT_PANEL_OPEN) {
       toggleRightPanel(true, false);
     }
   }
@@ -17678,22 +17678,6 @@ function renderModalProductList(query) {
             </div>
 
             <div class="flex items-center gap-1.5 flex-wrap justify-end">
-              <!-- Preview Toggle Button -->
-              <button type="button" onclick="openCatalogFormatPreview('single_product', '${p.id}')" class="p-1.5 bg-slate-100 hover:bg-emerald-100 hover:text-emerald-800 text-slate-600 rounded-lg transition text-xs font-semibold cursor-pointer" title="Live Preview & Edit WhatsApp card before sending">
-                <span class="material-symbols-outlined text-[15px]">visibility</span>
-              </button>
-
-              <!-- Copy Share Text Button -->
-              <button type="button" onclick="copyModalProductShareText('${p.id}')" class="p-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg transition text-xs font-semibold cursor-pointer" title="Copy formatted WhatsApp product card to clipboard">
-                <span class="material-symbols-outlined text-[15px]">content_copy</span>
-              </button>
-
-              <!-- Direct WA / Broadcast Modal Button -->
-              <button type="button" onclick="openDirectShareModal('${p.id}'); closeModal('modal-product-search');" class="px-2.5 py-1.5 bg-white hover:bg-emerald-50 text-emerald-800 border border-emerald-300 rounded-lg text-xs font-bold transition flex items-center gap-1 shadow-2xs cursor-pointer" title="Direct WA: send to any contact or edit custom caption">
-                <span class="material-symbols-outlined text-[14px]">tune</span>
-                <span class="hidden md:inline">Options</span>
-              </button>
-
               <!-- 1-Click Share to Customer Button -->
               <button type="button" onclick="shareProductCardToChat('${p.id}')" class="px-3.5 py-1.5 bg-brand-wa hover:bg-brand-waDark text-white rounded-lg text-xs font-bold transition shadow-sm flex items-center gap-1.5 cursor-pointer" title="Send only this product card to active customer">
                 <span class="material-symbols-outlined text-[14px]">send</span>
@@ -23734,7 +23718,7 @@ function renderCatalogGridFromList(list) {
                   </button>
 
                   ${actionBtns.length > 0 ? `
-                    <div class="grid gap-1.5" style="grid-template-columns: repeat(${actionBtns.length}, minmax(0, 1fr));">
+                    <div class="catalog-card-actions-grid" data-btn-count="${actionBtns.length}">
                       ${actionBtns.join('')}
                     </div>
                   ` : ''}
