@@ -8539,6 +8539,30 @@ if ($action === 'assign_query' && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 VALUES (?, 'QUERY_STATUS_UPDATED', 'QUERIES', ?, ?)
             ")->execute([$user, $details, date("h:i A")]);
 
+            // Real-Time Push: Append single-chat assignment / reassignment to live_assignments_queue.json for silent SSE broadcast
+            try {
+                $assignsQueueFile = __DIR__ . '/live_assignments_queue.json';
+                $existingAsgns = [];
+                if (file_exists($assignsQueueFile)) {
+                    $existingAsgns = json_decode(@file_get_contents($assignsQueueFile), true) ?: [];
+                }
+                $nowEpoch = time();
+                $asgnEvent = [
+                    'id' => 'asgn_' . uniqid(),
+                    'query_id' => $queryId,
+                    'customer_id' => $cid,
+                    'customer_name' => $cData['name'] ?? ($customerName ?: 'Customer'),
+                    'customer_phone' => $cData['phone'] ?? ($cData['whatsapp'] ?? ($phone ?: '')),
+                    'account_id' => $q['account_id'] ?? ($q['accountId'] ?? 'account_1'),
+                    'assigned_to' => $assignedTo,
+                    'status' => $status,
+                    'timestamp_epoch' => $nowEpoch,
+                    'created_at' => date('Y-m-d H:i:s')
+                ];
+                $mergedQueue = array_slice(array_merge([$asgnEvent], $existingAsgns), 0, 100);
+                atomicWriteJson($assignsQueueFile, $mergedQueue);
+            } catch (Exception $eAsgnPush) {}
+
             echo json_encode(["status" => "success", "message" => "Query status and DND records successfully updated in MySQL", "notes" => $notes]);
             exit;
         } catch (Exception $e) {

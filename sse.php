@@ -81,6 +81,7 @@ flush();
 
 $startTime = time();
 $lastPingTime = time();
+$lastDbCheckTime = 0; // Run DB delta check immediately once, then every 3s
 $maxExecutionSeconds = isset($maxExecutionSeconds) ? (int)$maxExecutionSeconds : 18; // Recycled every 18s to quickly release PHP workers on shared hosting
 
 $lastQueueMtime = file_exists($messagesFile) ? (int)filemtime($messagesFile) : 0;
@@ -102,6 +103,12 @@ while (true) {
     $assignments = [];
     $incomingCalls = [];
     $updatedCustomers = [];
+
+    clearstatcache(true, $messagesFile);
+    clearstatcache(true, $assignsFile);
+    clearstatcache(true, $callsFile);
+    clearstatcache(true, $cUpdatesFile);
+    clearstatcache(true, $accUpdatesFile);
 
     // --- CHECK 1: New Inbound Messages from live_messages_queue.json ---
     if (file_exists($messagesFile)) {
@@ -137,17 +144,21 @@ while (true) {
                 foreach ($asgnQueue as $asgnItem) {
                     $itemEpoch = (int)($asgnItem['timestamp_epoch'] ?? 0);
                     $asgnUid = (string)($asgnItem['id'] ?? ($asgnItem['query_id'] ?? ''));
-                    if ($itemEpoch > $since && !isset($emittedAsgnUids[$asgnUid])) {
+                    if ($itemEpoch >= ($since - 1) && !isset($emittedAsgnUids[$asgnUid])) {
                         $assignments[] = $asgnItem;
                         $emittedAsgnUids[$asgnUid] = true;
+                        if ($itemEpoch > $maxEpoch) {
+                            $maxEpoch = $itemEpoch;
+                        }
                     }
                 }
             }
         }
     }
 
-    // --- CHECK 2: Database Messages & Lead Assignments ---
-    if ($pdo) {
+    // --- CHECK 2: Database Messages & Lead Assignments (throttled to every 3s; file queues remain 200ms instant) ---
+    if ($pdo && ($currentTime - $lastDbCheckTime) >= 3) {
+        $lastDbCheckTime = $currentTime;
         try {
             // Delta query for new messages
             $mStmt = $pdo->prepare("
@@ -402,6 +413,6 @@ while (true) {
         break;
     }
 
-    // Sleep for 1.25s (sub-second push latency with 75% lower DB/CPU overhead)
-    usleep(1250000);
+    // Sleep for 200ms for near-instant (~0s) SSE push latency
+    usleep(200000);
 }
