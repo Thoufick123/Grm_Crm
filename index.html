@@ -2106,7 +2106,7 @@
                   class="w-full pl-9 pr-3 py-1.5 text-xs bg-white rounded-lg border border-slate-300 focus:outline-none focus:ring-1 focus:ring-brand-wa shadow-sm placeholder:text-slate-400 font-medium">
               </div>
 
-              <!-- Filter Pills: All, New Leads, Follow-up -->
+              <!-- Filter Pills: All, New Leads, Follow-up, Payment Pending -->
               <div class="flex items-center gap-1.5 overflow-x-auto pb-0.5 text-xs min-w-0 custom-chat-scroll">
                 <button type="button" onclick="setInboxFilter('all')" id="filter-all"
                   class="px-2.5 py-1 rounded-lg font-semibold bg-brand-wa text-white text-[11px] shrink-0 shadow-sm cursor-pointer transition">
@@ -2114,11 +2114,15 @@
                 </button>
                 <button type="button" onclick="setInboxFilter('new_leads')" id="filter-new-leads"
                   class="px-2.5 py-1 rounded-lg font-semibold bg-white text-slate-600 hover:bg-slate-200 border border-slate-200 text-[11px] shrink-0 cursor-pointer transition">
-                  <span>New Leads</span> (<span id="count-new-leads" >0</span>)
+                  <span>New Leads</span> (<span id="count-new-leads">0</span>)
                 </button>
                 <button type="button" onclick="setInboxFilter('followup')" id="filter-followup"
                   class="px-2.5 py-1 rounded-lg font-semibold bg-white text-slate-600 hover:bg-slate-200 border border-slate-200 text-[11px] shrink-0 cursor-pointer transition">
                   <span>Follow-up</span> (<span id="count-followup">0</span>)
+                </button>
+                <button type="button" onclick="setInboxFilter('payment_pending')" id="filter-payment-pending"
+                  class="px-2.5 py-1 rounded-lg font-semibold bg-white text-slate-600 hover:bg-slate-200 border border-slate-200 text-[11px] shrink-0 cursor-pointer transition">
+                  <span>Payment Pending</span> (<span id="count-payment-pending">0</span>)
                 </button>
               </div>
             </div>

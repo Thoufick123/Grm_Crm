@@ -7624,7 +7624,7 @@ function applyRoleBasedAccessControl(user) {
 // =========================================================================
 function setInboxFilter(filter) {
   INBOX_FILTER = filter;
-  ['all', 'new_leads', 'followup', 'unassigned', 'my', 'urgent'].forEach(f => {
+  ['all', 'new_leads', 'followup', 'payment_pending', 'unassigned', 'my', 'urgent'].forEach(f => {
     const btn = document.getElementById(`filter-${f.replace('_', '-')}`) || document.getElementById(`filter-${f}`);
     // btn handled above
     if (btn) {
@@ -8220,16 +8220,15 @@ function renderInboxConversationList() {
     return s === 'FOLLOW_UP' || s === 'PENDING' || followupCustIds.has(String(c.customerId));
   };
 
-  const isNewLeadCard = c => {
+  const isPaymentPendingCard = c => {
     const s = String(c.status || '').toUpperCase();
-    if (isFollowupCard(c)) return false;
-    if (s === 'NEW' || s === 'OPEN' || s === 'ASSIGNED') return true;
-    const isUnassigned = !c.assignedTo || c.assignedTo === 'UNASSIGNED' || c.assignedTo === 'unassigned';
-    if (isUnassigned && s !== 'RESOLVED' && s !== 'CLOSED' && s !== 'CONVERTED') return true;
-    return false;
+    return s === 'PAYMENT_PENDING' || c.isPaymentPending === true || c.is_payment_pending === 1 ||
+      (c.customer && (c.customer.isPaymentPending === true || c.customer.is_payment_pending === 1));
   };
 
-  // Dynamically update counter pills in Inbox header: All, New Leads, Follow-up
+  const isNewLeadCard = c => (c.replyStatus || 'never_replied') === 'never_replied';
+
+  // Dynamically update counter pills in Inbox header: All, New Leads (Never Replied), Follow-up, Payment Pending
   const countAllEl = document.getElementById('count-all');
   if (countAllEl) countAllEl.innerText = customerCards.length;
 
@@ -8239,11 +8238,16 @@ function renderInboxConversationList() {
   const countFollowupEl = document.getElementById('count-followup');
   if (countFollowupEl) countFollowupEl.innerText = customerCards.filter(isFollowupCard).length;
 
+  const countPaymentPendingEl = document.getElementById('count-payment-pending');
+  if (countPaymentPendingEl) countPaymentPendingEl.innerText = customerCards.filter(isPaymentPendingCard).length;
+
   // Filter based on active filter tab
   if (INBOX_FILTER === 'new_leads') {
     customerCards = customerCards.filter(isNewLeadCard);
   } else if (INBOX_FILTER === 'followup') {
     customerCards = customerCards.filter(isFollowupCard);
+  } else if (INBOX_FILTER === 'payment_pending') {
+    customerCards = customerCards.filter(isPaymentPendingCard);
   } else if (INBOX_FILTER === 'unassigned') {
     if (!isStaffWorkstation) {
       customerCards = customerCards.filter(c => !c.assignedTo || c.assignedTo === 'UNASSIGNED');
@@ -8275,10 +8279,16 @@ function renderInboxConversationList() {
       const staffName = currentUser ? (currentUser.name || 'your workstation') : 'your workstation';
       if (INBOX_FILTER === 'new_leads') emptyMsg = `No new leads currently assigned to ${staffName}.`;
       else if (INBOX_FILTER === 'followup') emptyMsg = `No follow-ups currently scheduled for ${staffName}.`;
+      else if (INBOX_FILTER === 'never_replied') emptyMsg = `No un-replied chats assigned to ${staffName}.`;
+      else if (INBOX_FILTER === 'awaiting_reply') emptyMsg = `No chats awaiting reply for ${staffName}.`;
+      else if (INBOX_FILTER === 'replied') emptyMsg = `No replied chats for ${staffName} yet.`;
       else emptyMsg = `No customer chats assigned to ${staffName} yet. Super Admin will assign leads to your workstation.`;
     } else {
       if (INBOX_FILTER === 'new_leads') emptyMsg = `No new leads currently in queue on ${lineName}`;
       else if (INBOX_FILTER === 'followup') emptyMsg = `No follow-up conversations scheduled on ${lineName}`;
+      else if (INBOX_FILTER === 'never_replied') emptyMsg = `No never-replied conversations on ${lineName}`;
+      else if (INBOX_FILTER === 'awaiting_reply') emptyMsg = `No conversations awaiting reply on ${lineName}`;
+      else if (INBOX_FILTER === 'replied') emptyMsg = `No replied conversations on ${lineName}`;
       else if (INBOX_FILTER === 'unassigned') emptyMsg = `No unassigned conversations on ${lineName}`;
     }
     container.innerHTML = `
@@ -8394,7 +8404,7 @@ function renderInboxConversationList() {
             <div class="flex items-center gap-1.5 flex-wrap">
               ${statusBadge}
               ${(item.replyStatus || 'never_replied') === 'never_replied'
-                ? `<span class="bg-amber-50 text-amber-800 border border-amber-300 text-[9px] font-bold px-1.5 py-0.5 rounded">Never Replied</span>`
+                ? `<span class="bg-amber-50 text-amber-800 border border-amber-300 text-[9px] font-bold px-1.5 py-0.5 rounded">New Leads</span>`
                 : (item.replyStatus === 'awaiting_reply'
                   ? `<span class="bg-rose-50 text-rose-700 border border-rose-300 text-[9px] font-bold px-1.5 py-0.5 rounded">Awaiting Reply</span>`
                   : `<span class="bg-emerald-50 text-emerald-700 border border-emerald-300 text-[9px] font-bold px-1.5 py-0.5 rounded">✓ Replied</span>`)}
