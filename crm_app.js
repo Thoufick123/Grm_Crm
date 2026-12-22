@@ -11628,6 +11628,13 @@ function handleSaveQueryStatus(queryId) {
     };
   }
 
+  if (newStatus === 'CONVERTED' && (!query || query.status !== 'CONVERTED')) {
+    if (typeof openQuickConvertOrderModal === 'function') {
+      openQuickConvertOrderModal(queryId, notes, paymentData, callbackSchedule);
+      return;
+    }
+  }
+
   updateCustomerQueryStatus(queryId, newStatus, notes, paymentData, callbackSchedule);
   QUERY_EDIT_MODES.delete(queryId);
   renderCustomer360Panel();
@@ -11644,6 +11651,375 @@ function handleSaveQueryStatus(queryId) {
     }
   }, 60);
 }
+
+// --- QUICK CONVERT TO SALE POPUP (Dynamic Items, Attributes + Qty & Overall Price — No Stock / No localStorage) ---
+let _QCO_STATE = { queryId: null, notes: '', paymentData: null, callbackSchedule: null, items: [] };
+
+function openQuickConvertOrderModal(queryId, notes = '', paymentData = null, callbackSchedule = null) {
+  const query = (CRM_STATE.queries || []).find(q => q && (q.id === queryId || q.customerId === queryId));
+  const customer = query
+    ? (CRM_STATE.customers || []).find(c => c.id === query.customerId)
+    : (CRM_STATE.customers || []).find(c => c.id === queryId);
+
+  _QCO_STATE = {
+    queryId,
+    notes,
+    paymentData,
+    callbackSchedule,
+    items: [
+      { name: '', attrs: [{ label: '', qty: 1 }] }
+    ]
+  };
+
+  let modal = document.getElementById('modal-quick-convert-order');
+  if (!modal) {
+    modal = document.createElement('div');
+    modal.id = 'modal-quick-convert-order';
+    modal.className = 'fixed inset-0 z-[9999] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4';
+    document.body.appendChild(modal);
+  }
+
+  const custName = customer ? (customer.name || 'Customer') : 'Customer';
+  const custPhone = customer ? (customer.whatsapp || customer.phone || '') : '';
+
+  modal.innerHTML = `
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden">
+      <!-- Header -->
+      <div class="px-4 py-3 bg-gradient-to-r from-emerald-700 to-teal-700 text-white flex items-center justify-between gap-2 shrink-0">
+        <div class="min-w-0">
+          <h3 class="text-sm font-extrabold flex items-center gap-1.5">
+            <span class="material-symbols-outlined text-[18px]">shopping_bag</span>
+            <span>Convert to Sale</span>
+          </h3>
+          <p class="text-[11px] text-emerald-100 truncate">${escapeHtml(custName)}${custPhone ? ' • ' + escapeHtml(custPhone) : ''}</p>
+        </div>
+        <button type="button" onclick="closeQuickConvertOrderModal()" class="p-1 rounded-lg hover:bg-white/15 transition cursor-pointer">
+          <span class="material-symbols-outlined text-[20px]">close</span>
+        </button>
+      </div>
+
+      <!-- Body -->
+      <div class="p-4 overflow-y-auto custom-scrollbar space-y-4 flex-1">
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
+            <label class="text-[11px] font-extrabold text-slate-700 uppercase tracking-wide">Items &amp; Attributes</label>
+            <span id="qco-total-qty-badge" class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">1 pc</span>
+          </div>
+          <button type="button" onclick="qcoAddItem()" class="px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-lg text-[11px] font-bold flex items-center gap-1 cursor-pointer">
+            <span class="material-symbols-outlined text-[14px]">add_circle</span>
+            <span>Add Item</span>
+          </button>
+        </div>
+
+        <div id="qco-dynamic-items" class="space-y-3"></div>
+
+        <!-- Payment & Overall Price -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-3 border-t border-slate-200">
+          <div>
+            <label class="block text-[10px] font-bold text-slate-600 uppercase mb-1">Payment Method</label>
+            <select id="qco-payment-method" class="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs font-bold text-slate-800">
+              <option value="ONLINE_UPI">UPI / Online Paid</option>
+              <option value="COD">Cash on Delivery (COD)</option>
+              <option value="BANK_TRANSFER">Bank Transfer</option>
+              <option value="CASH">Cash</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-[10px] font-bold text-slate-600 uppercase mb-1">Overall Price / Total (₹) *</label>
+            <input type="number" id="qco-total-amount" min="0" step="1" placeholder="Enter total amount" class="w-full px-3 py-2 bg-emerald-50/50 border border-emerald-400 rounded-xl text-sm font-extrabold font-mono text-emerald-900 focus:bg-white focus:outline-none">
+          </div>
+        </div>
+      </div>
+
+      <!-- Footer -->
+      <div class="px-4 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2 shrink-0">
+        <button type="button" onclick="closeQuickConvertOrderModal()" class="px-4 py-2 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded-xl text-xs font-bold cursor-pointer">Cancel</button>
+        <button type="button" onclick="submitQuickConvertOrder()" class="px-5 py-2 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white rounded-xl text-xs font-bold shadow-md flex items-center gap-1.5 cursor-pointer">
+          <span class="material-symbols-outlined text-[16px]">check_circle</span>
+          <span>Save &amp; Move to Orders</span>
+        </button>
+      </div>
+    </div>
+  `;
+  modal.classList.remove('hidden');
+  renderQcoDynamicItems();
+}
+window.openQuickConvertOrderModal = openQuickConvertOrderModal;
+
+function closeQuickConvertOrderModal() {
+  const modal = document.getElementById('modal-quick-convert-order');
+  if (modal) modal.classList.add('hidden');
+}
+window.closeQuickConvertOrderModal = closeQuickConvertOrderModal;
+
+function qcoAddItem() {
+  _QCO_STATE.items.push({ name: '', attrs: [{ label: '', qty: 1 }] });
+  renderQcoDynamicItems();
+}
+window.qcoAddItem = qcoAddItem;
+
+function qcoRemoveItem(itemIdx) {
+  if (_QCO_STATE.items.length <= 1) {
+    _QCO_STATE.items[0] = { name: '', attrs: [{ label: '', qty: 1 }] };
+  } else {
+    _QCO_STATE.items.splice(itemIdx, 1);
+  }
+  renderQcoDynamicItems();
+}
+window.qcoRemoveItem = qcoRemoveItem;
+
+function qcoUpdateItemName(itemIdx, val) {
+  if (_QCO_STATE.items[itemIdx]) _QCO_STATE.items[itemIdx].name = val;
+}
+window.qcoUpdateItemName = qcoUpdateItemName;
+
+function qcoAddAttr(itemIdx) {
+  if (!_QCO_STATE.items[itemIdx]) return;
+  _QCO_STATE.items[itemIdx].attrs.push({ label: '', qty: 1 });
+  renderQcoDynamicItems();
+}
+window.qcoAddAttr = qcoAddAttr;
+
+function qcoRemoveAttr(itemIdx, attrIdx) {
+  const it = _QCO_STATE.items[itemIdx];
+  if (!it) return;
+  if (it.attrs.length <= 1) {
+    it.attrs[0] = { label: '', qty: 1 };
+  } else {
+    it.attrs.splice(attrIdx, 1);
+  }
+  renderQcoDynamicItems();
+}
+window.qcoRemoveAttr = qcoRemoveAttr;
+
+function qcoUpdateAttr(itemIdx, attrIdx, field, val) {
+  const attr = _QCO_STATE.items[itemIdx]?.attrs?.[attrIdx];
+  if (!attr) return;
+  if (field === 'qty') {
+    attr.qty = Math.max(0, parseInt(val, 10) || 0);
+    qcoUpdateQtyBadge();
+  } else {
+    attr.label = val;
+  }
+}
+window.qcoUpdateAttr = qcoUpdateAttr;
+
+function qcoUpdateQtyBadge() {
+  let totalQty = 0;
+  _QCO_STATE.items.forEach(it => {
+    (it.attrs || []).forEach(a => { totalQty += Math.max(0, parseInt(a.qty, 10) || 0); });
+  });
+  const qtyBadge = document.getElementById('qco-total-qty-badge');
+  if (qtyBadge) qtyBadge.textContent = `${totalQty} ${totalQty === 1 ? 'pc' : 'pcs'}`;
+}
+
+function getQcoSavedPresetsFromOrders() {
+  const map = new Map();
+  (CRM_STATE.orders || []).forEach(ord => {
+    (ord.items || []).forEach(it => {
+      const name = String(it.name || '').trim();
+      const attr = String(it.size || it.attributes || '').trim();
+      if (!name) return;
+      const key = name.toLowerCase();
+      if (!map.has(key)) map.set(key, { name, attrs: new Set() });
+      if (attr && attr.toLowerCase() !== 'standard') map.get(key).attrs.add(attr);
+    });
+  });
+  return Array.from(map.values()).map(g => ({ name: g.name, attrs: Array.from(g.attrs) }));
+}
+
+function qcoPickSavedItem(itemName) {
+  const presets = getQcoSavedPresetsFromOrders();
+  const found = presets.find(p => p.name.toLowerCase() === String(itemName || '').toLowerCase());
+  const attrs = (found && found.attrs.length > 0)
+    ? found.attrs.map(a => ({ label: a, qty: 0 }))
+    : [{ label: '', qty: 1 }];
+  const emptyIdx = _QCO_STATE.items.findIndex(it => !String(it.name || '').trim() && (it.attrs || []).every(a => !String(a.label || '').trim()));
+  if (emptyIdx !== -1) {
+    _QCO_STATE.items[emptyIdx] = { name: itemName, attrs };
+  } else {
+    _QCO_STATE.items.push({ name: itemName, attrs });
+  }
+  renderQcoDynamicItems();
+}
+window.qcoPickSavedItem = qcoPickSavedItem;
+
+function qcoPickSavedAttr(itemIdx, attrLabel) {
+  const it = _QCO_STATE.items[itemIdx];
+  if (!it) return;
+  const emptyAttr = (it.attrs || []).find(a => !String(a.label || '').trim());
+  if (emptyAttr) {
+    emptyAttr.label = attrLabel;
+    if (!emptyAttr.qty) emptyAttr.qty = 1;
+  } else if (!(it.attrs || []).some(a => String(a.label || '').toLowerCase() === String(attrLabel || '').toLowerCase())) {
+    it.attrs.push({ label: attrLabel, qty: 1 });
+  }
+  renderQcoDynamicItems();
+}
+window.qcoPickSavedAttr = qcoPickSavedAttr;
+
+function renderQcoDynamicItems() {
+  const box = document.getElementById('qco-dynamic-items');
+  if (!box) return;
+  const presets = getQcoSavedPresetsFromOrders();
+  const savedBar = presets.length > 0 ? `
+    <div class="p-2.5 rounded-xl bg-emerald-50/60 border border-emerald-200/80 space-y-1.5">
+      <div class="text-[10px] font-bold text-emerald-800 uppercase tracking-wide">Saved Items (Click to use)</div>
+      <div class="flex flex-wrap gap-1.5">
+        ${presets.map(p => `
+          <button type="button" onclick="qcoPickSavedItem('${escapeHtml(p.name).replace(/'/g, "\\'")}')" class="px-2.5 py-1 rounded-lg bg-white hover:bg-emerald-100 text-emerald-900 border border-emerald-300 text-[11px] font-bold cursor-pointer inline-flex items-center gap-1 shadow-2xs">
+            <span>${escapeHtml(p.name)}</span>
+            ${p.attrs.length > 0 ? `<span class="text-[9px] font-medium text-emerald-600">(${escapeHtml(p.attrs.join(', '))})</span>` : ''}
+          </button>
+        `).join('')}
+      </div>
+    </div>
+  ` : '';
+
+  box.innerHTML = savedBar + _QCO_STATE.items.map((it, itemIdx) => {
+    const matchedPreset = presets.find(p => p.name.toLowerCase() === String(it.name || '').trim().toLowerCase());
+    const attrQuickPills = (matchedPreset && matchedPreset.attrs.length > 0) ? `
+      <div class="flex flex-wrap gap-1 pt-0.5">
+        ${matchedPreset.attrs.map(al => `
+          <button type="button" onclick="qcoPickSavedAttr(${itemIdx}, '${escapeHtml(al).replace(/'/g, "\\'")}')" class="px-2 py-0.5 rounded-md bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-[10px] font-bold cursor-pointer">+ ${escapeHtml(al)}</button>
+        `).join('')}
+      </div>
+    ` : '';
+    return `
+    <div class="p-3 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2.5">
+      <div class="flex items-center gap-2">
+        <input type="text" value="${escapeHtml(it.name)}" oninput="qcoUpdateItemName(${itemIdx}, this.value)" placeholder="Item Name (e.g. Feeding Maxi, Baby Frock...)" class="flex-1 px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-bold text-slate-900 focus:border-emerald-500 focus:outline-none">
+        <button type="button" onclick="qcoRemoveItem(${itemIdx})" class="p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg cursor-pointer" title="Remove item">
+          <span class="material-symbols-outlined text-[16px]">delete</span>
+        </button>
+      </div>
+      ${attrQuickPills}
+      <div class="space-y-1.5 pl-1">
+        ${(it.attrs || []).map((a, attrIdx) => `
+          <div class="flex items-center gap-2">
+            <input type="text" value="${escapeHtml(a.label)}" oninput="qcoUpdateAttr(${itemIdx}, ${attrIdx}, 'label', this.value)" placeholder="Attribute (e.g. M / Red, L, XL...)" class="flex-1 px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-medium text-slate-800 focus:border-indigo-400 focus:outline-none">
+            <div class="flex items-center gap-1 shrink-0">
+              <span class="text-[10px] font-bold text-slate-500 uppercase">Qty</span>
+              <input type="number" min="0" value="${a.qty}" oninput="qcoUpdateAttr(${itemIdx}, ${attrIdx}, 'qty', this.value)" class="w-16 px-2 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-extrabold text-center font-mono text-slate-900 focus:border-emerald-500 focus:outline-none">
+            </div>
+            <button type="button" onclick="qcoRemoveAttr(${itemIdx}, ${attrIdx})" class="p-1 text-slate-400 hover:text-rose-500 hover:bg-rose-50 rounded-lg cursor-pointer" title="Remove attribute">
+              <span class="material-symbols-outlined text-[15px]">close</span>
+            </button>
+          </div>
+        `).join('')}
+        <button type="button" onclick="qcoAddAttr(${itemIdx})" class="mt-1 inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white hover:bg-indigo-50 text-indigo-700 border border-dashed border-indigo-300 text-[10px] font-bold cursor-pointer">
+          <span class="material-symbols-outlined text-[13px]">add</span>
+          <span>Add Attribute</span>
+        </button>
+      </div>
+    </div>
+  `;
+  }).join('');
+  qcoUpdateQtyBadge();
+}
+window.renderQcoDynamicItems = renderQcoDynamicItems;
+
+function submitQuickConvertOrder() {
+  const { queryId, notes, paymentData, callbackSchedule, items } = _QCO_STATE;
+  const totalInput = document.getElementById('qco-total-amount');
+  const payMethod = document.getElementById('qco-payment-method')?.value || 'ONLINE_UPI';
+  const grandTotal = parseFloat(totalInput?.value) || 0;
+
+  const orderItems = [];
+  items.forEach(it => {
+    const itemName = String(it.name || '').trim();
+    (it.attrs || []).forEach(a => {
+      const attrLabel = String(a.label || '').trim();
+      const qty = Math.max(0, parseInt(a.qty, 10) || 0);
+      if ((itemName || attrLabel) && qty > 0) {
+        orderItems.push({
+          id: 'dyn_' + Date.now() + '_' + Math.floor(Math.random() * 10000),
+          productId: '',
+          sku: 'ORDER',
+          name: itemName || 'Order Item',
+          size: attrLabel || 'Standard',
+          color: '',
+          fabric: '',
+          image: '',
+          price: 0,
+          qty: qty,
+          quantity: qty
+        });
+      }
+    });
+  });
+
+  if (orderItems.length === 0 && grandTotal <= 0) {
+    alert('Please add an item/attribute with quantity or enter the overall price.');
+    return;
+  }
+
+  const query = (CRM_STATE.queries || []).find(q => q && (q.id === queryId || q.customerId === queryId));
+  const customer = query
+    ? (CRM_STATE.customers || []).find(c => c.id === query.customerId)
+    : (CRM_STATE.customers || []).find(c => c.id === queryId);
+
+  const staffVal = query?.assignedTo && query.assignedTo !== 'UNASSIGNED'
+    ? query.assignedTo
+    : ((typeof CURRENT_USER !== 'undefined' && CURRENT_USER?.id) ? CURRENT_USER.id : 'admin');
+  const staffObj = (CRM_STATE.staffList || []).find(s => String(s.id) === String(staffVal));
+  const staffName = staffObj ? staffObj.name : ((typeof CURRENT_USER !== 'undefined' && CURRENT_USER?.name) ? CURRENT_USER.name : 'Super Admin');
+
+  const newOrderId = (typeof generateNextWhatsAppOrderId === 'function')
+    ? generateNextWhatsAppOrderId()
+    : ('WO' + String((CRM_STATE.orders?.length || 0) + 1).padStart(5, '0'));
+
+  const newOrder = {
+    id: newOrderId,
+    queryId: query ? query.id : 'N/A',
+    customerId: customer ? customer.id : (queryId || 'cust_0'),
+    customerName: customer ? (customer.name || 'Customer') : 'Customer',
+    customerPhone: customer ? (customer.whatsapp || customer.phone || '') : '',
+    items: orderItems,
+    subtotal: grandTotal,
+    shippingCharge: 0,
+    shippingAmount: 0,
+    discountAmount: 0,
+    discount: 0,
+    grandTotal: grandTotal,
+    codAdvance: 0,
+    advancePayment: 0,
+    codBalanceDue: payMethod === 'COD' ? grandTotal : 0,
+    balanceAmount: payMethod === 'COD' ? grandTotal : 0,
+    paymentMethod: payMethod,
+    paymentStatus: payMethod === 'COD' ? 'COD_PENDING' : 'PAID',
+    orderStatus: 'PLACED',
+    shippingAddress: customer?.address || '',
+    createdAt: new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) + ' ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+    staffId: staffVal,
+    staffName: staffName,
+    createdBy: staffName
+  };
+
+  if (!Array.isArray(CRM_STATE.orders)) CRM_STATE.orders = [];
+  CRM_STATE.orders.unshift(newOrder);
+
+  if (typeof fetch === 'function') {
+    fetch('api.php?action=save_order', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(newOrder)
+    }).catch(() => {});
+  }
+
+  if (customer) {
+    customer.totalOrders = (customer.totalOrders || 0) + 1;
+    customer.totalSpend = (parseFloat(customer.totalSpend) || 0) + grandTotal;
+  }
+
+  updateCustomerQueryStatus(queryId, 'CONVERTED', notes, paymentData, callbackSchedule);
+  QUERY_EDIT_MODES.delete(queryId);
+  closeQuickConvertOrderModal();
+  if (typeof renderCustomer360Panel === 'function') renderCustomer360Panel();
+  if (typeof renderOrdersView === 'function') renderOrdersView();
+  if (typeof updateBadgeCounters === 'function') updateBadgeCounters();
+}
+window.submitQuickConvertOrder = submitQuickConvertOrder;
 
 function handleCancelQueryEdit(queryId) {
   renderCustomer360Panel();
@@ -12602,6 +12978,10 @@ function renderBotAutomationAndChosenProductsCard(customer) {
   const hasActiveFilters = (selectedCat !== 'ALL' || selectedSub !== 'ALL' || selectedSubsub !== 'ALL' || searchQuery.length > 0);
   const totalCount = customerProductsOnly.length;
   const filteredCount = filteredProducts.length;
+
+  if (typeof isStockQtyEnabled === 'function' && !isStockQtyEnabled()) {
+    return '';
+  }
 
   return `
     <div id="chosen-products-tracker-card" class="p-3.5 border-b border-slate-200 bg-sky-50/50 space-y-2.5">
@@ -14864,6 +15244,145 @@ function compressAndAttachChatImage(file) {
     reader.readAsDataURL(file);
   });
 }
+
+// --- LIVE CAMERA CAPTURE FOR WHATSAPP INBOX ---
+let _chatCameraStream = null;
+let _chatCameraCapturedBlob = null;
+
+function stopChatCameraStream() {
+  if (_chatCameraStream) {
+    _chatCameraStream.getTracks().forEach(t => t.stop());
+    _chatCameraStream = null;
+  }
+}
+
+function closeChatCameraCapture() {
+  stopChatCameraStream();
+  _chatCameraCapturedBlob = null;
+  const modal = document.getElementById('modal-chat-camera-capture');
+  if (modal) modal.classList.add('hidden');
+}
+window.closeChatCameraCapture = closeChatCameraCapture;
+
+function openChatCameraCapture() {
+  const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '');
+  if (isMobile || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    const fileInput = document.getElementById('chat-camera-file-input');
+    if (fileInput) fileInput.click();
+    return;
+  }
+
+  let modal = document.getElementById('modal-chat-camera-capture');
+  if (!modal) {
+    modal = document.createElement('div');
+    modal.id = 'modal-chat-camera-capture';
+    modal.className = 'fixed inset-0 z-[9999] bg-slate-900/75 backdrop-blur-xs flex items-center justify-center p-4';
+    document.body.appendChild(modal);
+  }
+
+  modal.innerHTML = `
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden flex flex-col">
+      <div class="px-4 py-3 bg-gradient-to-r from-emerald-700 to-teal-700 text-white flex items-center justify-between">
+        <h3 class="text-sm font-extrabold flex items-center gap-1.5">
+          <span class="material-symbols-outlined text-[18px]">photo_camera</span>
+          <span>Take Photo</span>
+        </h3>
+        <button type="button" onclick="closeChatCameraCapture()" class="p-1 rounded-lg hover:bg-white/15 cursor-pointer">
+          <span class="material-symbols-outlined text-[20px]">close</span>
+        </button>
+      </div>
+      <div id="chat-camera-stage" class="relative flex items-center justify-center min-h-[240px]" style="background:#0f172a;">
+        <video id="chat-camera-video" autoplay playsinline muted class="w-full max-h-[380px] object-contain"></video>
+        <canvas id="chat-camera-canvas" class="hidden w-full max-h-[380px] object-contain"></canvas>
+        <div id="chat-camera-error" class="hidden p-6 text-center space-y-3 bg-white w-full">
+          <div class="w-12 h-12 mx-auto rounded-full bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-600">
+            <span class="material-symbols-outlined text-[24px]">videocam_off</span>
+          </div>
+          <p id="chat-camera-error-msg" class="text-xs font-bold text-slate-700"></p>
+          <p class="text-[11px] text-slate-500">Connect a webcam or choose a photo from your device instead.</p>
+          <button type="button" onclick="closeChatCameraCapture(); document.getElementById('chat-image-file-input')?.click();" class="inline-flex items-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow cursor-pointer">
+            <span class="material-symbols-outlined text-[16px]">add_photo_alternate</span>
+            <span>Choose Photo from Device</span>
+          </button>
+        </div>
+      </div>
+      <div class="p-3 bg-slate-50 border-t border-slate-200 flex items-center justify-center gap-2">
+        <button type="button" id="btn-cam-capture" onclick="captureChatCameraFrame()" class="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow cursor-pointer">
+          <span class="material-symbols-outlined text-[16px]">camera</span>
+          <span>Capture</span>
+        </button>
+        <button type="button" id="btn-cam-retake" onclick="retakeChatCameraFrame()" class="hidden px-4 py-2 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded-xl text-xs font-bold cursor-pointer">Retake</button>
+        <button type="button" id="btn-cam-send" onclick="useChatCameraPhoto()" class="hidden px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow cursor-pointer">
+          <span class="material-symbols-outlined text-[16px]">send</span>
+          <span>Use &amp; Send Photo</span>
+        </button>
+      </div>
+    </div>
+  `;
+  modal.classList.remove('hidden');
+
+  navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false })
+    .catch(() => navigator.mediaDevices.getUserMedia({ video: true, audio: false }))
+    .then(stream => {
+      _chatCameraStream = stream;
+      const video = document.getElementById('chat-camera-video');
+      if (video) video.srcObject = stream;
+    })
+    .catch(err => {
+      const errEl = document.getElementById('chat-camera-error');
+      const video = document.getElementById('chat-camera-video');
+      const capBtn = document.getElementById('btn-cam-capture');
+      if (video) video.classList.add('hidden');
+      if (capBtn) capBtn.classList.add('hidden');
+      if (errEl) {
+        const stage = document.getElementById('chat-camera-stage');
+        if (stage) stage.style.background = '#ffffff';
+        errEl.classList.remove('hidden');
+        const msgEl = document.getElementById('chat-camera-error-msg');
+        if (msgEl) msgEl.textContent = 'Camera not available: ' + (err.message || err);
+      }
+    });
+}
+window.openChatCameraCapture = openChatCameraCapture;
+
+function captureChatCameraFrame() {
+  const video = document.getElementById('chat-camera-video');
+  const canvas = document.getElementById('chat-camera-canvas');
+  if (!video || !canvas) return;
+  canvas.width = video.videoWidth || 640;
+  canvas.height = video.videoHeight || 480;
+  const ctx = canvas.getContext('2d');
+  ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+  canvas.toBlob(blob => {
+    _chatCameraCapturedBlob = blob;
+    video.classList.add('hidden');
+    canvas.classList.remove('hidden');
+    document.getElementById('btn-cam-capture')?.classList.add('hidden');
+    document.getElementById('btn-cam-retake')?.classList.remove('hidden');
+    document.getElementById('btn-cam-send')?.classList.remove('hidden');
+  }, 'image/jpeg', 0.9);
+}
+window.captureChatCameraFrame = captureChatCameraFrame;
+
+function retakeChatCameraFrame() {
+  _chatCameraCapturedBlob = null;
+  document.getElementById('chat-camera-canvas')?.classList.add('hidden');
+  document.getElementById('chat-camera-video')?.classList.remove('hidden');
+  document.getElementById('btn-cam-capture')?.classList.remove('hidden');
+  document.getElementById('btn-cam-retake')?.classList.add('hidden');
+  document.getElementById('btn-cam-send')?.classList.add('hidden');
+}
+window.retakeChatCameraFrame = retakeChatCameraFrame;
+
+function useChatCameraPhoto() {
+  if (!_chatCameraCapturedBlob) return;
+  const file = new File([_chatCameraCapturedBlob], 'camera_' + Date.now() + '.jpg', { type: 'image/jpeg' });
+  closeChatCameraCapture();
+  if (typeof handleChatImageFileSelected === 'function') {
+    handleChatImageFileSelected({ target: { files: [file], value: '' } });
+  }
+}
+window.useChatCameraPhoto = useChatCameraPhoto;
 
 function handleChatImageFileSelected(event) {
   // RBAC Guard: Only users with inbox.create permission can upload images
@@ -23447,6 +23966,10 @@ function updateStockQtyToggleUI() {
       ? 'px-3.5 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold rounded-xl transition flex items-center gap-1.5 border border-emerald-300 shadow-sm cursor-pointer'
       : 'px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl transition flex items-center gap-1.5 border border-slate-300 shadow-sm cursor-pointer';
   }
+  const stockWrapper = document.getElementById('prod-form-stock-wrapper');
+  if (stockWrapper) {
+    stockWrapper.style.display = enabled ? '' : 'none';
+  }
 }
 
 function toggleStockQtyManagement() {
@@ -23454,7 +23977,7 @@ function toggleStockQtyManagement() {
   localStorage.setItem('grm_stock_qty_enabled', next ? 'true' : 'false');
   updateStockQtyToggleUI();
   if (typeof renderCatalogGrid === 'function') renderCatalogGrid();
-  if (typeof renderInboxProductSidebar === 'function') renderInboxProductSidebar();
+  if (typeof renderCustomer360Panel === 'function') renderCustomer360Panel();
   if (typeof renderDashboard === 'function') renderDashboard();
 }
 window.toggleStockQtyManagement = toggleStockQtyManagement;
@@ -23825,11 +24348,13 @@ function renderCatalogGridFromList(list) {
                       <span class="material-symbols-outlined text-[13px]">payments</span> Price
                     </button>
                   `);
-          actionBtns.push(`
+          if (isStockQtyEnabled()) {
+            actionBtns.push(`
                     <button onclick="openQuickStockModal('${p.id}')" class="px-1 py-1.5 bg-white hover:bg-blue-50 text-blue-800 border border-blue-200 rounded-xl font-semibold text-[11px] flex items-center justify-center gap-0.5 transition cursor-pointer" title="Quick restock &amp; reason notes">
                       <span class="material-symbols-outlined text-[13px]">warehouse</span> Stock
                     </button>
                   `);
+          }
           actionBtns.push(`
                     <button onclick="openEditProductModal('${p.id || p.sku}')" class="px-1 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 rounded-xl font-bold text-[11px] flex items-center justify-center gap-0.5 transition cursor-pointer" title="Overall Edit: Full Product Master">
                       <span class="material-symbols-outlined text-[13px] text-amber-700">edit_note</span> Edit
@@ -24020,12 +24545,14 @@ function openProductVariantsModal(groupKey) {
               ${vMrp > vPrice ? `<div class="text-[10px] text-slate-400 line-through">₹${vMrp} <span class="text-emerald-700 font-bold text-[9px]">${discount}% OFF</span></div>` : ''}
             </div>
 
+            ${isStockQtyEnabled() ? `
             <div class="text-right border-l border-slate-200 pl-3">
               <p class="text-[9px] text-slate-500 uppercase font-bold">Physical Stock</p>
               <p class="font-mono font-extrabold text-xs ${vAvail > 0 ? 'text-emerald-800' : 'text-rose-600'}">
                 ${vPhys} <span class="text-[10px] font-normal text-slate-400">(${vAvail} sellable)</span>
               </p>
             </div>
+            ` : ''}
 
             <!-- Actions for this specific variant -->
             <div class="flex items-center gap-1.5 border-l border-slate-200 pl-3 flex-wrap justify-end">
@@ -24034,10 +24561,12 @@ function openProductVariantsModal(groupKey) {
                 <span>WA</span>
               </button>
               ${canCatEdit ? `
+                ${isStockQtyEnabled() ? `
                 <button onclick="openQuickStockModal('${v.id || v.sku}')" class="px-2 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-lg transition shadow-xs flex items-center gap-1 text-[11px] font-semibold cursor-pointer" title="Quick restock this specific variant">
                   <span class="material-symbols-outlined text-[14px]">warehouse</span>
                   <span>Stock</span>
                 </button>
+                ` : ''}
                 <button onclick="openEditProductModal('${v.id || v.sku}')" class="px-2 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 rounded-lg transition shadow-xs flex items-center gap-1 text-[11px] font-bold cursor-pointer" title="Edit full details of this variant">
                   <span class="material-symbols-outlined text-[14px] text-amber-700">edit_note</span>
                   <span>Edit</span>
@@ -24275,7 +24804,7 @@ function renderCatalogTableFromList(list) {
               <button onclick="openDirectShareModal('${p.id}', false)" class="p-1.5 bg-brand-wa hover:bg-brand-waDark text-white rounded-lg transition shadow-xs flex items-center justify-center cursor-pointer" title="Send direct to any WhatsApp phone number">
                 <span class="material-symbols-outlined text-[15px]">send</span>
               </button>
-              ${canCatEdit ? `
+              ${canCatEdit && isStockQtyEnabled() ? `
                 <button onclick="openQuickStockModal('${p.id}')" class="p-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-lg transition shadow-xs flex items-center justify-center cursor-pointer" title="Quick restock &amp; reason notes">
                   <span class="material-symbols-outlined text-[15px]">warehouse</span>
                 </button>
@@ -26797,8 +27326,9 @@ function openAddProductModal() {
   if (document.getElementById('prod-form-fabric')) document.getElementById('prod-form-fabric').value = '';
   document.getElementById('prod-form-price').value = '';
   document.getElementById('prod-form-mrp').value = '';
-  document.getElementById('prod-form-physical').value = '';
+  document.getElementById('prod-form-physical').value = isStockQtyEnabled() ? '' : '1';
   document.getElementById('prod-form-reserved').value = '0';
+  updateStockQtyToggleUI();
 
   if (document.getElementById('matrix-bulk-price')) document.getElementById('matrix-bulk-price').value = '';
   if (document.getElementById('matrix-bulk-mrp')) document.getElementById('matrix-bulk-mrp').value = '';
@@ -26866,6 +27396,7 @@ function openEditProductModal(productId) {
 
   const icon = document.getElementById('modal-product-icon');
   if (icon) icon.innerText = 'edit_note';
+  if (typeof updateStockQtyToggleUI === 'function') updateStockQtyToggleUI();
 
   const formIdEl = document.getElementById('prod-form-id');
   if (formIdEl) formIdEl.value = (p.id !== undefined && p.id !== null) ? p.id : (p.sku || '');
@@ -31117,8 +31648,7 @@ function renderOrdersHistoryTable() {
             <div class="space-y-1.5">
               ${ordItems.map(i => {
                 const matchedProd = (CRM_STATE?.products || []).find(p => p.sku === i.sku || p.name === i.name);
-                const fallbackImg = 'https://images.unsplash.com/photo-1596755094514-f87e34085b2c?w=120&auto=format&fit=crop&q=60';
-                const imgUrl = i.image || matchedProd?.image || matchedProd?.imageUrl || (matchedProd?.images && matchedProd.images[0]) || fallbackImg;
+                const imgUrl = i.image || matchedProd?.image || matchedProd?.imageUrl || (matchedProd?.images && matchedProd.images[0]) || '';
                 const safeImg = (imgUrl || '').replace(/'/g, "\\'");
                 const safeName = (i.name || 'Garment Item').replace(/"/g, '&quot;');
                 const unitPrice = parseFloat(i.price || matchedProd?.price || 0);
@@ -31127,10 +31657,10 @@ function renderOrdersHistoryTable() {
 
                 return `
                   <div class="flex items-center gap-2.5 p-1.5 bg-slate-50/90 hover:bg-slate-100/90 rounded-xl border border-slate-200/80 transition">
-                    <div class="relative shrink-0">
-                      <img src="${imgUrl}" alt="${safeName}" class="w-11 h-11 rounded-lg object-cover border border-slate-200 shadow-2xs bg-white cursor-pointer hover:scale-105 transition" onclick="if(typeof openImageLightbox==='function') openImageLightbox('${safeImg}', '${safeName}')" onerror="this.onerror=null; this.src='${fallbackImg}';">
+                    ${imgUrl ? `<div class="relative shrink-0">
+                      <img src="${imgUrl}" alt="${safeName}" class="w-11 h-11 rounded-lg object-cover border border-slate-200 shadow-2xs bg-white cursor-pointer hover:scale-105 transition" onclick="if(typeof openImageLightbox==='function') openImageLightbox('${safeImg}', '${safeName}')" onerror="this.onerror=null; this.parentElement.style.display='none';">
                       <span class="absolute -top-1.5 -right-1.5 bg-emerald-700 text-white font-black text-[9px] px-1.5 py-0.2 rounded-full font-mono shadow-xs">x${qty}</span>
-                    </div>
+                    </div>` : `<span class="shrink-0 bg-emerald-700 text-white font-black text-[10px] px-2 py-0.5 rounded-full font-mono shadow-xs">×${qty}</span>`}
                     <div class="min-w-0 flex-1">
                       <div class="font-extrabold text-slate-900 text-xs truncate" title="${safeName}">${safeName}</div>
                       <div class="flex items-center gap-1.5 text-[10px] text-slate-500 mt-0.5 flex-wrap">
@@ -31360,8 +31890,7 @@ function renderOrdersHistoryTable() {
             <div class="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Ordered Items (${ordItems.length})</div>
             ${ordItems.map(i => {
               const matchedProd = (CRM_STATE?.products || []).find(p => p.sku === i.sku || p.name === i.name);
-              const fallbackImg = 'https://images.unsplash.com/photo-1596755094514-f87e34085b2c?w=120&auto=format&fit=crop&q=60';
-              const imgUrl = i.image || matchedProd?.image || matchedProd?.imageUrl || (matchedProd?.images && matchedProd.images[0]) || fallbackImg;
+              const imgUrl = i.image || matchedProd?.image || matchedProd?.imageUrl || (matchedProd?.images && matchedProd.images[0]) || '';
               const safeImg = (imgUrl || '').replace(/'/g, "\\'");
               const safeName = (i.name || 'Garment Item').replace(/"/g, '&quot;');
               const unitPrice = parseFloat(i.price || matchedProd?.price || 0);
@@ -31370,10 +31899,10 @@ function renderOrdersHistoryTable() {
 
               return `
                 <div class="flex items-center gap-2.5 p-2 bg-slate-50 rounded-xl border border-slate-100">
-                  <div class="relative shrink-0">
-                    <img src="${imgUrl}" alt="${safeName}" class="w-10 h-10 rounded-lg object-cover border border-slate-200 bg-white cursor-pointer" onclick="if(typeof openImageLightbox==='function') openImageLightbox('${safeImg}', '${safeName}')" onerror="this.onerror=null; this.src='${fallbackImg}';">
+                  ${imgUrl ? `<div class="relative shrink-0">
+                    <img src="${imgUrl}" alt="${safeName}" class="w-10 h-10 rounded-lg object-cover border border-slate-200 bg-white cursor-pointer" onclick="if(typeof openImageLightbox==='function') openImageLightbox('${safeImg}', '${safeName}')" onerror="this.onerror=null; this.parentElement.style.display='none';">
                     <span class="absolute -top-1.5 -right-1.5 bg-emerald-700 text-white font-black text-[9px] px-1 py-0.2 rounded-full font-mono">x${qty}</span>
-                  </div>
+                  </div>` : `<span class="shrink-0 bg-emerald-700 text-white font-black text-[10px] px-2 py-0.5 rounded-full font-mono">×${qty}</span>`}
                   <div class="min-w-0 flex-1">
                     <div class="font-extrabold text-slate-900 text-xs truncate">${safeName}</div>
                     <div class="flex items-center gap-1.5 text-[10px] text-slate-500 mt-0.5 flex-wrap">
