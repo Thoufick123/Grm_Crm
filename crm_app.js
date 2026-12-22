@@ -12533,6 +12533,13 @@ function renderBotAutomationAndChosenProductsCard(customer) {
       if (!combined.includes(searchQuery)) return false;
     }
 
+    if (typeof isStockQtyEnabled === 'function' && !isStockQtyEnabled()) {
+      const prodRef = (CRM_STATE.products || []).find(pr => String(pr.id) === String(item.id) || (item.sku && pr.sku === item.sku));
+      if (prodRef && (prodRef.inStock === false || (prodRef.inStock === undefined && Number(prodRef.stock || 0) <= 0))) {
+        return false;
+      }
+    }
+
     return true;
   });
 
@@ -13321,14 +13328,6 @@ function renderCustomer360Panel() {
             <textarea id="query-status-notes-input" rows="2" ${(canEditEnqPerm && isQueryEditing) ? '' : 'disabled'} placeholder="Add customer remarks, discussion summary, reason for status change, or callback promise..." class="w-full ${(canEditEnqPerm && isQueryEditing) ? 'bg-amber-50/40 border-amber-300 text-slate-900 focus:bg-white focus:ring-1 focus:ring-brand-wa font-medium' : 'bg-slate-100/90 border-slate-200 text-slate-700 cursor-not-allowed select-none font-medium'} border rounded-xl p-2 text-xs transition">${query.statusNotes || ''}</textarea>
           </div>
 
-          <!-- Query Meta Priority Details (Query ID and Schedule Action removed) -->
-          <div class="bg-slate-50 p-3 rounded-xl border border-slate-200 text-xs">
-            <div class="flex justify-between items-center">
-              <span class="text-slate-500 font-medium">${t('common.priority', 'Priority:')}</span>
-              <span class="font-bold ${query.priority === 'URGENT' ? 'text-rose-600 bg-rose-50 px-2 py-0.5 rounded border border-rose-200' : 'text-amber-700'}">${query.priority}</span>
-            </div>
-          </div>
-
           <!-- DYNAMIC PAYMENT PENDING MODULE (Appears when Pending / Follow-up is selected) -->
           ${(() => {
         const isPaySaved = Boolean(
@@ -13561,21 +13560,34 @@ function renderCustomer360Panel() {
           }] : []);
 
         if (historyList.length === 0) {
+          const rawActor = query.statusUpdatedBy || query.assignedBy || (query.assignedTo && query.assignedTo !== 'UNASSIGNED' ? query.assignedTo : '') || ((typeof CURRENT_USER !== 'undefined' && CURRENT_USER && CURRENT_USER.name) ? CURRENT_USER.name : 'System');
+          const staffMatch = (typeof CRM_STATE !== 'undefined' && CRM_STATE.staffList) ? CRM_STATE.staffList.find(s => s && (s.id === rawActor || String(s.id) === String(rawActor))) : null;
+          const actorName = staffMatch ? (staffMatch.name || rawActor) : rawActor;
           return `
-                <div class="bg-slate-50/80 border border-slate-200/70 p-2.5 rounded-xl text-[11px] text-slate-500 space-y-1">
-                  <div class="flex items-center justify-between">
-                    <span class="flex items-center gap-1">
-                      <span class="material-symbols-outlined text-[14px] text-slate-400">info</span>
-                      <span>Current Status: <strong class="text-slate-700">${getStatusPrettyLabel(query.status)}</strong></span>
+                <div class="bg-white border border-slate-200/90 rounded-xl p-3 space-y-2 shadow-2xs">
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200/80 text-[11px] font-bold text-slate-600">
+                      <span class="material-symbols-outlined text-[13px] text-indigo-500">sync_alt</span>
+                      <span>STATUS:</span>
+                      <span class="px-2 py-0.5 rounded-md bg-white border border-slate-200 text-indigo-700 font-extrabold">${getStatusPrettyLabel(query.status)}</span>
                     </span>
-                    <span class="text-[10px] text-slate-400 font-mono">${query.createdAt || 'Initial'}</span>
                   </div>
                   ${query.statusNotes ? `
-                    <div class="pt-1 border-t border-slate-200/60 flex items-start gap-1 text-[11px] text-slate-600">
+                    <div class="pt-1.5 border-t border-slate-100 flex items-start gap-1.5 text-[11px] text-slate-600">
                       <span class="material-symbols-outlined text-[13px] text-amber-600 shrink-0 mt-0.5">sticky_note_2</span>
-                      <span class="italic">"${query.statusNotes}"</span>
+                      <span class="italic">"${escapeHtml(query.statusNotes)}"</span>
                     </div>
                   ` : ''}
+                  <div class="pt-1.5 border-t border-slate-100 flex items-center justify-between gap-2 text-[10px] text-slate-400">
+                    <span class="flex items-center gap-1 font-mono">
+                      <span class="material-symbols-outlined text-[12px]">schedule</span>
+                      <span>${escapeHtml(query.createdAt || 'Initial')}</span>
+                    </span>
+                    <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-50 border border-slate-200 text-slate-700 font-bold">
+                      <span class="material-symbols-outlined text-[12px] text-indigo-500">account_circle</span>
+                      <span>BY: ${escapeHtml(actorName)}</span>
+                    </span>
+                  </div>
                 </div>
               `;
         }
@@ -17587,7 +17599,12 @@ function renderModalProductList(query) {
     const isAvailable = available > 0;
 
     let stockBadge = '';
-    if (available > 5) {
+    if (typeof isStockQtyEnabled === 'function' && !isStockQtyEnabled()) {
+      const isAvail = (p.inStock !== undefined) ? Boolean(p.inStock) : (available > 0 || Number(p.stock || 0) > 0);
+      stockBadge = isAvail
+        ? `<span class="inline-flex items-center gap-1 bg-emerald-100 text-emerald-800 text-[11px] font-bold px-2.5 py-1 rounded-full border border-emerald-300 shadow-2xs"><span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> In Stock</span>`
+        : `<span class="inline-flex items-center gap-1 bg-rose-100 text-rose-800 text-[11px] font-bold px-2.5 py-1 rounded-full border border-rose-300 shadow-2xs"><span class="w-1.5 h-1.5 rounded-full bg-rose-500"></span> Out of Stock</span>`;
+    } else if (available > 5) {
       stockBadge = `
         <span class="inline-flex items-center gap-1 bg-emerald-100 text-emerald-800 text-[11px] font-bold px-2.5 py-1 rounded-full border border-emerald-300 shadow-2xs">
           <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
@@ -23359,7 +23376,59 @@ function filterCatalogGrid() {
   }
 }
 
+function isStockQtyEnabled() {
+  return localStorage.getItem('grm_stock_qty_enabled') === 'true';
+}
+window.isStockQtyEnabled = isStockQtyEnabled;
+
+function updateStockQtyToggleUI() {
+  const enabled = isStockQtyEnabled();
+  const btn = document.getElementById('btn-toggle-stock-qty');
+  const lbl = document.getElementById('btn-toggle-stock-qty-label');
+  if (lbl) lbl.textContent = enabled ? 'Stock Qty: ON' : 'Stock Qty: OFF';
+  if (btn) {
+    btn.className = enabled
+      ? 'px-3.5 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold rounded-xl transition flex items-center gap-1.5 border border-emerald-300 shadow-sm cursor-pointer'
+      : 'px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl transition flex items-center gap-1.5 border border-slate-300 shadow-sm cursor-pointer';
+  }
+}
+
+function toggleStockQtyManagement() {
+  const next = !isStockQtyEnabled();
+  localStorage.setItem('grm_stock_qty_enabled', next ? 'true' : 'false');
+  updateStockQtyToggleUI();
+  if (typeof renderCatalogGrid === 'function') renderCatalogGrid();
+  if (typeof renderInboxProductSidebar === 'function') renderInboxProductSidebar();
+  if (typeof renderDashboard === 'function') renderDashboard();
+}
+window.toggleStockQtyManagement = toggleStockQtyManagement;
+
+function toggleProductAvailability(productId) {
+  const p = (CRM_STATE.products || []).find(item => String(item.id) === String(productId));
+  if (!p) return;
+  const currentlyInStock = (p.inStock !== undefined) ? Boolean(p.inStock) : (Number(p.stock || 0) > 0);
+  const nextInStock = !currentlyInStock;
+  p.inStock = nextInStock;
+  if (!nextInStock) {
+    p.stock = 0;
+  } else if (Number(p.stock || 0) <= 0) {
+    p.stock = 1;
+  }
+  if (typeof saveStateToLocalStorage === 'function') saveStateToLocalStorage();
+  if (typeof fetch === 'function') {
+    fetch('api.php?action=update_product', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: p.id, stock: p.stock, inStock: p.inStock })
+    }).catch(() => {});
+  }
+  if (typeof renderCatalogGrid === 'function') renderCatalogGrid();
+  if (typeof renderInboxProductSidebar === 'function') renderInboxProductSidebar();
+}
+window.toggleProductAvailability = toggleProductAvailability;
+
 function renderCatalogGrid(search) {
+  updateStockQtyToggleUI();
   if (typeof ACTIVE_VIEW !== 'undefined' && ACTIVE_VIEW !== 'catalog') return;
   if (typeof populateCatalogCategoryFilters === 'function') {
     const catSelect = document.getElementById('catalog-category-filter');
@@ -23524,7 +23593,12 @@ function renderCatalogGridFromList(list) {
     const available = p.availableStock !== undefined ? p.availableStock : (physical - reserved);
 
     let stockBadge = '';
-    if (available > 5) {
+    if (!isStockQtyEnabled()) {
+      const isAvail = (p.inStock !== undefined) ? Boolean(p.inStock) : (available > 0 || Number(p.stock || 0) > 0);
+      stockBadge = isAvail
+        ? `<button type="button" onclick="event.stopPropagation(); toggleProductAvailability('${p.id}')" class="bg-emerald-100/90 hover:bg-emerald-200 backdrop-blur-sm text-emerald-800 text-[10px] font-extrabold px-2.5 py-0.5 rounded-full border border-emerald-300 flex items-center gap-1 shadow-sm cursor-pointer" title="Click to mark Out of Stock"><span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> In Stock</button>`
+        : `<button type="button" onclick="event.stopPropagation(); toggleProductAvailability('${p.id}')" class="bg-rose-100/90 hover:bg-rose-200 backdrop-blur-sm text-rose-800 text-[10px] font-extrabold px-2.5 py-0.5 rounded-full border border-rose-300 flex items-center gap-1 shadow-sm cursor-pointer" title="Click to mark In Stock"><span class="w-1.5 h-1.5 rounded-full bg-rose-500"></span> Out of Stock</button>`;
+    } else if (available > 5) {
       stockBadge = `<span class="bg-emerald-100/90 backdrop-blur-sm text-emerald-800 text-[10px] font-extrabold px-2.5 py-0.5 rounded-full border border-emerald-300 flex items-center gap-1 shadow-sm"><span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> In Stock (${available})</span>`;
     } else if (available > 0) {
       stockBadge = `<span class="bg-amber-100/90 backdrop-blur-sm text-amber-800 text-[10px] font-extrabold px-2.5 py-0.5 rounded-full border border-amber-300 flex items-center gap-1 animate-pulse shadow-sm"><span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span> Only ${available} Left</span>`;
@@ -23653,6 +23727,7 @@ function renderCatalogGridFromList(list) {
 
           <!-- Live Stock Info (NO increment/decrement buttons) -->
           <div class="mt-3.5 pt-3 border-t border-slate-100 bg-slate-50/80 -mx-4 -mb-4 p-3.5 space-y-3">
+            ${isStockQtyEnabled() ? `
             <div class="flex items-center justify-between">
               <div>
                 <p class="text-[9px] text-slate-500 uppercase font-bold tracking-wider">${p.isGroup ? 'Total Physical' : 'Physical Stock'}</p>
@@ -23666,6 +23741,7 @@ function renderCatalogGridFromList(list) {
                 </p>
               </div>
             </div>
+            ` : ''}
 
             <!-- Action Toolbar -->
             <div class="space-y-1.5 pt-1">
@@ -23993,7 +24069,12 @@ function renderCatalogTableFromList(list) {
     const available = p.availableStock !== undefined ? p.availableStock : (physical - reserved);
 
     let stockBadge = '';
-    if (available > 5) {
+    if (typeof isStockQtyEnabled === 'function' && !isStockQtyEnabled()) {
+      const isAvail = (p.inStock !== undefined) ? Boolean(p.inStock) : (available > 0 || Number(p.stock || 0) > 0);
+      stockBadge = isAvail
+        ? `<span class="inline-flex items-center gap-1 bg-emerald-100 text-emerald-800 text-[11px] font-bold px-2.5 py-1 rounded-full border border-emerald-300 shadow-2xs"><span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> In Stock</span>`
+        : `<span class="inline-flex items-center gap-1 bg-rose-100 text-rose-800 text-[11px] font-bold px-2.5 py-1 rounded-full border border-rose-300 shadow-2xs"><span class="w-1.5 h-1.5 rounded-full bg-rose-500"></span> Out of Stock</span>`;
+    } else if (available > 5) {
       stockBadge = `<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200"><span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> In Stock (${available})</span>`;
     } else if (available > 0) {
       stockBadge = `<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-50 text-amber-800 border border-amber-200 animate-pulse"><span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span> Low (${available})</span>`;
