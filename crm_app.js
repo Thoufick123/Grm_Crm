@@ -17599,7 +17599,12 @@ function renderModalProductList(query) {
     const isAvailable = available > 0;
 
     let stockBadge = '';
-    if (available > 5) {
+    if (typeof isStockQtyEnabled === 'function' && !isStockQtyEnabled()) {
+      const isAvail = (p.inStock !== undefined) ? Boolean(p.inStock) : (available > 0 || Number(p.stock || 0) > 0);
+      stockBadge = isAvail
+        ? `<span class="inline-flex items-center gap-1 bg-emerald-100 text-emerald-800 text-[11px] font-bold px-2.5 py-1 rounded-full border border-emerald-300 shadow-2xs"><span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> In Stock</span>`
+        : `<span class="inline-flex items-center gap-1 bg-rose-100 text-rose-800 text-[11px] font-bold px-2.5 py-1 rounded-full border border-rose-300 shadow-2xs"><span class="w-1.5 h-1.5 rounded-full bg-rose-500"></span> Out of Stock</span>`;
+    } else if (available > 5) {
       stockBadge = `
         <span class="inline-flex items-center gap-1 bg-emerald-100 text-emerald-800 text-[11px] font-bold px-2.5 py-1 rounded-full border border-emerald-300 shadow-2xs">
           <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
@@ -23738,6 +23743,7 @@ function renderCatalogGridFromList(list) {
 
           <!-- Live Stock Info (NO increment/decrement buttons) -->
           <div class="mt-3.5 pt-3 border-t border-slate-100 bg-slate-50/80 -mx-4 -mb-4 p-3.5 space-y-3">
+            ${isStockQtyEnabled() ? `
             <div class="flex items-center justify-between">
               <div>
                 <p class="text-[9px] text-slate-500 uppercase font-bold tracking-wider">${p.isGroup ? 'Total Physical' : 'Physical Stock'}</p>
@@ -23751,6 +23757,7 @@ function renderCatalogGridFromList(list) {
                 </p>
               </div>
             </div>
+            ` : ''}
 
             <!-- Action Toolbar -->
             <div class="space-y-1.5 pt-1">
@@ -24078,7 +24085,12 @@ function renderCatalogTableFromList(list) {
     const available = p.availableStock !== undefined ? p.availableStock : (physical - reserved);
 
     let stockBadge = '';
-    if (available > 5) {
+    if (typeof isStockQtyEnabled === 'function' && !isStockQtyEnabled()) {
+      const isAvail = (p.inStock !== undefined) ? Boolean(p.inStock) : (available > 0 || Number(p.stock || 0) > 0);
+      stockBadge = isAvail
+        ? `<span class="inline-flex items-center gap-1 bg-emerald-100 text-emerald-800 text-[11px] font-bold px-2.5 py-1 rounded-full border border-emerald-300 shadow-2xs"><span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> In Stock</span>`
+        : `<span class="inline-flex items-center gap-1 bg-rose-100 text-rose-800 text-[11px] font-bold px-2.5 py-1 rounded-full border border-rose-300 shadow-2xs"><span class="w-1.5 h-1.5 rounded-full bg-rose-500"></span> Out of Stock</span>`;
+    } else if (available > 5) {
       stockBadge = `<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200"><span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> In Stock (${available})</span>`;
     } else if (available > 0) {
       stockBadge = `<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-50 text-amber-800 border border-amber-200 animate-pulse"><span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span> Low (${available})</span>`;
