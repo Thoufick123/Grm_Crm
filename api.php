@@ -10778,7 +10778,8 @@ HTML;
             $directDownloadBtn = '';
             if (!empty($req['download_token'])) {
                 $directUrl = "api.php?action=backup_db&download_token=" . urlencode($req['download_token']);
-                $directDownloadBtn = "<div style='margin-top:18px;'><a href='{$directUrl}' style='display:inline-block;padding:12px 24px;background:#059669;color:#ffffff;text-decoration:none;font-weight:700;border-radius:12px;font-size:13px;box-shadow:0 10px 15px -3px rgba(5,150,105,0.3);'>📥 Download Backup File (.json) Now</a></div>";
+                $safeUrlJs = htmlspecialchars(json_encode($directUrl), ENT_QUOTES, 'UTF-8');
+                $directDownloadBtn = "<div style='margin-top:18px;'><button type='button' onclick='(function(btn){var orig=btn.innerHTML;btn.disabled=true;btn.innerHTML=\"⏳ Downloading...\";fetch({$safeUrlJs}).then(function(r){if(!r.ok)throw new Error(\"HTTP \"+r.status);var cd=r.headers.get(\"Content-Disposition\")||\"\";var m=cd.match(/filename=\"?([^\";]+)\"?/i);var fn=m?m[1]:\"grm_crm_backup.json\";return r.blob().then(function(b){return{b:b,fn:fn};});}).then(function(d){var u=URL.createObjectURL(d.b);var a=document.createElement(\"a\");a.href=u;a.download=d.fn;document.body.appendChild(a);a.click();document.body.removeChild(a);setTimeout(function(){URL.revokeObjectURL(u);},1000);btn.innerHTML=\"✅ Downloaded!\";btn.disabled=false;setTimeout(function(){btn.innerHTML=orig;},3000);}).catch(function(){var f=document.createElement(\"iframe\");f.style.display=\"none\";f.src={$safeUrlJs};document.body.appendChild(f);btn.innerHTML=orig;btn.disabled=false;});})(this)' style='display:inline-block;padding:12px 24px;background:#059669;color:#ffffff;border:none;cursor:pointer;font-weight:700;border-radius:12px;font-size:13px;box-shadow:0 10px 15px -3px rgba(5,150,105,0.3);'>📥 Download Backup File (.json) Now</button></div>";
             }
             renderVerifyHtmlPage(
                 "Backup Download Approved",
