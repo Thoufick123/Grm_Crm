@@ -13553,21 +13553,34 @@ function renderCustomer360Panel() {
           }] : []);
 
         if (historyList.length === 0) {
+          const rawActor = query.statusUpdatedBy || query.assignedBy || (query.assignedTo && query.assignedTo !== 'UNASSIGNED' ? query.assignedTo : '') || ((typeof CURRENT_USER !== 'undefined' && CURRENT_USER && CURRENT_USER.name) ? CURRENT_USER.name : 'System');
+          const staffMatch = (typeof CRM_STATE !== 'undefined' && CRM_STATE.staffList) ? CRM_STATE.staffList.find(s => s && (s.id === rawActor || String(s.id) === String(rawActor))) : null;
+          const actorName = staffMatch ? (staffMatch.name || rawActor) : rawActor;
           return `
-                <div class="bg-slate-50/80 border border-slate-200/70 p-2.5 rounded-xl text-[11px] text-slate-500 space-y-1">
-                  <div class="flex items-center justify-between">
-                    <span class="flex items-center gap-1">
-                      <span class="material-symbols-outlined text-[14px] text-slate-400">info</span>
-                      <span>Current Status: <strong class="text-slate-700">${getStatusPrettyLabel(query.status)}</strong></span>
+                <div class="bg-white border border-slate-200/90 rounded-xl p-3 space-y-2 shadow-2xs">
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200/80 text-[11px] font-bold text-slate-600">
+                      <span class="material-symbols-outlined text-[13px] text-indigo-500">sync_alt</span>
+                      <span>STATUS:</span>
+                      <span class="px-2 py-0.5 rounded-md bg-white border border-slate-200 text-indigo-700 font-extrabold">${getStatusPrettyLabel(query.status)}</span>
                     </span>
-                    <span class="text-[10px] text-slate-400 font-mono">${query.createdAt || 'Initial'}</span>
                   </div>
                   ${query.statusNotes ? `
-                    <div class="pt-1 border-t border-slate-200/60 flex items-start gap-1 text-[11px] text-slate-600">
+                    <div class="pt-1.5 border-t border-slate-100 flex items-start gap-1.5 text-[11px] text-slate-600">
                       <span class="material-symbols-outlined text-[13px] text-amber-600 shrink-0 mt-0.5">sticky_note_2</span>
-                      <span class="italic">"${query.statusNotes}"</span>
+                      <span class="italic">"${escapeHtml(query.statusNotes)}"</span>
                     </div>
                   ` : ''}
+                  <div class="pt-1.5 border-t border-slate-100 flex items-center justify-between gap-2 text-[10px] text-slate-400">
+                    <span class="flex items-center gap-1 font-mono">
+                      <span class="material-symbols-outlined text-[12px]">schedule</span>
+                      <span>${escapeHtml(query.createdAt || 'Initial')}</span>
+                    </span>
+                    <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-50 border border-slate-200 text-slate-700 font-bold">
+                      <span class="material-symbols-outlined text-[12px] text-indigo-500">account_circle</span>
+                      <span>BY: ${escapeHtml(actorName)}</span>
+                    </span>
+                  </div>
                 </div>
               `;
         }
