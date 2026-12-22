@@ -44268,7 +44268,10 @@ function exportDashboardPDF(btnEl) {
 
     const staffCtx = (typeof getStaffFilterContext === 'function') ? getStaffFilterContext() : { isAdmin: true, staffId: 'admin', staffName: 'Super Admin', isStaffMatch: () => true };
     const isAdmin = staffCtx.isAdmin;
-    const activePhone = CRM_STATE.activeWhatsAppPhone || (CRM_STATE.availableWhatsAppAccounts && CRM_STATE.availableWhatsAppAccounts[0] ? CRM_STATE.availableWhatsAppAccounts[0].phone : '+91 95009 04638');
+    const headerPhoneEl = document.getElementById('header-current-phone-label');
+    const headerPhoneText = headerPhoneEl ? headerPhoneEl.innerText.trim() : '';
+    const validHeaderPhone = (headerPhoneText && headerPhoneText !== 'Connecting...' && headerPhoneText !== 'Disconnected') ? headerPhoneText : '';
+    const activePhone = CRM_STATE.activeWhatsAppPhone || (CRM_STATE.availableWhatsAppAccounts && CRM_STATE.availableWhatsAppAccounts[0] ? CRM_STATE.availableWhatsAppAccounts[0].phone : '') || validHeaderPhone || 'Not Connected';
 
     let totalEnquiries, unassignedQueries, totalOrders, totalRevenue, totalFollowups, totalStaff, activeStaff, exportedBy;
     let staffRows, orderRows, queryRows, followupRows;
@@ -44525,8 +44528,8 @@ function exportDashboardPDF(btnEl) {
     .badge-slate { background: #f1f5f9; color: #475569; border: 1px solid #e2e8f0; }
     .report-footer { border-top: 1px solid #e2e8f0; padding-top: 16px; margin-top: 24px; display: flex; justify-content: space-between; align-items: center; font-size: 10px; color: #94a3b8; }
     @media print {
-      @page { size: A4 portrait; margin: 10mm; }
-      body { background: #ffffff !important; padding: 0 !important; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+      @page { size: A4 portrait; margin: 0; }
+      body { background: #ffffff !important; padding: 10mm !important; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
       .report-container { max-width: 100% !important; border: none !important; box-shadow: none !important; padding: 0 !important; }
       .avoid-break { page-break-inside: avoid; break-inside: avoid; }
       .no-print { display: none !important; }
@@ -44542,9 +44545,7 @@ function exportDashboardPDF(btnEl) {
         <div>
           <div style="display:flex; align-items:center; gap:8px;">
             <h1 style="font-size:18px; font-weight:800; color:#0f172a; letter-spacing:-0.5px;">${reportHeading}</h1>
-            <span class="badge badge-emerald">LIVE REPORT</span>
           </div>
-          <p style="font-size:11px; color:#64748b; margin-top:2px;">${reportSubheading}</p>
         </div>
       </div>
       <div class="report-meta">
@@ -44687,11 +44688,6 @@ function exportDashboardPDF(btnEl) {
       </div>
     </div>
 
-    <!-- Footer -->
-    <div class="report-footer">
-      <div>GRM WhatsApp CRM Operations System • ${isAdmin ? 'Confidential Executive Summary' : 'Staff Workstation Report'}</div>
-      <div>Generated on ${dateFormatted} at ${timeFormatted}</div>
-    </div>
   </div>
 </body>
 </html>`;
