@@ -13143,18 +13143,6 @@ function renderCustomer360Panel() {
           <textarea id="cust-edit-alt-address" rows="2" ${isEditing ? '' : 'disabled'} placeholder="Alternative delivery address, office address, or hometown..." class="w-full ${isEditing ? 'bg-blue-50/40 border-blue-300 text-slate-900 focus:bg-white focus:ring-1 focus:ring-brand-wa' : 'bg-slate-100/90 border-slate-200 text-slate-700 cursor-not-allowed select-none font-semibold'} border rounded-xl p-2 text-xs">${escapeHtml(valAltAddress)}</textarea>
         </div>
 
-        <!-- Customer Mindset & Records Notes Field -->
-        <div>
-          <div class="flex items-center justify-between mb-1">
-            <label class="font-bold text-slate-700 text-[10px] uppercase tracking-wide flex items-center gap-1">
-              <span class="material-symbols-outlined text-[15px] text-amber-600">psychology</span>
-              <span>${t('customer.mindset_notes', 'Customer Mindset & Notes:')}</span>
-            </label>
-            <span class="text-[9px] text-amber-700 font-bold bg-amber-50 border border-amber-200 px-1.5 py-0.2 rounded">${t('customer.mindset_log', 'Mindset Log')}</span>
-          </div>
-          <textarea id="cust-edit-notes" rows="2" ${isEditing ? '' : 'disabled'} placeholder="${t('customer.notes_placeholder', 'Record customer mindset, fabric/size preferences, wholesale budget, buying behavior, or special instructions...')}" class="w-full ${isEditing ? 'bg-amber-50/50 border-amber-300 text-slate-900 focus:bg-white focus:ring-1 focus:ring-brand-wa' : 'bg-slate-100/90 border-slate-200 text-slate-700 cursor-not-allowed select-none font-medium'} border rounded-xl p-2 text-xs">${escapeHtml(valNotes)}</textarea>
-        </div>
-
         <!-- Action Buttons (Locked vs Editing vs View-Only RBAC) -->
         <div class="pt-1">
           ${(() => {
