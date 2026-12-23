@@ -5205,7 +5205,7 @@ if ($action === 'auto_assign_least_loaded' && $_SERVER['REQUEST_METHOD'] === 'PO
         }
 
         if ($totalUnassigned === 0) {
-            echo json_encode(['status' => 'success', 'assigned_count' => 0, 'message' => 'No unassigned messages found.', 'distribution' => []]);
+            echo json_encode(['status' => 'success', 'auto_enabled' => $autoEnabled, 'low_threshold' => $lowThreshold, 'assigned_count' => 0, 'message' => 'No unassigned messages found.', 'distribution' => []]);
             exit;
         }
 
@@ -5255,6 +5255,8 @@ if ($action === 'auto_assign_least_loaded' && $_SERVER['REQUEST_METHOD'] === 'PO
 
         echo json_encode([
             'status' => 'success',
+            'auto_enabled' => $autoEnabled,
+            'low_threshold' => $lowThreshold,
             'assigned_count' => $totalAssigned,
             'remaining_unassigned' => max(0, $totalUnassigned - $totalAssigned),
             'distribution' => $distribution

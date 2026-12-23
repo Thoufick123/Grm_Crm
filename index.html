@@ -2106,11 +2106,19 @@
                   class="w-full pl-9 pr-3 py-1.5 text-xs bg-white rounded-lg border border-slate-300 focus:outline-none focus:ring-1 focus:ring-brand-wa shadow-sm placeholder:text-slate-400 font-medium">
               </div>
 
-              <!-- Filter Pills: All, New Leads, Follow-up, Payment Pending -->
+              <!-- Filter Pills: Admin (All, Assigned, Unassigned) | Staff (All, New Leads, Follow-up, Payment Pending) -->
               <div class="flex items-center gap-1.5 overflow-x-auto pb-0.5 text-xs min-w-0 custom-chat-scroll">
                 <button type="button" onclick="setInboxFilter('all')" id="filter-all"
                   class="px-2.5 py-1 rounded-lg font-semibold bg-brand-wa text-white text-[11px] shrink-0 shadow-sm cursor-pointer transition">
                   <span>All</span> (<span id="count-all">0</span>)
+                </button>
+                <button type="button" onclick="setInboxFilter('assigned')" id="filter-assigned"
+                  class="hidden px-2.5 py-1 rounded-lg font-semibold bg-white text-slate-600 hover:bg-slate-200 border border-slate-200 text-[11px] shrink-0 cursor-pointer transition">
+                  <span>Assigned</span> (<span id="count-assigned">0</span>)
+                </button>
+                <button type="button" onclick="setInboxFilter('unassigned')" id="filter-unassigned"
+                  class="hidden px-2.5 py-1 rounded-lg font-semibold bg-white text-slate-600 hover:bg-slate-200 border border-slate-200 text-[11px] shrink-0 cursor-pointer transition">
+                  <span>Unassigned</span> (<span id="count-unassigned">0</span>)
                 </button>
                 <button type="button" onclick="setInboxFilter('new_leads')" id="filter-new-leads"
                   class="px-2.5 py-1 rounded-lg font-semibold bg-white text-slate-600 hover:bg-slate-200 border border-slate-200 text-[11px] shrink-0 cursor-pointer transition">
@@ -4217,6 +4225,14 @@
       <!-- VIEW: ORDERS (DASHBOARD & ORDER HISTORY)   -->
       <!-- ========================================== -->
       <section id="view-orders" class="h-full overflow-y-auto p-4 sm:p-6 hidden">
+        <style>
+          @media (max-width: 767px) {
+            .orders-mobile-hide { display: none !important; }
+          }
+          @media (max-width: 1023px) {
+            .orders-desktop-lg-only { display: none !important; }
+          }
+        </style>
         <div class="max-w-7xl mx-auto min-w-0 space-y-4 sm:space-y-5 pb-6 sm:pb-8">
 
           <!-- 1. TOP COMMAND BAR: TITLE, SUBMODULE SWITCHER & ACTIONS -->
@@ -4246,7 +4262,7 @@
 
               <!-- Date Range Filter: From & To -->
               <div
-                class="grid grid-cols-1 sm:flex sm:items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs text-slate-700 shadow-2xs min-w-0 w-full sm:w-auto"
+                class="orders-mobile-hide grid grid-cols-1 sm:flex sm:items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs text-slate-700 shadow-2xs min-w-0 w-full sm:w-auto"
                 title="Filter orders by date range">
                 <span class="material-symbols-outlined text-emerald-600 text-[17px] hidden sm:inline-flex">calendar_month</span>
                 <div class="flex items-center justify-between sm:justify-start gap-1 min-w-0 w-full sm:w-auto">
@@ -4269,10 +4285,10 @@
                 </button>
               </div>
 
-              <div class="grid grid-cols-2 sm:flex sm:items-center gap-2 w-full sm:w-auto">
+              <div class="flex items-center justify-end sm:justify-start gap-2 w-full sm:w-auto">
                 <!-- Download Report -->
                 <button type="button" onclick="downloadOrdersDashboardReport()"
-                  class="w-full sm:w-auto flex items-center justify-center gap-1.5 px-3 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-xl text-xs font-bold transition shadow-2xs cursor-pointer active:scale-95"
+                  class="orders-mobile-hide w-full sm:w-auto flex items-center justify-center gap-1.5 px-3 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-xl text-xs font-bold transition shadow-2xs cursor-pointer active:scale-95"
                   title="Download Excel/CSV Report">
                   <span class="material-symbols-outlined text-[17px]">download</span>
                   <span>Export</span>
@@ -4280,9 +4296,10 @@
 
                 <!-- Refresh -->
                 <button type="button" onclick="refreshOrdersFromDB(this)" id="btn-refresh-orders"
-                  class="w-full sm:w-auto flex items-center justify-center p-2 bg-white hover:bg-slate-50 text-slate-700 rounded-xl border border-slate-200 transition shadow-2xs cursor-pointer active:scale-95"
+                  class="flex items-center justify-center gap-1.5 px-3 py-2 bg-white hover:bg-slate-50 text-slate-700 rounded-xl border border-slate-200 text-xs font-bold transition shadow-2xs cursor-pointer active:scale-95"
                   title="Refresh Live Orders from Database">
                   <span class="material-symbols-outlined text-[18px]">sync</span>
+                  <span class="sm:hidden">Refresh</span>
                 </button>
               </div>
             </div>
@@ -4428,7 +4445,7 @@
           <div id="subview-orders-history" class="space-y-4 hidden">
 
             <!-- 2. Fulfillment Pipeline Funnel: 4 Connected Interactive Stages -->
-            <div class="bg-white rounded-2xl border border-slate-200/90 p-4 sm:p-5 shadow-2xs">
+            <div class="orders-desktop-lg-only bg-white rounded-2xl border border-slate-200/90 p-4 sm:p-5 shadow-2xs">
               <div class="flex items-center justify-between mb-3.5">
                 <div>
                   <h3 class="text-sm font-black text-slate-900 uppercase tracking-wide flex items-center gap-2">
@@ -4437,7 +4454,7 @@
                   </h3>
                 </div>
                 <span
-                  class="text-[11px] bg-slate-100 text-slate-700 font-extrabold px-3 py-1 rounded-full border border-slate-200">
+                  class="text-[11px] bg-slate-100 text-slate-700 font-extrabold px-3 py-1 rounded-full border border-slate-200 whitespace-nowrap shrink-0">
                   5 Active Stages
                 </span>
               </div>
@@ -4445,7 +4462,7 @@
               <div class="flex overflow-x-auto pb-2 sm:grid sm:grid-cols-3 lg:grid-cols-5 gap-2.5 sm:gap-3 custom-scrollbar snap-x snap-mandatory">
                 <!-- 1. Placed -->
                 <div onclick="filterOrderHistoryByStatus('PLACED')"
-                  class="min-w-[150px] sm:min-w-0 shrink-0 snap-start bg-gradient-to-br from-blue-50/70 via-white to-blue-50/30 p-3.5 sm:p-4 rounded-2xl border border-blue-200 hover:border-blue-400 hover:shadow-md shadow-sm transition-all duration-200 cursor-pointer group flex flex-col justify-between relative overflow-hidden">
+                  class="min-w-[175px] sm:min-w-0 shrink-0 snap-start bg-gradient-to-br from-blue-50/70 via-white to-blue-50/30 p-3.5 sm:p-4 rounded-2xl border border-blue-200 hover:border-blue-400 hover:shadow-md shadow-sm transition-all duration-200 cursor-pointer group flex flex-col justify-between relative overflow-hidden">
                   <div class="flex items-center justify-between">
                     <span class="text-xs font-black text-blue-900 flex items-center gap-1.5 uppercase tracking-wider">
                       <span class="w-2.5 h-2.5 rounded-full bg-blue-600 ring-2 ring-blue-300/50"></span>
@@ -4463,14 +4480,14 @@
                   <div class="flex items-center justify-between pt-1.5 border-t border-blue-100/80 text-[10px]">
                     <span class="text-blue-700 font-semibold">Booked &amp; Reserved</span>
                     <span
-                      class="text-blue-600 font-bold group-hover:translate-x-0.5 transition-transform flex items-center">View
+                      class="text-blue-600 font-bold group-hover:translate-x-0.5 transition-transform flex items-center whitespace-nowrap shrink-0 ml-2">View
                       &rarr;</span>
                   </div>
                 </div>
 
                 <!-- 2. Packed -->
                 <div onclick="filterOrderHistoryByStatus('PACKED')"
-                  class="min-w-[150px] sm:min-w-0 shrink-0 snap-start bg-gradient-to-br from-purple-50/70 via-white to-purple-50/30 p-3.5 sm:p-4 rounded-2xl border border-purple-200 hover:border-purple-400 hover:shadow-md shadow-sm transition-all duration-200 cursor-pointer group flex flex-col justify-between relative overflow-hidden">
+                  class="min-w-[175px] sm:min-w-0 shrink-0 snap-start bg-gradient-to-br from-purple-50/70 via-white to-purple-50/30 p-3.5 sm:p-4 rounded-2xl border border-purple-200 hover:border-purple-400 hover:shadow-md shadow-sm transition-all duration-200 cursor-pointer group flex flex-col justify-between relative overflow-hidden">
                   <div class="flex items-center justify-between">
                     <span class="text-xs font-black text-purple-900 flex items-center gap-1.5 uppercase tracking-wider">
                       <span class="w-2.5 h-2.5 rounded-full bg-purple-600 ring-2 ring-purple-300/50"></span>
@@ -4488,14 +4505,14 @@
                   <div class="flex items-center justify-between pt-1.5 border-t border-purple-100/80 text-[10px]">
                     <span class="text-purple-700 font-semibold">Ready for Dispatch</span>
                     <span
-                      class="text-purple-600 font-bold group-hover:translate-x-0.5 transition-transform flex items-center">View
+                      class="text-purple-600 font-bold group-hover:translate-x-0.5 transition-transform flex items-center whitespace-nowrap shrink-0 ml-2">View
                       &rarr;</span>
                   </div>
                 </div>
 
                 <!-- 3. Shipped -->
                 <div onclick="filterOrderHistoryByStatus('SHIPPED')"
-                  class="min-w-[150px] sm:min-w-0 shrink-0 snap-start bg-gradient-to-br from-amber-50/70 via-white to-amber-50/30 p-3.5 sm:p-4 rounded-2xl border border-amber-200 hover:border-amber-400 hover:shadow-md shadow-sm transition-all duration-200 cursor-pointer group flex flex-col justify-between relative overflow-hidden">
+                  class="min-w-[175px] sm:min-w-0 shrink-0 snap-start bg-gradient-to-br from-amber-50/70 via-white to-amber-50/30 p-3.5 sm:p-4 rounded-2xl border border-amber-200 hover:border-amber-400 hover:shadow-md shadow-sm transition-all duration-200 cursor-pointer group flex flex-col justify-between relative overflow-hidden">
                   <div class="flex items-center justify-between">
                     <span class="text-xs font-black text-amber-900 flex items-center gap-1.5 uppercase tracking-wider">
                       <span class="w-2.5 h-2.5 rounded-full bg-amber-600 ring-2 ring-amber-300/50"></span>
@@ -4513,14 +4530,14 @@
                   <div class="flex items-center justify-between pt-1.5 border-t border-amber-100/80 text-[10px]">
                     <span class="text-amber-800 font-semibold">In Transit / Courier</span>
                     <span
-                      class="text-amber-700 font-bold group-hover:translate-x-0.5 transition-transform flex items-center">View
+                      class="text-amber-700 font-bold group-hover:translate-x-0.5 transition-transform flex items-center whitespace-nowrap shrink-0 ml-2">View
                       &rarr;</span>
                   </div>
                 </div>
 
                 <!-- 4. Out for Delivery -->
                 <div onclick="filterOrderHistoryByStatus('OUT_FOR_DELIVERY')"
-                  class="min-w-[150px] sm:min-w-0 shrink-0 snap-start bg-gradient-to-br from-orange-50/70 via-white to-orange-50/30 p-3.5 sm:p-4 rounded-2xl border border-orange-200 hover:border-orange-400 hover:shadow-md shadow-sm transition-all duration-200 cursor-pointer group flex flex-col justify-between relative overflow-hidden">
+                  class="min-w-[175px] sm:min-w-0 shrink-0 snap-start bg-gradient-to-br from-orange-50/70 via-white to-orange-50/30 p-3.5 sm:p-4 rounded-2xl border border-orange-200 hover:border-orange-400 hover:shadow-md shadow-sm transition-all duration-200 cursor-pointer group flex flex-col justify-between relative overflow-hidden">
                   <div class="flex items-center justify-between">
                     <span class="text-xs font-black text-orange-900 flex items-center gap-1.5 uppercase tracking-wider">
                       <span class="w-2.5 h-2.5 rounded-full bg-orange-600 ring-2 ring-orange-300/50"></span>
@@ -4538,14 +4555,14 @@
                   <div class="flex items-center justify-between pt-1.5 border-t border-orange-100/80 text-[10px]">
                     <span class="text-orange-800 font-semibold">With Courier Rider</span>
                     <span
-                      class="text-orange-700 font-bold group-hover:translate-x-0.5 transition-transform flex items-center">View
+                      class="text-orange-700 font-bold group-hover:translate-x-0.5 transition-transform flex items-center whitespace-nowrap shrink-0 ml-2">View
                       &rarr;</span>
                   </div>
                 </div>
 
                 <!-- 5. Delivered -->
                 <div onclick="filterOrderHistoryByStatus('DELIVERED')"
-                  class="min-w-[150px] sm:min-w-0 shrink-0 snap-start bg-gradient-to-br from-emerald-50/70 via-white to-emerald-50/30 p-3.5 sm:p-4 rounded-2xl border border-emerald-200 hover:border-emerald-400 hover:shadow-md shadow-sm transition-all duration-200 cursor-pointer group flex flex-col justify-between relative overflow-hidden">
+                  class="min-w-[175px] sm:min-w-0 shrink-0 snap-start bg-gradient-to-br from-emerald-50/70 via-white to-emerald-50/30 p-3.5 sm:p-4 rounded-2xl border border-emerald-200 hover:border-emerald-400 hover:shadow-md shadow-sm transition-all duration-200 cursor-pointer group flex flex-col justify-between relative overflow-hidden">
                   <div class="flex items-center justify-between">
                     <span
                       class="text-xs font-black text-emerald-900 flex items-center gap-1.5 uppercase tracking-wider">
@@ -4564,7 +4581,7 @@
                   <div class="flex items-center justify-between pt-1.5 border-t border-emerald-100/80 text-[10px]">
                     <span class="text-emerald-800 font-semibold">Handed to Customer</span>
                     <span
-                      class="text-emerald-700 font-bold group-hover:translate-x-0.5 transition-transform flex items-center">View
+                      class="text-emerald-700 font-bold group-hover:translate-x-0.5 transition-transform flex items-center whitespace-nowrap shrink-0 ml-2">View
                       &rarr;</span>
                   </div>
                 </div>
@@ -4585,24 +4602,26 @@
                 </div>
 
                 <!-- Staff Filter & Action Buttons -->
-                <div class="flex flex-wrap items-center gap-2 shrink-0">
+                <div class="flex flex-col sm:flex-row sm:items-center gap-2 w-full md:w-auto shrink-0">
                   <select id="order-history-staff-filter" onchange="filterOrdersHistoryTable()"
-                    class="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 outline-none">
+                    class="w-full sm:w-auto px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 outline-none">
                     <option value="ALL">All Staff Members</option>
                     <!-- Populated by JS -->
                   </select>
-                  <button type="button" onclick="downloadOrdersHistoryCSV()"
-                    class="px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer shadow-xs active:scale-95 leading-tight"
-                    title="Download Order History as CSV">
-                    <span class="material-symbols-outlined text-[16px]">download</span>
-                    <span>Export CSV</span>
-                  </button>
-                  <button type="button" onclick="openBatchPackingSlipsModal()"
-                    class="px-3 py-2 bg-teal-600 hover:bg-teal-700 text-white rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer shadow-xs active:scale-95 leading-tight"
-                    title="Print Packing Slips for all current filtered orders">
-                    <span class="material-symbols-outlined text-[16px]">receipt_long</span>
-                    <span class="min-w-0 text-center leading-tight">Packing Slips (<span id="batch-slips-count">0</span>)</span>
-                  </button>
+                  <div class="orders-mobile-hide grid grid-cols-2 sm:flex items-center gap-2 w-full sm:w-auto">
+                    <button type="button" onclick="downloadOrdersHistoryCSV()"
+                      class="w-full sm:w-auto px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer shadow-xs active:scale-95 leading-tight whitespace-nowrap"
+                      title="Download Order History as CSV">
+                      <span class="material-symbols-outlined text-[16px]">download</span>
+                      <span>Export CSV</span>
+                    </button>
+                    <button type="button" onclick="openBatchPackingSlipsModal()"
+                      class="w-full sm:w-auto px-3 py-2 bg-teal-600 hover:bg-teal-700 text-white rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer shadow-xs active:scale-95 leading-tight whitespace-nowrap"
+                      title="Print Packing Slips for all current filtered orders">
+                      <span class="material-symbols-outlined text-[16px]">receipt_long</span>
+                      <span class="min-w-0 text-center leading-tight">Packing Slips (<span id="batch-slips-count">0</span>)</span>
+                    </button>
+                  </div>
                 </div>
               </div>
 
@@ -4637,10 +4656,14 @@
               </div>
             </div>
 
-            <!-- Orders History Table & Responsive Mobile Cards Container -->
+            <!-- Orders History Table (Single Row-Wise on Desktop & Mobile with Horizontal Scroll) -->
+            <style>
+              #orders-desktop-table-wrap { display: block; }
+              #orders-mobile-cards-container { display: none; }
+            </style>
             <div class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
               <!-- Desktop Table View (md and up) -->
-              <div class="max-md:hidden overflow-x-auto">
+              <div id="orders-desktop-table-wrap" class="overflow-x-auto">
                 <table class="w-full min-w-[1100px] text-left text-xs text-slate-700">
                   <thead
                     class="bg-slate-50 text-slate-500 font-bold border-b border-slate-200 uppercase text-[10px] tracking-wider">

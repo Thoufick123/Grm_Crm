@@ -7624,7 +7624,7 @@ function applyRoleBasedAccessControl(user) {
 // =========================================================================
 function setInboxFilter(filter) {
   INBOX_FILTER = filter;
-  ['all', 'new_leads', 'followup', 'payment_pending', 'unassigned', 'my', 'urgent'].forEach(f => {
+  ['all', 'assigned', 'unassigned', 'new_leads', 'followup', 'payment_pending', 'my', 'urgent'].forEach(f => {
     const btn = document.getElementById(`filter-${f.replace('_', '-')}`) || document.getElementById(`filter-${f}`);
     // btn handled above
     if (btn) {
@@ -8228,9 +8228,27 @@ function renderInboxConversationList() {
 
   const isNewLeadCard = c => (c.replyStatus || 'never_replied') === 'never_replied';
 
-  // Dynamically update counter pills in Inbox header: All, New Leads (Never Replied), Follow-up, Payment Pending
+  // Show Admin pills (All, Assigned, Unassigned) or Staff pills (All, New Leads, Follow-up, Payment Pending)
+  const _showEl = (id, show) => {
+    const el = document.getElementById(id);
+    if (el) el.classList.toggle('hidden', !show);
+  };
+  _showEl('filter-assigned', !isStaffWorkstation);
+  _showEl('filter-unassigned', !isStaffWorkstation);
+  _showEl('filter-new-leads', isStaffWorkstation);
+  _showEl('filter-followup', isStaffWorkstation);
+  _showEl('filter-payment-pending', isStaffWorkstation);
+
+  // Dynamically update counter pills in Inbox header
   const countAllEl = document.getElementById('count-all');
   if (countAllEl) countAllEl.innerText = customerCards.length;
+
+  const isUnassignedCard = (c) => !c.assignedTo || String(c.assignedTo).toUpperCase() === 'UNASSIGNED';
+  const countAssignedEl = document.getElementById('count-assigned');
+  if (countAssignedEl) countAssignedEl.innerText = customerCards.filter(c => !isUnassignedCard(c)).length;
+
+  const countUnassignedEl = document.getElementById('count-unassigned');
+  if (countUnassignedEl) countUnassignedEl.innerText = customerCards.filter(isUnassignedCard).length;
 
   const countNewLeadsEl = document.getElementById('count-new-leads');
   if (countNewLeadsEl) countNewLeadsEl.innerText = customerCards.filter(isNewLeadCard).length;
@@ -8241,8 +8259,19 @@ function renderInboxConversationList() {
   const countPaymentPendingEl = document.getElementById('count-payment-pending');
   if (countPaymentPendingEl) countPaymentPendingEl.innerText = customerCards.filter(isPaymentPendingCard).length;
 
+  // Reset invalid filter if switching role views
+  if (!isStaffWorkstation && ['new_leads', 'followup', 'payment_pending'].includes(INBOX_FILTER)) {
+    INBOX_FILTER = 'all';
+  } else if (isStaffWorkstation && ['assigned', 'unassigned'].includes(INBOX_FILTER)) {
+    INBOX_FILTER = 'all';
+  }
+
   // Filter based on active filter tab
-  if (INBOX_FILTER === 'new_leads') {
+  if (INBOX_FILTER === 'assigned') {
+    if (!isStaffWorkstation) {
+      customerCards = customerCards.filter(c => !isUnassignedCard(c));
+    }
+  } else if (INBOX_FILTER === 'new_leads') {
     customerCards = customerCards.filter(isNewLeadCard);
   } else if (INBOX_FILTER === 'followup') {
     customerCards = customerCards.filter(isFollowupCard);
@@ -8250,7 +8279,7 @@ function renderInboxConversationList() {
     customerCards = customerCards.filter(isPaymentPendingCard);
   } else if (INBOX_FILTER === 'unassigned') {
     if (!isStaffWorkstation) {
-      customerCards = customerCards.filter(c => !c.assignedTo || c.assignedTo === 'UNASSIGNED');
+      customerCards = customerCards.filter(isUnassignedCard);
     }
   } else if (INBOX_FILTER === 'my') {
     customerCards = customerCards.filter(c => isAssignedToCurrentStaff(c, currentUser));
@@ -32053,35 +32082,35 @@ function renderOrdersHistoryTable() {
             ` : ''}
           </div>
 
-          <!-- Action Buttons Bar -->
-          <div class="flex items-center gap-1.5 pt-2 border-t border-slate-100 flex-wrap">
+          <!-- Action Buttons Bar (Single Line) -->
+          <div class="flex items-center gap-1 pt-2 border-t border-slate-100 flex-nowrap overflow-x-auto">
             ${(typeof canUserPerformAction === 'function' && canUserPerformAction('orders', 'edit')) ? `
-              <button type="button" onclick="openEditOrderModal('${ord.id}')" class="flex-1 min-w-[70px] py-1.5 px-2 bg-blue-50 hover:bg-blue-100 text-blue-800 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1 border border-blue-200 cursor-pointer">
-                <span class="material-symbols-outlined text-[15px]">edit</span>
+              <button type="button" onclick="openEditOrderModal('${ord.id}')" class="flex-1 min-w-0 py-1.5 px-1 bg-blue-50 hover:bg-blue-100 text-blue-800 rounded-lg text-[10px] font-bold transition flex items-center justify-center gap-0.5 border border-blue-200 cursor-pointer whitespace-nowrap">
+                <span class="material-symbols-outlined text-[13px] shrink-0">edit</span>
                 <span>Edit</span>
               </button>
             ` : ''}
 
             ${(typeof canUserPerformAction === 'function' && canUserPerformAction('orders', 'delete')) ? `
-              <button type="button" onclick="confirmDeleteOrder('${ord.id}')" class="flex-1 min-w-[70px] py-1.5 px-2 bg-rose-50 hover:bg-rose-100 text-rose-800 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1 border border-rose-200 cursor-pointer">
-                <span class="material-symbols-outlined text-[15px]">delete</span>
+              <button type="button" onclick="confirmDeleteOrder('${ord.id}')" class="flex-1 min-w-0 py-1.5 px-1 bg-rose-50 hover:bg-rose-100 text-rose-800 rounded-lg text-[10px] font-bold transition flex items-center justify-center gap-0.5 border border-rose-200 cursor-pointer whitespace-nowrap">
+                <span class="material-symbols-outlined text-[13px] shrink-0">delete</span>
                 <span>Delete</span>
               </button>
             ` : ''}
 
             ${(typeof canUserPerformAction === 'function' && canUserPerformAction('orders', 'view')) ? `
-              <button type="button" onclick="openOrderPackingSlipModal('${ord.id}')" class="flex-1 min-w-[65px] py-1.5 px-2 bg-teal-50 hover:bg-teal-100 text-teal-800 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1 border border-teal-200 cursor-pointer">
-                <span class="material-symbols-outlined text-[15px]">local_shipping</span>
+              <button type="button" onclick="openOrderPackingSlipModal('${ord.id}')" class="flex-1 min-w-0 py-1.5 px-1 bg-teal-50 hover:bg-teal-100 text-teal-800 rounded-lg text-[10px] font-bold transition flex items-center justify-center gap-0.5 border border-teal-200 cursor-pointer whitespace-nowrap">
+                <span class="material-symbols-outlined text-[13px] shrink-0">local_shipping</span>
                 <span>Slip</span>
               </button>
 
-              <button type="button" onclick="openOrderInvoiceModal('${ord.id}')" class="flex-1 min-w-[65px] py-1.5 px-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1 border border-slate-200 cursor-pointer">
-                <span class="material-symbols-outlined text-[15px]">receipt_long</span>
+              <button type="button" onclick="openOrderInvoiceModal('${ord.id}')" class="flex-1 min-w-0 py-1.5 px-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-[10px] font-bold transition flex items-center justify-center gap-0.5 border border-slate-200 cursor-pointer whitespace-nowrap">
+                <span class="material-symbols-outlined text-[13px] shrink-0">receipt_long</span>
                 <span>Invoice</span>
               </button>
 
-              <button type="button" onclick="selectCustomerChat('${ord.customerId}'); switchView('inbox');" class="flex-1 min-w-[65px] py-1.5 px-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1 border border-emerald-200 cursor-pointer">
-                <span class="material-symbols-outlined text-[15px]">chat</span>
+              <button type="button" onclick="selectCustomerChat('${ord.customerId}'); switchView('inbox');" class="flex-1 min-w-0 py-1.5 px-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 rounded-lg text-[10px] font-bold transition flex items-center justify-center gap-0.5 border border-emerald-200 cursor-pointer whitespace-nowrap">
+                <span class="material-symbols-outlined text-[13px] shrink-0">chat</span>
                 <span>Chat</span>
               </button>
             ` : ''}
