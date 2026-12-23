@@ -850,6 +850,111 @@ function syncLocalConfigFile(accountId, status, phoneNumber, qrCode, label) {
 }
 
 // Fast CRM API Dispatcher with instant local & remote sync priority
+const BRIDGE_RECEIPT_SECRET = process.env.BRIDGE_RECEIPT_SECRET || process.env.BRIDGE_INTERNAL_SECRET || '';
+const WA_STATUS_RANK = { SENDING: 0, SENT: 1, DELIVERED: 2, READ: 3, PLAYED: 4 };
+const PENDING_RECEIPTS = new Map(); // key: `${accountId}::${whatsappMsgId}` -> { accountId, msgId, remoteJid, status, statusCode, ts }
+const PENDING_RECEIPTS_MAX = 500;
+const PENDING_RECEIPTS_TTL_MS = 10 * 60 * 1000;
+
+function isNonDirectReceiptJid(jid) {
+    if (!jid) return false;
+    const lower = String(jid).toLowerCase();
+    return lower.includes('@g.us') || lower === 'status@broadcast' || lower.includes('@broadcast') || lower.includes('@newsletter');
+}
+
+function storePendingReceipt(entry) {
+    if (!entry || !entry.accountId || !entry.msgId || !entry.status) return;
+    const key = `${entry.accountId}::${entry.msgId}`;
+    const existing = PENDING_RECEIPTS.get(key);
+    const nextRank = WA_STATUS_RANK[entry.status] ?? -1;
+    const curRank = existing ? (WA_STATUS_RANK[existing.status] ?? -1) : -1;
+    if (existing && nextRank <= curRank) return;
+    PENDING_RECEIPTS.set(key, { ...entry, ts: Date.now() });
+    if (PENDING_RECEIPTS.size > PENDING_RECEIPTS_MAX) {
+        const now = Date.now();
+        for (const [k, v] of PENDING_RECEIPTS.entries()) {
+            if (now - v.ts > PENDING_RECEIPTS_TTL_MS || PENDING_RECEIPTS.size > PENDING_RECEIPTS_MAX) {
+                PENDING_RECEIPTS.delete(k);
+            }
+        }
+    }
+}
+
+async function processOutboundReceiptEvent({ accountId, msgId, remoteJid = null, status, statusCode = null }) {
+    const cleanAccId = String(accountId || '').trim();
+    const cleanMsgId = String(msgId || '').trim();
+    const cleanStatus = String(status || '').trim().toUpperCase();
+    if (!cleanAccId || !cleanMsgId || !(cleanStatus in WA_STATUS_RANK) || cleanStatus === 'SENDING') return;
+    if (isNonDirectReceiptJid(remoteJid)) return;
+
+    const payload = {
+        message_uid: cleanMsgId,
+        whatsapp_msg_id: cleanMsgId,
+        account_id: cleanAccId,
+        remote_jid: remoteJid || null,
+        status: cleanStatus
+    };
+
+    let persistedStatus = cleanStatus;
+    let shouldStorePending = false;
+    let attemptResult = null;
+    for (let attempt = 1; attempt <= 2; attempt++) {
+        try {
+            attemptResult = await callCrmApi('update_message_status', payload);
+            if (attemptResult && attemptResult.status === 'success') {
+                if (attemptResult.result === 'unmatched') {
+                    shouldStorePending = true;
+                } else if (attemptResult.message_status) {
+                    persistedStatus = String(attemptResult.message_status).toUpperCase();
+                }
+                break;
+            }
+            if (attemptResult && attemptResult.code === 'UNAUTHORIZED') {
+                console.error(`[RECEIPT AUTH REJECTED] account=${cleanAccId} msgId=${cleanMsgId}`);
+                return;
+            }
+        } catch (err) {
+            if (attempt === 2) {
+                shouldStorePending = true;
+                console.error(`[RECEIPT PERSIST ERROR] account=${cleanAccId} msgId=${cleanMsgId}:`, err.message);
+            }
+        }
+    }
+
+    if (shouldStorePending) {
+        storePendingReceipt({ accountId: cleanAccId, msgId: cleanMsgId, remoteJid, status: cleanStatus, statusCode });
+    }
+
+    const emitPayload = {
+        message_uid: (attemptResult && attemptResult.message_uid) || cleanMsgId,
+        whatsapp_msg_id: (attemptResult && attemptResult.whatsapp_msg_id) || cleanMsgId,
+        remote_jid: remoteJid || null,
+        account_id: cleanAccId,
+        status: persistedStatus
+    };
+    io.emit('message_status_update', emitPayload);
+    io.emit('message:status', {
+        ...emitPayload,
+        status: persistedStatus.toLowerCase(),
+        status_code: statusCode
+    });
+}
+
+async function flushPendingReceipt(accountId, whatsappMsgId) {
+    const cleanAccId = String(accountId || '').trim();
+    const cleanMsgId = String(whatsappMsgId || '').trim();
+    if (!cleanAccId || !cleanMsgId) return;
+    const key = `${cleanAccId}::${cleanMsgId}`;
+    const pending = PENDING_RECEIPTS.get(key);
+    if (!pending) return;
+    if (Date.now() - pending.ts > PENDING_RECEIPTS_TTL_MS) {
+        PENDING_RECEIPTS.delete(key);
+        return;
+    }
+    PENDING_RECEIPTS.delete(key);
+    await processOutboundReceiptEvent(pending);
+}
+
 async function callCrmApi(action, postData) {
     const isRemoteEnv = Boolean(process.env.REMOTE_BRIDGE || process.env.RENDER || process.env.HOSTINGER || __dirname.includes('hostingersite'));
     let localHtdocsUrl = null;
@@ -869,6 +974,7 @@ async function callCrmApi(action, postData) {
         'https://maroon-partridge-532881.hostingersite.com',
         CRM_BASE_URL
     ].filter(Boolean) : [
+        process.env.PHP_API_BASE,
         localHtdocsUrl,
         'http://localhost',
         'http://127.0.0.1',
@@ -882,12 +988,19 @@ async function callCrmApi(action, postData) {
     for (const base of candidateUrls) {
         try {
             const isGet = !postData || Object.keys(postData).length === 0;
+            const headers = { 'Content-Type': 'application/json' };
+            if (action === 'update_message_status' && BRIDGE_RECEIPT_SECRET) {
+                headers['X-Bridge-Secret'] = BRIDGE_RECEIPT_SECRET;
+            }
             const resp = await fetch(`${base}/api.php?action=${action}`, {
                 method: isGet ? 'GET' : 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers,
                 body: isGet ? undefined : JSON.stringify(postData),
                 signal: AbortSignal.timeout(3000)
             });
+            if (resp.status === 401 && action === 'update_message_status') {
+                return { status: 'error', code: 'UNAUTHORIZED', httpStatus: 401 };
+            }
             if (resp.ok) {
                 const data = await resp.json().catch(() => null);
                 if (data && !firstSuccess) {
@@ -1754,38 +1867,44 @@ async function initAccountSession(accountId, label = 'WhatsApp Account') {
             }
         });
 
-        // Also detect message read receipts from WhatsApp
+        // Also detect message delivery/read/played receipts from WhatsApp
         sock.ev.on('message-receipt.update', async (receiptUpdates) => {
             try {
                 if (!Array.isArray(receiptUpdates)) return;
                 for (const ru of receiptUpdates) {
-                    if (ru.key?.id && ru.key?.fromMe && ru.receipt && (ru.receipt.readTimestamp || ru.receipt.readAt)) {
-                        console.log(`[READ RECEIPT] message-receipt.update: msgId=${ru.key.id}, account=${accountId}, readAt=${ru.receipt.readTimestamp || ru.receipt.readAt}`);
-                        try {
-                            const r = await fetch(`${PHP_API_BASE}/api.php?action=update_message_status`, {
-                                method: 'POST',
-                                headers: { 'Content-Type': 'application/json' },
-                                body: JSON.stringify({
-                                    message_uid: ru.key.id,
-                                    status: 'READ',
-                                    account_id: accountId
-                                })
-                            });
-                            const resText = await r.text();
-                            console.log(`[READ RECEIPT -> PHP] HTTP ${r.status}: ${resText}`);
-                            io.emit('message_status_update', {
-                                message_uid: ru.key.id,
-                                account_id: accountId,
-                                status: 'READ'
-                            });
-                        } catch (err) {
-                            console.error(`[READ RECEIPT ERROR]:`, err.message);
-                        }
-                    }
-                    if (ru.receipt && (ru.receipt.readTimestamp || ru.receipt.readAt)) {
-                        const jid = ru.key?.remoteJid;
-                        if (!jid || jid.includes('@g.us') || jid === 'status@broadcast') continue;
+                    const jid = ru.key?.remoteJid;
+                    if (!jid || isNonDirectReceiptJid(jid)) continue;
 
+                    // Outbound message receipt (customer received/read/played our sent message)
+                    if (ru.key?.fromMe) {
+                        const rc = ru.receipt || {};
+                        let receiptStatus = null;
+                        let statusCode = null;
+                        if (rc.playedTimestamp || rc.playedAt) {
+                            receiptStatus = 'PLAYED';
+                            statusCode = 5;
+                        } else if (rc.readTimestamp || rc.readAt) {
+                            receiptStatus = 'READ';
+                            statusCode = 4;
+                        } else if (rc.receiptTimestamp || rc.deliveredAt) {
+                            receiptStatus = 'DELIVERED';
+                            statusCode = 3;
+                        }
+                        if (ru.key?.id && receiptStatus) {
+                            await processOutboundReceiptEvent({
+                                accountId,
+                                msgId: ru.key.id,
+                                remoteJid: jid,
+                                status: receiptStatus,
+                                statusCode
+                            });
+                        }
+                        // NEVER clear incoming CRM unread counts on outbound customer read receipts
+                        continue;
+                    }
+
+                    // Inbound read sync (business phone read a customer's incoming message)
+                    if (ru.receipt && (ru.receipt.readTimestamp || ru.receipt.readAt)) {
                         let cleanDigits = jid.split('@')[0].split(':')[0].replace(/[^0-9]/g, '');
                         if (jid.includes('@lid') && LID_TO_PHONE_MAP.has(cleanDigits)) {
                             cleanDigits = LID_TO_PHONE_MAP.get(cleanDigits);
@@ -1840,48 +1959,28 @@ async function initAccountSession(accountId, label = 'WhatsApp Account') {
 
         // Listen for WhatsApp Message Status / Read Receipts (Sent, Delivered, Read/Blue Ticks)
         sock.ev.on('messages.update', async (updates) => {
+            if (!Array.isArray(updates)) return;
             for (const update of updates) {
                 if (!update?.key?.fromMe) continue;
                 const msgId = update?.key?.id;
+                const remoteJid = update?.key?.remoteJid || null;
                 const statusNum = update?.update?.status;
                 if (!msgId || statusNum === undefined || statusNum === null) continue;
+                if (isNonDirectReceiptJid(remoteJid)) continue;
 
-                let statusUpper = 'SENT';
-                if (statusNum === 3) statusUpper = 'DELIVERED';
+                let statusUpper = null;
+                if (statusNum === 2) statusUpper = 'SENT';
+                else if (statusNum === 3) statusUpper = 'DELIVERED';
                 else if (statusNum === 4) statusUpper = 'READ';
                 else if (statusNum === 5) statusUpper = 'PLAYED';
-                else if (statusNum !== 2) continue;
+                else continue;
 
-                console.log(`[MSG STATUS] messages.update: msgId=${msgId}, account=${accountId}, status=${statusUpper} (${statusNum})`);
-                try {
-                    const apiUrl = `${PHP_API_BASE}/api.php?action=update_message_status`;
-                    const r = await fetch(apiUrl, {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({
-                            message_uid: msgId,
-                            status: statusUpper,
-                            account_id: accountId
-                        })
-                    });
-                    const resText = await r.text();
-                    console.log(`[MSG STATUS -> PHP] HTTP ${r.status}: ${resText}`);
-                } catch (err) {
-                    console.error(`[MSG STATUS ERROR]:`, err.message);
-                }
-
-                io.emit('message_status_update', {
-                    message_uid: msgId,
-                    account_id: accountId,
-                    status: statusUpper
-                });
-
-                io.emit('message:status', {
-                    whatsapp_msg_id: msgId,
-                    remote_jid: update.key.remoteJid || null,
-                    status: statusUpper.toLowerCase(),
-                    status_code: statusNum,
-                    account_id: accountId
+                await processOutboundReceiptEvent({
+                    accountId,
+                    msgId,
+                    remoteJid,
+                    status: statusUpper,
+                    statusCode: statusNum
                 });
             }
         });
@@ -3331,21 +3430,25 @@ io.on('connection', (socket) => {
 
             const outboundMsgUid = String(message_uid || messageUid || result?.id || ('msg_out_' + Date.now()));
 
+            const actualAccId = result?.account_id || accountId || 'account_1';
+            const actualWaMsgId = result?.whatsapp_msg_id || result?.message_id || null;
             // Record outbound message in CRM PHP backend so it persists in MySQL across refreshes
             callCrmApi('record_outbound_message', {
                 phone: phone || '',
                 text: text || '',
                 jid: result?.remote_jid || result?.jid || jid || null,
                 remote_jid: result?.remote_jid || result?.jid || jid || null,
-                whatsapp_msg_id: result?.whatsapp_msg_id || result?.message_id || null,
+                whatsapp_msg_id: actualWaMsgId,
                 whatsapp_key: result?.whatsapp_key || null,
-                accountId: accountId || 'account_1',
+                accountId: actualAccId,
                 media_url: persistTarget,
                 media_urls: persistMediaList.length > 1 ? persistMediaList : undefined,
                 customer_id: data.customerId || null,
                 message_uid: outboundMsgUid,
                 temp_client_id: data.temp_client_id || outboundMsgUid,
-                status: 'DELIVERED'
+                status: 'SENT'
+            }).then(() => {
+                if (actualWaMsgId) flushPendingReceipt(actualAccId, actualWaMsgId).catch(() => {});
             }).catch(() => {});
 
             const outboundPayload = {
@@ -4242,14 +4345,18 @@ app.post('/api/send', async (req, res) => {
             : null;
         const target = directPhoneJid || (jid && !jid.includes('@lid') ? jid : (directPhoneJid || jid || phone));
         const result = await sendWhatsAppMessage(target, finalTextToSend, accountId, imageTarget, sendMediaList);
-        if (result?.whatsapp_msg_id) PROCESSED_MESSAGE_IDS.add(result.whatsapp_msg_id);
+        const actualAccId = result?.account_id || accountId || 'account_1';
+        const actualWaMsgId = result?.whatsapp_msg_id || result?.message_id || null;
+        if (actualWaMsgId) PROCESSED_MESSAGE_IDS.add(actualWaMsgId);
         callCrmApi('update_outbound_whatsapp_id', {
             temp_client_id: req.body?.temp_client_id || null,
             message_uid: req.body?.message_uid || req.body?.messageUid || null,
-            whatsapp_msg_id: result?.whatsapp_msg_id || result?.message_id || null,
+            whatsapp_msg_id: actualWaMsgId,
             whatsapp_key: result?.whatsapp_key || null,
             remote_jid: result?.remote_jid || result?.jid || jid || null,
-            account_id: accountId || 'account_1'
+            account_id: actualAccId
+        }).then(() => {
+            if (actualWaMsgId) flushPendingReceipt(actualAccId, actualWaMsgId).catch(() => {});
         }).catch(() => {});
         res.json(result);
     } catch (err) {

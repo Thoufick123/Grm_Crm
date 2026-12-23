@@ -366,13 +366,22 @@ while (true) {
 
     // --- CHECK 6: Message Status / Read Receipt Updates ---
     if (file_exists($statusQueueFile)) {
-        $sq = json_decode(@file_get_contents($statusQueueFile), true) ?: [];
+        $sq = [];
+        $sfp = @fopen($statusQueueFile, 'r');
+        if ($sfp) {
+            if (@flock($sfp, LOCK_SH)) {
+                $rawSq = stream_get_contents($sfp);
+                $sq = $rawSq ? (json_decode($rawSq, true) ?: []) : [];
+                @flock($sfp, LOCK_UN);
+            }
+            fclose($sfp);
+        }
         $maxStatusEpoch = $since;
         foreach ($sq as $su) {
             $suEpoch = (int)($su['timestamp_epoch'] ?? 0);
             $suUid = (string)($su['message_uid'] ?? '');
             $suWaId = (string)($su['whatsapp_msg_id'] ?? '');
-            $suStatus = (string)($su['status'] ?? 'SENT');
+            $suStatus = strtoupper((string)($su['status'] ?? 'SENT'));
             $suKey = $suUid . '|' . $suWaId . '|' . $suStatus . '|' . $suEpoch;
             if ($suEpoch >= ($since - 1) && !isset($emittedStatusKeys[$suKey])) {
                 $emittedStatusKeys[$suKey] = true;
@@ -384,6 +393,7 @@ while (true) {
                         'message_uid' => $suUid,
                         'whatsapp_msg_id' => $suWaId,
                         'account_id' => $su['account_id'] ?? 'account_1',
+                        'remote_jid' => $su['remote_jid'] ?? null,
                         'status' => $suStatus
                     ]
                 ], JSON_UNESCAPED_UNICODE) . "\n\n";

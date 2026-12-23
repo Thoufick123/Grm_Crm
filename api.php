@@ -875,6 +875,15 @@ if (!in_array($action, $publicActions)) {
     // 1. Verify active PHP Session
     $isAuthenticated = !empty($_SESSION['user']) && !empty($_SESSION['user']['id']);
 
+    // 1b. Narrowly scoped server-to-server secret auth ONLY for update_message_status
+    if (!$isAuthenticated && $action === 'update_message_status') {
+        $configuredSecret = (string)(getenv('BRIDGE_RECEIPT_SECRET') ?: (getenv('BRIDGE_INTERNAL_SECRET') ?: ($_ENV['BRIDGE_RECEIPT_SECRET'] ?? ($_ENV['BRIDGE_INTERNAL_SECRET'] ?? ''))));
+        $providedSecret = (string)($_SERVER['HTTP_X_BRIDGE_SECRET'] ?? '');
+        if ($configuredSecret !== '' && $providedSecret !== '' && hash_equals($configuredSecret, $providedSecret)) {
+            $isAuthenticated = true;
+        }
+    }
+
     // 2. Resilient DB-verified Rehydration from X-User-Id header if session expired
     if (!$isAuthenticated && $pdo) {
         $hdrUser = $_SERVER['HTTP_X_USER_ID'] ?? ($_SERVER['HTTP_X_CRM_AUTH_USER'] ?? '');
@@ -2488,14 +2497,21 @@ if ($action === 'update_message_status' && $_SERVER['REQUEST_METHOD'] === 'POST'
     $rawInput = file_get_contents('php://input');
     $postData = json_decode($rawInput, true) ?: $_POST;
 
-    $messageUid = trim($postData['message_uid'] ?? '');
-    $newStatus = strtoupper(trim($postData['status'] ?? ''));
-    $accountId = trim($postData['account_id'] ?? '');
+    $messageUid = trim((string)($postData['message_uid'] ?? ''));
+    $whatsappMsgId = trim((string)($postData['whatsapp_msg_id'] ?? ''));
+    $lookupId = $whatsappMsgId !== '' ? $whatsappMsgId : $messageUid;
+    $newStatus = strtoupper(trim((string)($postData['status'] ?? '')));
+    $accountId = trim((string)($postData['account_id'] ?? ''));
+    $remoteJid = trim((string)($postData['remote_jid'] ?? ''));
 
-    $allowedStatuses = ['SENT', 'DELIVERED', 'READ', 'PLAYED'];
-    if ($messageUid === '' || $accountId === '' || !in_array($newStatus, $allowedStatuses, true)) {
+    $allowedStatuses = ['SENDING', 'SENT', 'DELIVERED', 'READ', 'PLAYED', 'FAILED', 'UNKNOWN'];
+    if (($messageUid === '' && $whatsappMsgId === '') || $accountId === '' || !in_array($newStatus, $allowedStatuses, true)) {
         http_response_code(400);
-        echo json_encode(["status" => "error", "message" => "Invalid message_uid, account_id, or status"]);
+        echo json_encode([
+            "status" => "error",
+            "result" => "rejected",
+            "message" => "Invalid message identifier, account_id, or status"
+        ]);
         exit;
     }
 
@@ -2504,48 +2520,100 @@ if ($action === 'update_message_status' && $_SERVER['REQUEST_METHOD'] === 'POST'
             throw new Exception("Database connection unavailable");
         }
 
-        // Prevent status downgrade (SENT -> DELIVERED -> READ -> PLAYED)
-        $rank = ['SENT' => 1, 'DELIVERED' => 2, 'READ' => 3, 'PLAYED' => 4];
-        $curStmt = $pdo->prepare("SELECT `id`, `message_uid`, `whatsapp_msg_id`, `status` FROM `messages` WHERE (`message_uid` = ? OR `whatsapp_msg_id` = ?) AND `account_id` = ? LIMIT 1");
-        $curStmt->execute([$messageUid, $messageUid, $accountId]);
-        $row = $curStmt->fetch();
+        $rank = ['SENDING' => 0, 'SENT' => 1, 'DELIVERED' => 2, 'READ' => 3, 'PLAYED' => 4];
+        $resultCode = 'unmatched';
+        $canonicalUid = $messageUid !== '' ? $messageUid : $whatsappMsgId;
+        $canonicalWaId = $whatsappMsgId !== '' ? $whatsappMsgId : $messageUid;
+        $finalStatus = $newStatus;
+
+        $pdo->beginTransaction();
+        $curStmt = $pdo->prepare("
+            SELECT `id`, `message_uid`, `whatsapp_msg_id`, `remote_jid`, `status`
+            FROM `messages`
+            WHERE (`whatsapp_msg_id` = ? OR `message_uid` = ? OR `whatsapp_msg_id` = ? OR `message_uid` = ?)
+              AND `account_id` = ?
+              AND `direction` = 'outbound'
+            ORDER BY `id` DESC
+            LIMIT 1
+            FOR UPDATE
+        ");
+        $curStmt->execute([$lookupId, $lookupId, $messageUid ?: $lookupId, $whatsappMsgId ?: $lookupId, $accountId]);
+        $row = $curStmt->fetch(PDO::FETCH_ASSOC);
 
         if ($row) {
-            $curStatus = strtoupper(trim($row['status'] ?? 'SENT'));
-            $curRank = $rank[$curStatus] ?? 1;
-            $newRank = $rank[$newStatus] ?? 1;
-            if ($newRank > $curRank) {
+            $canonicalUid = (string)($row['message_uid'] ?: $canonicalUid);
+            $canonicalWaId = (string)($row['whatsapp_msg_id'] ?: $canonicalWaId);
+            $curStatus = strtoupper(trim((string)($row['status'] ?? 'SENDING')));
+            $curRank = array_key_exists($curStatus, $rank) ? $rank[$curStatus] : -1;
+            $isFailureUpdate = in_array($newStatus, ['FAILED', 'UNKNOWN'], true);
+            $isConfirmedState = in_array($curStatus, ['DELIVERED', 'READ', 'PLAYED'], true);
+
+            $shouldUpdate = false;
+            if ($isFailureUpdate) {
+                $shouldUpdate = !$isConfirmedState && ($curStatus !== $newStatus);
+            } else {
+                $newRank = $rank[$newStatus];
+                $shouldUpdate = ($newRank > $curRank);
+            }
+
+            if ($shouldUpdate) {
                 $upStmt = $pdo->prepare("UPDATE `messages` SET `status` = ? WHERE `id` = ?");
                 $upStmt->execute([$newStatus, $row['id']]);
+                $resultCode = 'updated';
+                $finalStatus = $newStatus;
+            } else {
+                $resultCode = 'unchanged';
+                $finalStatus = $curStatus ?: $newStatus;
+            }
+        }
+        $pdo->commit();
 
-                // Publish to live_status_updates.json for SSE broadcast
-                $statusQueueFile = __DIR__ . '/live_status_updates.json';
-                $statusQueue = file_exists($statusQueueFile) ? (json_decode(@file_get_contents($statusQueueFile), true) ?: []) : [];
-                $statusQueue[] = [
-                    'message_uid' => $row['message_uid'] ?: $messageUid,
-                    'whatsapp_msg_id' => $row['whatsapp_msg_id'] ?: $messageUid,
-                    'account_id' => $accountId,
-                    'status' => $newStatus,
-                    'timestamp_epoch' => time()
-                ];
-                if (count($statusQueue) > 200) {
-                    $statusQueue = array_slice($statusQueue, -200);
+        if ($resultCode === 'updated') {
+            // Atomic read-modify-write publish to live_status_updates.json for SSE broadcast
+            $statusQueueFile = __DIR__ . '/live_status_updates.json';
+            $fp = @fopen($statusQueueFile, 'c+');
+            if ($fp) {
+                if (@flock($fp, LOCK_EX)) {
+                    $rawQ = stream_get_contents($fp);
+                    $statusQueue = $rawQ ? (json_decode($rawQ, true) ?: []) : [];
+                    if (!is_array($statusQueue)) $statusQueue = [];
+                    $statusQueue[] = [
+                        'message_uid' => $canonicalUid,
+                        'whatsapp_msg_id' => $canonicalWaId,
+                        'account_id' => $accountId,
+                        'remote_jid' => $remoteJid !== '' ? $remoteJid : ($row['remote_jid'] ?? null),
+                        'status' => $finalStatus,
+                        'timestamp_epoch' => time()
+                    ];
+                    if (count($statusQueue) > 200) {
+                        $statusQueue = array_slice($statusQueue, -200);
+                    }
+                    ftruncate($fp, 0);
+                    rewind($fp);
+                    fwrite($fp, json_encode($statusQueue));
+                    fflush($fp);
+                    @flock($fp, LOCK_UN);
                 }
-                @file_put_contents($statusQueueFile, json_encode($statusQueue), LOCK_EX);
+                fclose($fp);
             }
         }
 
         echo json_encode([
             "status" => "success",
-            "message" => "Message status updated",
-            "message_uid" => $messageUid,
+            "result" => $resultCode,
+            "message" => "Message status processed ({$resultCode})",
+            "message_uid" => $canonicalUid,
+            "whatsapp_msg_id" => $canonicalWaId,
             "account_id" => $accountId,
-            "message_status" => $newStatus
+            "message_status" => $finalStatus
         ]);
         exit;
     } catch (Exception $e) {
+        if ($pdo && $pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
         http_response_code(500);
-        echo json_encode(["status" => "error", "message" => $e->getMessage()]);
+        echo json_encode(["status" => "error", "result" => "rejected", "message" => $e->getMessage()]);
         exit;
     }
 }
@@ -5199,7 +5267,19 @@ if ($action === 'update_outbound_whatsapp_id' && $_SERVER['REQUEST_METHOD'] === 
     $remoteJid = trim((string)($data['remote_jid'] ?? ''));
     $accountId = trim((string)($data['account_id'] ?? 'account_1'));
     if ($waId !== '' && ($tempId !== '' || $msgUid !== '')) {
-        $stmt = $pdo->prepare("UPDATE `messages` SET `whatsapp_msg_id` = ?, `whatsapp_key_json` = COALESCE(?, `whatsapp_key_json`), `remote_jid` = COALESCE(NULLIF(?, ''), `remote_jid`), `status` = 'DELIVERED' WHERE (`temp_client_id` != '' AND `temp_client_id` = ?) OR (`message_uid` != '' AND `message_uid` = ?) ORDER BY `id` DESC LIMIT 1");
+        $stmt = $pdo->prepare("
+            UPDATE `messages`
+            SET `whatsapp_msg_id` = ?,
+                `whatsapp_key_json` = COALESCE(?, `whatsapp_key_json`),
+                `remote_jid` = COALESCE(NULLIF(?, ''), `remote_jid`),
+                `status` = CASE
+                    WHEN UPPER(COALESCE(`status`, '')) IN ('DELIVERED', 'READ', 'PLAYED') THEN `status`
+                    ELSE 'SENT'
+                END
+            WHERE (`temp_client_id` != '' AND `temp_client_id` = ?) OR (`message_uid` != '' AND `message_uid` = ?)
+            ORDER BY `id` DESC
+            LIMIT 1
+        ");
         $stmt->execute([$waId, $waKey, $remoteJid, $tempId, $msgUid]);
     }
     echo json_encode(['status' => 'success']);
@@ -5697,7 +5777,7 @@ if ($action === 'send_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
             }
             if (!empty($effectiveCustId)) {
                 $accSlot = $sendAccSlot;
-                $deliveryStatus = $isBridgeSuccess ? 'DELIVERED' : (($httpCode === 0) ? 'UNKNOWN' : 'FAILED');
+                $deliveryStatus = $isBridgeSuccess ? 'SENT' : (($httpCode === 0) ? 'UNKNOWN' : 'FAILED');
                 $staffSenderName = !empty($_SESSION['user']['name']) ? $_SESSION['user']['name'] : (!empty($postData['sender_name']) ? $postData['sender_name'] : 'Staff');
 
                 // Ensure WhatsApp key columns exist
@@ -5729,8 +5809,22 @@ if ($action === 'send_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
 
                 if ($existingMsgId) {
-                    $pdo->prepare("UPDATE `messages` SET `status` = ?, `whatsapp_msg_id` = COALESCE(?, `whatsapp_msg_id`), `whatsapp_key_json` = COALESCE(?, `whatsapp_key_json`), `remote_jid` = COALESCE(?, `remote_jid`), `media_url` = COALESCE(?, `media_url`), `media_type` = COALESCE(?, `media_type`) WHERE `id` = ?")
-                        ->execute([$deliveryStatus, $waMsgId, $waKeyJson, $remoteJid, $mediaUrl, $mediaType, $existingMsgId]);
+                    $pdo->prepare("
+                        UPDATE `messages`
+                        SET `status` = CASE
+                                WHEN UPPER(COALESCE(`status`, '')) = 'PLAYED' THEN `status`
+                                WHEN UPPER(COALESCE(`status`, '')) = 'READ' AND UPPER(?) != 'PLAYED' THEN `status`
+                                WHEN UPPER(COALESCE(`status`, '')) = 'DELIVERED' AND UPPER(?) NOT IN ('READ', 'PLAYED') THEN `status`
+                                WHEN UPPER(COALESCE(`status`, '')) = 'SENT' AND UPPER(?) IN ('SENDING', 'UNKNOWN') THEN `status`
+                                ELSE ?
+                            END,
+                            `whatsapp_msg_id` = COALESCE(?, `whatsapp_msg_id`),
+                            `whatsapp_key_json` = COALESCE(?, `whatsapp_key_json`),
+                            `remote_jid` = COALESCE(?, `remote_jid`),
+                            `media_url` = COALESCE(?, `media_url`),
+                            `media_type` = COALESCE(?, `media_type`)
+                        WHERE `id` = ?
+                    ")->execute([$deliveryStatus, $deliveryStatus, $deliveryStatus, $deliveryStatus, $waMsgId, $waKeyJson, $remoteJid, $mediaUrl, $mediaType, $existingMsgId]);
                     $savedMysqlId = (int)$existingMsgId;
                 } else {
                     $stmt = $pdo->prepare("
@@ -5971,8 +6065,22 @@ if ($action === 'record_outbound_message' && $_SERVER['REQUEST_METHOD'] === 'POS
                     ]);
                     $savedMysqlId = (int)$pdo->lastInsertId();
                 } else {
-                    $pdo->prepare("UPDATE `messages` SET `status` = ?, `whatsapp_msg_id` = COALESCE(?, `whatsapp_msg_id`), `whatsapp_key_json` = COALESCE(?, `whatsapp_key_json`), `remote_jid` = COALESCE(?, `remote_jid`), `media_url` = COALESCE(?, `media_url`), `media_type` = COALESCE(?, `media_type`) WHERE `id` = ?")
-                        ->execute([$outStatus, $waMsgId, $waKeyJson, $remoteJid, $mediaUrl, $mediaType, $existingMsgId]);
+                    $pdo->prepare("
+                        UPDATE `messages`
+                        SET `status` = CASE
+                                WHEN UPPER(COALESCE(`status`, '')) = 'PLAYED' THEN `status`
+                                WHEN UPPER(COALESCE(`status`, '')) = 'READ' AND UPPER(?) != 'PLAYED' THEN `status`
+                                WHEN UPPER(COALESCE(`status`, '')) = 'DELIVERED' AND UPPER(?) NOT IN ('READ', 'PLAYED') THEN `status`
+                                WHEN UPPER(COALESCE(`status`, '')) = 'SENT' AND UPPER(?) IN ('SENDING', 'UNKNOWN') THEN `status`
+                                ELSE ?
+                            END,
+                            `whatsapp_msg_id` = COALESCE(?, `whatsapp_msg_id`),
+                            `whatsapp_key_json` = COALESCE(?, `whatsapp_key_json`),
+                            `remote_jid` = COALESCE(?, `remote_jid`),
+                            `media_url` = COALESCE(?, `media_url`),
+                            `media_type` = COALESCE(?, `media_type`)
+                        WHERE `id` = ?
+                    ")->execute([$outStatus, $outStatus, $outStatus, $outStatus, $waMsgId, $waKeyJson, $remoteJid, $mediaUrl, $mediaType, $existingMsgId]);
                     $savedMysqlId = (int)$existingMsgId;
                 }
 
@@ -6060,24 +6168,7 @@ if ($action === 'delete_customer' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
-if ($action === 'update_message_status' && $_SERVER['REQUEST_METHOD'] === 'POST') {
-    $input = file_get_contents('php://input');
-    $payload = json_decode($input, true) ?: [];
-    $msgUid = $payload['message_uid'] ?? ($payload['id'] ?? null);
-    $newStatus = $payload['status'] ?? 'FAILED';
-    if ($msgUid && $pdo) {
-        try {
-            $pdo->prepare("UPDATE `messages` SET `status` = ? WHERE `message_uid` = ? OR `id` = ?")->execute([$newStatus, (string)$msgUid, (string)$msgUid]);
-            echo json_encode(["status" => "success", "message_uid" => $msgUid, "new_status" => $newStatus]);
-            exit;
-        } catch (Exception $e) {
-            echo json_encode(["status" => "error", "message" => $e->getMessage()]);
-            exit;
-        }
-    }
-    echo json_encode(["status" => "error", "message" => "Missing message_uid or database"]);
-    exit;
-}
+// Duplicate update_message_status handler removed; consolidated into the primary authenticated monotonic handler above.
 
 // =========================================================================
 // 5. INBOUND WHATSAPP MESSAGE INGESTION & REALTIME SYNC QUEUE
