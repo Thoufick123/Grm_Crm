@@ -41916,6 +41916,8 @@ function openEditOrderModal(orderId) {
   const nameInput = document.getElementById('edit-order-cust-name');
   const phoneInput = document.getElementById('edit-order-cust-phone');
   const addrInput = document.getElementById('edit-order-shipping-address');
+  const custAddrInput = document.getElementById('edit-order-cust-address');
+  if (custAddrInput) custAddrInput.value = (CURRENT_EDIT_ORDER && (CURRENT_EDIT_ORDER.shippingAddress || CURRENT_EDIT_ORDER.shipping_address)) || '';
   const staffSelect = document.getElementById('edit-order-staff-select');
 
   if (nameInput) nameInput.value = ord.customerName || '';
@@ -42470,7 +42472,7 @@ function saveEditedOrder() {
 
   const custName = (document.getElementById('edit-order-cust-name')?.value || '').trim();
   const custPhone = (document.getElementById('edit-order-cust-phone')?.value || '').trim();
-  const address = (document.getElementById('edit-order-shipping-address')?.value || '').trim();
+  const address = (document.getElementById('edit-order-cust-address')?.value || document.getElementById('edit-order-shipping-address')?.value || '').trim();
   const staffSelect = document.getElementById('edit-order-staff-select');
   const statusSelect = document.getElementById('edit-order-status');
   const methodSelect = document.getElementById('edit-order-payment-method');
