@@ -7803,6 +7803,23 @@ if ($action === 'save_order' && $_SERVER['REQUEST_METHOD'] === 'POST') {
 
         $isEditUpdate = !empty($order['isEditUpdate']);
 
+        // Prevent new orders from EVER overwriting an existing order ID (e.g. duplicate W000001 from stale browser cache)
+        if (!$isEditUpdate) {
+            $needNewId = empty($orderId);
+            if (!$needNewId) {
+                $dupChk = $pdo->prepare("SELECT 1 FROM `orders` WHERE `id` = ? LIMIT 1 FOR UPDATE");
+                $dupChk->execute([$orderId]);
+                if ($dupChk->fetchColumn()) {
+                    $needNewId = true;
+                }
+            }
+            if ($needNewId) {
+                $maxNumStmt = $pdo->query("SELECT COALESCE(MAX(CAST(SUBSTRING(`id`, 2) AS UNSIGNED)), 0) FROM `orders` WHERE `id` REGEXP '^W[0-9]+$' FOR UPDATE");
+                $nextNum = ((int)$maxNumStmt->fetchColumn()) + 1;
+                $orderId = 'W' . str_pad((string)$nextNum, 6, '0', STR_PAD_LEFT);
+            }
+        }
+
         // Check and reserve stock atomically (skip re-reserving full stock when editing an existing order)
         if (!$isEditUpdate && !empty($items) && is_array($items)) {
             foreach ($items as $item) {
