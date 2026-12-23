@@ -8378,7 +8378,7 @@ function renderInboxConversationList() {
       customerCards = customerCards.filter(c => !isUnassignedCard(c));
     }
   } else if (INBOX_FILTER === 'new_leads') {
-    customerCards = customerCards.filter(isNewLeadCard);
+    customerCards = customerCards.filter(c => isNewLeadCard(c) && Number(c.unreadCount || c.unread_count || 0) > 0);
   } else if (INBOX_FILTER === 'followup') {
     customerCards = customerCards.filter(isFollowupCard);
   } else if (INBOX_FILTER === 'payment_pending') {
@@ -8412,8 +8412,9 @@ function renderInboxConversationList() {
     let emptyMsg = `No conversations recorded on ${lineName}`;
     if (isStaffWorkstation) {
       const staffName = currentUser ? (currentUser.name || 'your workstation') : 'your workstation';
-      if (INBOX_FILTER === 'new_leads') emptyMsg = `No new leads currently assigned to ${staffName}.`;
+      if (INBOX_FILTER === 'new_leads') emptyMsg = `No unread new leads currently assigned to ${staffName}.`;
       else if (INBOX_FILTER === 'followup') emptyMsg = `No follow-ups currently scheduled for ${staffName}.`;
+      else if (INBOX_FILTER === 'payment_pending') emptyMsg = `No payment pending chats for ${staffName}.`;
       else if (INBOX_FILTER === 'never_replied') emptyMsg = `No un-replied chats assigned to ${staffName}.`;
       else if (INBOX_FILTER === 'awaiting_reply') emptyMsg = `No chats awaiting reply for ${staffName}.`;
       else if (INBOX_FILTER === 'replied') emptyMsg = `No replied chats for ${staffName} yet.`;
