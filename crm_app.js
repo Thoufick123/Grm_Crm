@@ -31473,7 +31473,11 @@ window.renderOrdersModule = renderOrdersModule;
 window.renderOrdersTable = renderOrdersModule;
 
 function updateOrdersPipelineUI() {
-  const orders = (typeof getOrdersDateFilteredList === 'function') ? getOrdersDateFilteredList() : (CRM_STATE?.orders || []);
+  const orders = ((typeof getOrdersDateFilteredList === 'function') ? getOrdersDateFilteredList() : (CRM_STATE?.orders || [])).slice().sort((a, b) => {
+    const na = parseInt(String(a.id || '').replace(/\D/g, ''), 10) || 0;
+    const nb = parseInt(String(b.id || '').replace(/\D/g, ''), 10) || 0;
+    return nb - na;
+  });
   const countPlaced = orders.filter(o => normalizeOrderStatus(o.orderStatus || o.order_status) === 'PLACED').length;
   const countPacked = orders.filter(o => normalizeOrderStatus(o.orderStatus || o.order_status) === 'PACKED').length;
   const countShipped = orders.filter(o => normalizeOrderStatus(o.orderStatus || o.order_status) === 'SHIPPED').length;
@@ -31494,7 +31498,11 @@ function updateOrdersPipelineUI() {
 window.updateOrdersPipelineUI = updateOrdersPipelineUI;
 
 function renderOrdersDashboard() {
-  const orders = (typeof getOrdersDateFilteredList === 'function') ? getOrdersDateFilteredList() : (CRM_STATE?.orders || []);
+  const orders = ((typeof getOrdersDateFilteredList === 'function') ? getOrdersDateFilteredList() : (CRM_STATE?.orders || [])).slice().sort((a, b) => {
+    const na = parseInt(String(a.id || '').replace(/\D/g, ''), 10) || 0;
+    const nb = parseInt(String(b.id || '').replace(/\D/g, ''), 10) || 0;
+    return nb - na;
+  });
 
   // 1. Overall Revenue
   let overallRevenue = 0;
@@ -31588,7 +31596,11 @@ function renderOrdersStaffBreakdown() {
   const tbody = document.getElementById('orders-staff-breakdown-body');
   if (!tbody) return;
 
-  const orders = (typeof getOrdersDateFilteredList === 'function') ? getOrdersDateFilteredList() : (CRM_STATE?.orders || []);
+  const orders = ((typeof getOrdersDateFilteredList === 'function') ? getOrdersDateFilteredList() : (CRM_STATE?.orders || [])).slice().sort((a, b) => {
+    const na = parseInt(String(a.id || '').replace(/\D/g, ''), 10) || 0;
+    const nb = parseInt(String(b.id || '').replace(/\D/g, ''), 10) || 0;
+    return nb - na;
+  });
   const totalOrdersCount = orders.length;
 
   const staffMembers = [...(CRM_STATE?.staffList || [])];
@@ -31781,7 +31793,11 @@ function renderOrdersHistoryTable() {
     return;
   }
 
-  const orders = (typeof getOrdersDateFilteredList === 'function') ? getOrdersDateFilteredList() : (CRM_STATE?.orders || []);
+  const orders = ((typeof getOrdersDateFilteredList === 'function') ? getOrdersDateFilteredList() : (CRM_STATE?.orders || [])).slice().sort((a, b) => {
+    const na = parseInt(String(a.id || '').replace(/\D/g, ''), 10) || 0;
+    const nb = parseInt(String(b.id || '').replace(/\D/g, ''), 10) || 0;
+    return nb - na;
+  });
   const searchInput = document.getElementById('order-history-search');
   const searchVal = (searchInput ? searchInput.value : '').toLowerCase().trim();
   const staffFilter = document.getElementById('order-history-staff-filter');
@@ -32874,7 +32890,11 @@ function downloadOrdersDashboardReport() {
 
   const fromVal = document.getElementById('orders-filter-date-from')?.value || '';
   const toVal = document.getElementById('orders-filter-date-to')?.value || '';
-  const orders = (typeof getOrdersDateFilteredList === 'function') ? getOrdersDateFilteredList() : (CRM_STATE?.orders || []);
+  const orders = ((typeof getOrdersDateFilteredList === 'function') ? getOrdersDateFilteredList() : (CRM_STATE?.orders || [])).slice().sort((a, b) => {
+    const na = parseInt(String(a.id || '').replace(/\D/g, ''), 10) || 0;
+    const nb = parseInt(String(b.id || '').replace(/\D/g, ''), 10) || 0;
+    return nb - na;
+  });
 
   let overallRevenue = 0;
   let paidOnlineTotal = 0;
@@ -32951,7 +32971,11 @@ window.downloadOrdersDashboardReport = downloadOrdersDashboardReport;
 function downloadStaffOrdersReport() {
   const fromVal = document.getElementById('orders-filter-date-from')?.value || '';
   const toVal = document.getElementById('orders-filter-date-to')?.value || '';
-  const orders = (typeof getOrdersDateFilteredList === 'function') ? getOrdersDateFilteredList() : (CRM_STATE?.orders || []);
+  const orders = ((typeof getOrdersDateFilteredList === 'function') ? getOrdersDateFilteredList() : (CRM_STATE?.orders || [])).slice().sort((a, b) => {
+    const na = parseInt(String(a.id || '').replace(/\D/g, ''), 10) || 0;
+    const nb = parseInt(String(b.id || '').replace(/\D/g, ''), 10) || 0;
+    return nb - na;
+  });
 
   const staffMembers = [...(CRM_STATE?.staffList || [])];
   if (!staffMembers.some(s => s.id === 'admin' || s.name === 'Super Admin')) {
@@ -34037,7 +34061,11 @@ window.openOrderPackingSlipModal = openOrderPackingSlipModal;
 
 // Opens batch packing slip modal for all currently filtered orders
 function openBatchPackingSlipsModal() {
-  const orders = (typeof getOrdersDateFilteredList === 'function') ? getOrdersDateFilteredList() : (CRM_STATE?.orders || []);
+  const orders = ((typeof getOrdersDateFilteredList === 'function') ? getOrdersDateFilteredList() : (CRM_STATE?.orders || [])).slice().sort((a, b) => {
+    const na = parseInt(String(a.id || '').replace(/\D/g, ''), 10) || 0;
+    const nb = parseInt(String(b.id || '').replace(/\D/g, ''), 10) || 0;
+    return nb - na;
+  });
 
   // Filter if stage or staff or search active
   const searchInput = (document.getElementById('order-history-search')?.value || '').toLowerCase().trim();
