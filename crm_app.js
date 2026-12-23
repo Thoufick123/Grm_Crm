@@ -39031,11 +39031,12 @@ function updateBadgeCounters() {
     }
   }
 
+  // Leave #count-new-leads and #count-followup to renderInboxQueue() (single source of truth)
   const countNewLeads = document.getElementById('count-new-leads');
-  if (countNewLeads) countNewLeads.innerText = newLeadsCount;
+  if (countNewLeads && !document.getElementById('filter-new-leads')) countNewLeads.innerText = newLeadsCount;
 
   const countFollowup = document.getElementById('count-followup');
-  if (countFollowup) countFollowup.innerText = followupCount;
+  if (countFollowup && !document.getElementById('filter-followup')) countFollowup.innerText = followupCount;
 
   // Sidenav WhatsApp Inbox Badge (Strictly 1 count per person who sent messages):
   const bUnread = document.getElementById('badge-total-unread');
