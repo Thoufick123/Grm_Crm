@@ -3017,24 +3017,56 @@ async function sendWhatsAppMessage(target, text, accountId = null, mediaUrl = nu
             sent = await activeAcc.sock.sendMessage(jid, sendOptions);
         }
     } else if (primaryMedia) {
-        console.log(`[Outbound Media Send via ${activeAcc.connectedNumber || activeAcc.id}] Dispatching image to ${jid} with caption: "${finalText.slice(0, 50)}..."`);
-        const imgBuf = await getImageBuffer(primaryMedia);
-        if (imgBuf) {
-            try {
-                const sendOptions = {
-                    image: imgBuf,
-                    mimetype: detectImageMime(imgBuf)
-                };
-                if (!isGenericPhotoText) {
-                    sendOptions.caption = finalText;
+        const isVideoMedia = typeof primaryMedia === 'string' && (
+            /^data:video\//i.test(primaryMedia) ||
+            /\.(mp4|webm|mov|m4v)(\?|$)/i.test(primaryMedia)
+        );
+        if (isVideoMedia) {
+            console.log(`[Outbound Video Send via ${activeAcc.connectedNumber || activeAcc.id}] Dispatching video to ${jid}`);
+            let vidBuf = null;
+            let vidMime = 'video/mp4';
+            const dm = String(primaryMedia).match(/^data:(video\/[^;,]+)/i);
+            if (dm) {
+                vidMime = dm[1].split(';')[0];
+                const b64Part = primaryMedia.split(',')[1] || '';
+                vidBuf = Buffer.from(b64Part, 'base64');
+            } else {
+                vidBuf = await getImageBuffer(primaryMedia);
+                if (/\.webm(\?|$)/i.test(primaryMedia)) vidMime = 'video/webm';
+                else if (/\.mov(\?|$)/i.test(primaryMedia)) vidMime = 'video/quicktime';
+            }
+            if (vidBuf && vidBuf.length > 0) {
+                try {
+                    const vidOpts = { video: vidBuf, mimetype: vidMime };
+                    if (!isGenericPhotoText && !/^\[Video/i.test(finalText)) {
+                        vidOpts.caption = finalText;
+                    }
+                    sent = await activeAcc.sock.sendMessage(jid, vidOpts);
+                    console.log(`[Outbound Video Delivered] Video delivered to ${jid} (ID: ${sent?.key?.id})`);
+                } catch (vErr) {
+                    console.warn('[Video Send Failed, Falling back to Text]:', vErr.message);
                 }
-                sent = await activeAcc.sock.sendMessage(jid, sendOptions);
-                console.log(`[Outbound Media Delivered] Image delivered to ${jid} (ID: ${sent?.key?.id})`);
-            } catch (err) {
-                console.warn('[Image Send Failed, Falling back to Text]:', err.message);
             }
         } else {
-            console.warn(`[Outbound Media] Could not buffer image ${String(primaryMedia).slice(0, 60)}, sending text fallback`);
+            console.log(`[Outbound Media Send via ${activeAcc.connectedNumber || activeAcc.id}] Dispatching image to ${jid} with caption: "${finalText.slice(0, 50)}..."`);
+            const imgBuf = await getImageBuffer(primaryMedia);
+            if (imgBuf) {
+                try {
+                    const sendOptions = {
+                        image: imgBuf,
+                        mimetype: detectImageMime(imgBuf)
+                    };
+                    if (!isGenericPhotoText) {
+                        sendOptions.caption = finalText;
+                    }
+                    sent = await activeAcc.sock.sendMessage(jid, sendOptions);
+                    console.log(`[Outbound Media Delivered] Image delivered to ${jid} (ID: ${sent?.key?.id})`);
+                } catch (err) {
+                    console.warn('[Image Send Failed, Falling back to Text]:', err.message);
+                }
+            } else {
+                console.warn(`[Outbound Media] Could not buffer image ${String(primaryMedia).slice(0, 60)}, sending text fallback`);
+            }
         }
     }
 

@@ -9711,7 +9711,18 @@ function renderChatMessages() {
         `;
       } else if (validPhotos.length === 1) {
         const single = validPhotos[0];
-        const safeCaptionAttr = typeof escapeHtml === 'function' ? escapeHtml(cleanCaption || 'WhatsApp Photo') : (cleanCaption || 'WhatsApp Photo');
+        const isVideoItem = (typeof msg !== 'undefined' && msg && msg.media_type === 'video') || (typeof single.src === 'string' && (/^data:video\//i.test(single.src) || /\.(mp4|webm|mov|m4v)(\?|$)/i.test(single.src)));
+        const safeCaptionAttr = typeof escapeHtml === 'function' ? escapeHtml(cleanCaption || (isVideoItem ? 'WhatsApp Video' : 'WhatsApp Photo')) : (cleanCaption || 'WhatsApp Photo');
+        if (isVideoItem) {
+          contentHtml = `
+            <div class="space-y-1.5 max-w-[340px]">
+              <div class="rounded-2xl overflow-hidden border border-slate-200/90 shadow-sm" style="background:#0f172a;">
+                <video src="${single.src}" controls playsinline preload="metadata" class="w-full max-h-[360px] rounded-2xl block mx-auto"></video>
+              </div>
+              ${cleanCaption && !/^\[Video Clip\]$/i.test(cleanCaption.trim()) ? `<p class="text-xs leading-relaxed font-normal px-0.5">${(typeof escapeHtml === 'function' ? escapeHtml(cleanCaption) : cleanCaption).replace(/\n/g, '<br>')}</p>` : ''}
+            </div>
+          `;
+        } else {
         contentHtml = `
           <div class="space-y-2 max-w-[340px]">
             <div class="group relative rounded-2xl overflow-hidden border border-slate-200/90 bg-slate-900/5 shadow-sm hover:shadow-md transition cursor-pointer" onclick="openImageLightbox('${single.src.replace(/'/g, "\\'")}', '${safeCaptionAttr.replace(/'/g, "\\'")}')">
@@ -9728,6 +9739,7 @@ function renderChatMessages() {
             ${cleanCaption ? `<p class="text-xs leading-relaxed font-normal px-0.5">${(typeof escapeHtml === 'function' ? escapeHtml(cleanCaption) : cleanCaption).replace(/\n/g, '<br>')}</p>` : ''}
           </div>
         `;
+        }
       } else {
         const safeAlbumKey = String(msgId).replace(/[^a-zA-Z0-9_-]/g, '_');
         window.CHAT_ALBUM_CACHE[safeAlbumKey] = validPhotos.map(p => p.src);
@@ -15477,6 +15489,265 @@ function useChatCameraPhoto() {
   }
 }
 window.useChatCameraPhoto = useChatCameraPhoto;
+
+// --- LIVE VIDEO CLIP CAPTURE & SEND FOR WHATSAPP INBOX ---
+let _chatVideoStream = null;
+let _chatVideoRecorder = null;
+let _chatVideoChunks = [];
+let _chatVideoBlob = null;
+let _chatVideoPreviewUrl = null;
+let _chatVideoTimer = null;
+let _chatVideoSeconds = 0;
+
+function stopChatVideoStream() {
+  if (_chatVideoTimer) { clearInterval(_chatVideoTimer); _chatVideoTimer = null; }
+  if (_chatVideoRecorder && _chatVideoRecorder.state !== 'inactive') {
+    try { _chatVideoRecorder.stop(); } catch (e) {}
+  }
+  _chatVideoRecorder = null;
+  if (_chatVideoStream) {
+    _chatVideoStream.getTracks().forEach(t => t.stop());
+    _chatVideoStream = null;
+  }
+}
+
+function closeChatVideoCapture() {
+  stopChatVideoStream();
+  if (_chatVideoPreviewUrl) {
+    URL.revokeObjectURL(_chatVideoPreviewUrl);
+    _chatVideoPreviewUrl = null;
+  }
+  _chatVideoBlob = null;
+  _chatVideoChunks = [];
+  const modal = document.getElementById('modal-chat-video-capture');
+  if (modal) modal.classList.add('hidden');
+}
+window.closeChatVideoCapture = closeChatVideoCapture;
+
+function openChatVideoCapture() {
+  const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '');
+  if (isMobile || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === 'undefined') {
+    const fileInput = document.getElementById('chat-video-file-input');
+    if (fileInput) fileInput.click();
+    return;
+  }
+
+  let modal = document.getElementById('modal-chat-video-capture');
+  if (!modal) {
+    modal = document.createElement('div');
+    modal.id = 'modal-chat-video-capture';
+    modal.className = 'fixed inset-0 z-[9999] bg-slate-900/75 backdrop-blur-xs flex items-center justify-center p-4';
+    document.body.appendChild(modal);
+  }
+
+  modal.innerHTML = `
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden flex flex-col">
+      <div class="px-4 py-3 text-white flex items-center justify-between" style="background: linear-gradient(90deg, #047857, #0f766e);">
+        <h3 class="text-sm font-extrabold flex items-center gap-1.5">
+          <span class="material-symbols-outlined text-[18px]">videocam</span>
+          <span>Record Video Clip</span>
+          <span id="chat-video-timer-badge" class="hidden ml-2 px-2 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-mono font-bold">00:00</span>
+        </h3>
+        <button type="button" onclick="closeChatVideoCapture()" class="p-1 rounded-lg hover:bg-white/20 cursor-pointer text-white">
+          <span class="material-symbols-outlined text-[20px]">close</span>
+        </button>
+      </div>
+      <div id="chat-video-stage" class="relative flex items-center justify-center min-h-[240px]" style="background:#0f172a;">
+        <video id="chat-video-live" autoplay playsinline muted class="w-full max-h-[360px] object-contain"></video>
+        <video id="chat-video-preview" controls playsinline class="hidden w-full max-h-[360px] object-contain"></video>
+        <div id="chat-video-error" class="hidden p-6 text-center space-y-3 bg-white w-full">
+          <div class="w-12 h-12 mx-auto rounded-full bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-600">
+            <span class="material-symbols-outlined text-[24px]">videocam_off</span>
+          </div>
+          <p id="chat-video-error-msg" class="text-xs font-bold text-slate-700"></p>
+          <p class="text-[11px] text-slate-500">Connect a webcam or choose a video clip from your device instead.</p>
+          <button type="button" onclick="closeChatVideoCapture(); document.getElementById('chat-video-file-input')?.click();" class="inline-flex items-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow cursor-pointer">
+            <span class="material-symbols-outlined text-[16px]">video_library</span>
+            <span>Choose Video from Device</span>
+          </button>
+        </div>
+      </div>
+      <div class="p-3 bg-slate-50 border-t border-slate-200 flex items-center justify-center gap-2 flex-wrap">
+        <button type="button" id="btn-vid-start" onclick="startChatVideoRecording()" class="px-5 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow cursor-pointer">
+          <span class="material-symbols-outlined text-[16px]">fiber_manual_record</span>
+          <span>Start Recording</span>
+        </button>
+        <button type="button" id="btn-vid-stop" onclick="stopChatVideoRecording()" class="hidden px-5 py-2 bg-slate-800 hover:bg-slate-900 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow cursor-pointer">
+          <span class="material-symbols-outlined text-[16px]">stop</span>
+          <span>Stop</span>
+        </button>
+        <button type="button" id="btn-vid-retake" onclick="retakeChatVideoRecording()" class="hidden px-4 py-2 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded-xl text-xs font-bold cursor-pointer">Retake</button>
+        <button type="button" id="btn-vid-send" onclick="useChatVideoClip()" class="hidden px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow cursor-pointer">
+          <span class="material-symbols-outlined text-[16px]">send</span>
+          <span>Send Video</span>
+        </button>
+        <button type="button" id="btn-vid-pick" onclick="closeChatVideoCapture(); document.getElementById('chat-video-file-input')?.click();" class="px-3 py-2 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded-xl text-xs font-bold flex items-center gap-1 cursor-pointer">
+          <span class="material-symbols-outlined text-[15px]">upload_file</span>
+          <span>Upload</span>
+        </button>
+      </div>
+    </div>
+  `;
+  modal.classList.remove('hidden');
+
+  navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: true })
+    .catch(() => navigator.mediaDevices.getUserMedia({ video: true, audio: false }))
+    .then(stream => {
+      _chatVideoStream = stream;
+      const v = document.getElementById('chat-video-live');
+      if (v) v.srcObject = stream;
+    })
+    .catch(err => {
+      const stage = document.getElementById('chat-video-stage');
+      if (stage) stage.style.background = '#ffffff';
+      document.getElementById('chat-video-live')?.classList.add('hidden');
+      document.getElementById('btn-vid-start')?.classList.add('hidden');
+      document.getElementById('btn-vid-pick')?.classList.add('hidden');
+      const errEl = document.getElementById('chat-video-error');
+      if (errEl) errEl.classList.remove('hidden');
+      const msgEl = document.getElementById('chat-video-error-msg');
+      if (msgEl) msgEl.textContent = 'Camera not available: ' + (err.message || err);
+    });
+}
+window.openChatVideoCapture = openChatVideoCapture;
+
+function startChatVideoRecording() {
+  if (!_chatVideoStream) return;
+  _chatVideoChunks = [];
+  _chatVideoBlob = null;
+  _chatVideoSeconds = 0;
+
+  let options = {};
+  if (MediaRecorder.isTypeSupported('video/webm;codecs=vp9,opus')) options.mimeType = 'video/webm;codecs=vp9,opus';
+  else if (MediaRecorder.isTypeSupported('video/webm')) options.mimeType = 'video/webm';
+  else if (MediaRecorder.isTypeSupported('video/mp4')) options.mimeType = 'video/mp4';
+
+  const rec = new MediaRecorder(_chatVideoStream, options);
+  _chatVideoRecorder = rec;
+  rec.ondataavailable = (e) => { if (e.data && e.data.size > 0) _chatVideoChunks.push(e.data); };
+  rec.onstop = () => {
+    const mime = rec.mimeType || 'video/webm';
+    _chatVideoBlob = new Blob(_chatVideoChunks, { type: mime });
+    if (_chatVideoPreviewUrl) URL.revokeObjectURL(_chatVideoPreviewUrl);
+    _chatVideoPreviewUrl = URL.createObjectURL(_chatVideoBlob);
+    const live = document.getElementById('chat-video-live');
+    const prev = document.getElementById('chat-video-preview');
+    if (live) live.classList.add('hidden');
+    if (prev) { prev.src = _chatVideoPreviewUrl; prev.classList.remove('hidden'); }
+    document.getElementById('btn-vid-stop')?.classList.add('hidden');
+    document.getElementById('btn-vid-retake')?.classList.remove('hidden');
+    document.getElementById('btn-vid-send')?.classList.remove('hidden');
+    document.getElementById('chat-video-timer-badge')?.classList.add('hidden');
+  };
+  rec.start(250);
+
+  document.getElementById('btn-vid-start')?.classList.add('hidden');
+  document.getElementById('btn-vid-stop')?.classList.remove('hidden');
+  const badge = document.getElementById('chat-video-timer-badge');
+  if (badge) { badge.textContent = '00:00'; badge.classList.remove('hidden'); }
+  _chatVideoTimer = setInterval(() => {
+    _chatVideoSeconds++;
+    const mm = String(Math.floor(_chatVideoSeconds / 60)).padStart(2, '0');
+    const ss = String(_chatVideoSeconds % 60).padStart(2, '0');
+    if (badge) badge.textContent = mm + ':' + ss;
+    if (_chatVideoSeconds >= 60) stopChatVideoRecording(); // 60s max clip
+  }, 1000);
+}
+window.startChatVideoRecording = startChatVideoRecording;
+
+function stopChatVideoRecording() {
+  if (_chatVideoTimer) { clearInterval(_chatVideoTimer); _chatVideoTimer = null; }
+  if (_chatVideoRecorder && _chatVideoRecorder.state !== 'inactive') {
+    _chatVideoRecorder.stop();
+  }
+}
+window.stopChatVideoRecording = stopChatVideoRecording;
+
+function retakeChatVideoRecording() {
+  if (_chatVideoPreviewUrl) { URL.revokeObjectURL(_chatVideoPreviewUrl); _chatVideoPreviewUrl = null; }
+  _chatVideoBlob = null;
+  _chatVideoChunks = [];
+  document.getElementById('chat-video-preview')?.classList.add('hidden');
+  document.getElementById('chat-video-live')?.classList.remove('hidden');
+  document.getElementById('btn-vid-retake')?.classList.add('hidden');
+  document.getElementById('btn-vid-send')?.classList.add('hidden');
+  document.getElementById('btn-vid-start')?.classList.remove('hidden');
+}
+window.retakeChatVideoRecording = retakeChatVideoRecording;
+
+function dispatchVideoBlobToChat(fileOrBlob, fileName = 'video_clip.webm') {
+  if (!fileOrBlob) return;
+  const maxBytes = 16 * 1024 * 1024; // WhatsApp 16MB clip limit
+  if (fileOrBlob.size > maxBytes) {
+    alert('Video is too large (' + (fileOrBlob.size / (1024 * 1024)).toFixed(1) + ' MB). Please keep video clips under 16 MB.');
+    return;
+  }
+  const cust = (CRM_STATE.customers || []).find(c => String(c.id) === String(ACTIVE_CUSTOMER_ID));
+  if (!cust) {
+    alert('Please select a customer chat first.');
+    return;
+  }
+  const reader = new FileReader();
+  reader.onload = async () => {
+    const dataUrl = reader.result;
+    const msgUid = 'msg_out_' + Date.now() + '_' + Math.floor(Math.random() * 1000);
+    const timeStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const msgObj = {
+      id: msgUid,
+      message_uid: msgUid,
+      temp_client_id: msgUid,
+      sender: 'staff',
+      direction: 'outbound',
+      text: '[Video Clip]',
+      message_text: '[Video Clip]',
+      media_type: 'video',
+      media_url: dataUrl,
+      time: timeStr,
+      time_str: timeStr,
+      timestamp: timeStr,
+      status: 'PENDING'
+    };
+    if (!CRM_STATE.conversations) CRM_STATE.conversations = {};
+    if (!Array.isArray(CRM_STATE.conversations[cust.id])) CRM_STATE.conversations[cust.id] = [];
+    CRM_STATE.conversations[cust.id].push(msgObj);
+    cust.lastMessage = '[Video Clip]';
+    if (typeof renderInbox === 'function') renderInbox();
+    if (typeof renderChatMessages === 'function') renderChatMessages();
+    if (typeof dispatchWhatsAppOutbound === 'function') {
+      await dispatchWhatsAppOutbound(cust.phone || cust.whatsapp, '[Video Clip]', msgObj, cust.jid || null, cust.account_id || ACTIVE_SEND_ACCOUNT_ID, false, dataUrl, cust.id, dataUrl);
+    }
+    if (typeof persistOutboundMessageToBackend === 'function') {
+      persistOutboundMessageToBackend({
+        customer_id: cust.id,
+        phone: cust.phone || cust.whatsapp || '',
+        text: '[Video Clip]',
+        media_url: dataUrl,
+        type: 'video',
+        message_uid: msgUid,
+        temp_client_id: msgUid,
+        accountId: cust.account_id || ACTIVE_SEND_ACCOUNT_ID || 'account_1'
+      });
+    }
+  };
+  reader.readAsDataURL(fileOrBlob);
+}
+
+function useChatVideoClip() {
+  if (!_chatVideoBlob) return;
+  const blob = _chatVideoBlob;
+  closeChatVideoCapture();
+  dispatchVideoBlobToChat(blob, 'video_' + Date.now() + '.webm');
+}
+window.useChatVideoClip = useChatVideoClip;
+
+function handleChatVideoFileSelected(event) {
+  const file = event?.target?.files?.[0];
+  if (event?.target) event.target.value = '';
+  if (!file) return;
+  dispatchVideoBlobToChat(file, file.name || 'video_clip.mp4');
+}
+window.handleChatVideoFileSelected = handleChatVideoFileSelected;
+
 
 function handleChatImageFileSelected(event) {
   // RBAC Guard: Only users with inbox.create permission can upload images
