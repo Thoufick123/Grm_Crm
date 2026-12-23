@@ -5769,13 +5769,24 @@ function renderPhoneSwitcherDropdown() {
       : (isConn && !isStaffNum ? (acc.connected_number || CRM_STATE?.whatsappAccount?.phoneNumber || 'Awaiting Link') : (isScanning ? 'Scan QR Code' : (acc.connected_number || 'Awaiting Link')));
     const targetSlot = String(acc.id || acc.account_slot || '').trim().toLowerCase();
     const isTargetPrimary = targetSlot === 'account_1' || targetSlot === '1' || targetSlot.includes('primary');
-    const custCount = (CRM_STATE?.customers || []).filter(c => {
-      const q = (CRM_STATE?.queries || []).find(qry => qry.customerId === c.id);
-      const accId = String(c.accountId || c.account_id || (q ? (q.accountId || q.account_id) : '') || 'account_1').trim().toLowerCase();
-      const isAccPrimary = accId === 'account_1' || accId === '1' || accId.includes('primary') || !accId || accId === 'null' || accId === 'undefined';
-      if (isTargetPrimary) return isAccPrimary;
-      return accId === targetSlot || targetSlot.includes(accId);
-    }).length;
+    let custCount = 0;
+    if (CRM_STATE?.queryCounts && CRM_STATE.queryCounts.byAccount) {
+      Object.entries(CRM_STATE.queryCounts.byAccount).forEach(([k, v]) => {
+        const lk = String(k || '').trim().toLowerCase();
+        const cntVal = (typeof v === 'object' && v !== null) ? Number(v.total || 0) : Number(v || 0);
+        const isAccPrimary = lk === 'account_1' || lk === '1' || lk.includes('primary') || !lk || lk === 'null' || lk === 'undefined';
+        if (isTargetPrimary ? isAccPrimary : (lk === targetSlot || targetSlot.includes(lk))) {
+          custCount += cntVal;
+        }
+      });
+    } else {
+      custCount = (CRM_STATE?.queries || []).filter(q => {
+        const accId = String(q.accountId || q.account_id || 'account_1').trim().toLowerCase();
+        const isAccPrimary = accId === 'account_1' || accId === '1' || accId.includes('primary') || !accId || accId === 'null' || accId === 'undefined';
+        if (isTargetPrimary) return isAccPrimary;
+        return accId === targetSlot || targetSlot.includes(accId);
+      }).length;
+    }
 
     return `
       <div onclick="switchActiveWhatsAppLine('${acc.id}', '${rawCleanDigits.length >= 7 ? acc.connected_number : ''}', '${acc.label || 'Line ' + (index + 1)}')" class="p-2.5 rounded-xl hover:bg-slate-50 cursor-pointer transition flex items-center justify-between group ${isCurrent ? 'bg-emerald-50/80 border border-emerald-300' : ''}">
