@@ -1791,7 +1791,7 @@ if ($action === 'get_state' || $action === 'get_all') {
         // 7. Orders (Lazy loaded on-demand for Orders module / Executive Dashboard)
         $orders = [];
         if (!$isInboxScope) {
-            $oStmt = $pdo->query("SELECT * FROM `orders` ORDER BY `created_at` DESC");
+            $oStmt = $pdo->query("SELECT * FROM `orders` ORDER BY CAST(SUBSTRING(`id`, 2) AS UNSIGNED) DESC, `created_at` DESC");
             $orders = $oStmt->fetchAll();
             foreach ($orders as &$o) {
                 if (!empty($o['items_json']) && is_string($o['items_json'])) {
@@ -8160,7 +8160,7 @@ if ($action === 'get_orders') {
             echo json_encode(["status" => "success", "orders" => []]);
             exit;
         }
-        $stmt = $pdo->query("SELECT * FROM `orders` ORDER BY `created_at` DESC");
+        $stmt = $pdo->query("SELECT * FROM `orders` ORDER BY CAST(SUBSTRING(`id`, 2) AS UNSIGNED) DESC, `created_at` DESC");
         $orders = $stmt->fetchAll();
         foreach ($orders as &$o) {
             if (!empty($o['items_json']) && is_string($o['items_json'])) {
