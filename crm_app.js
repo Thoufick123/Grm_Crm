@@ -17845,6 +17845,7 @@ window.resetInboxViewFilters = resetInboxViewFilters;
 
 // Live WhatsApp Inbox Refresh Controller (Provides visual time confirmation)
 async function refreshInboxDataNow(btn) {
+  if (typeof window.syncCountsFromServer === 'function') window.syncCountsFromServer(true);
   const icon = btn ? btn.querySelector('.material-symbols-outlined') : null;
   const label = document.getElementById('header-refresh-inbox-label');
   if (icon) icon.classList.add('animate-spin');
