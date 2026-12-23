@@ -2244,6 +2244,8 @@
             </div>
 
 
+            <!-- Collapsible Quick Templates & Languages Panel (Hidden by default; toggled by bolt icon in composer) -->
+            <div id="inbox-quick-tools-panel" class="hidden shrink-0 min-w-0">
             <!-- Smart Pre-set Quick-Template Reply Bar (1-Click Feeding Kurti, Frocks, Store Address, etc.) -->
             <div id="inbox-preset-templates-bar"
               class="quick-templates bg-slate-50/95 border-t border-slate-200/90 px-3 py-1.5 flex items-center gap-1.5 overflow-x-auto text-xs shrink-0 custom-chat-scroll min-h-[36px] min-w-0">
@@ -2291,6 +2293,7 @@
                 title="Translate reply to Kannada before sending">
                 ಕನ್ನಡ Kannada
               </button>
+            </div>
             </div>
 
             <!-- Message Input Bar with Photo Upload Support -->
@@ -2553,6 +2556,14 @@
                   class="flex p-2 bg-slate-100 hover:bg-emerald-50 text-slate-600 hover:text-emerald-700 border border-slate-200 hover:border-emerald-300 rounded-xl transition shrink-0 items-center justify-center shadow-2xs cursor-pointer"
                   title="Record Video Clip or Send Video">
                   <span class="material-symbols-outlined text-[19px]">videocam</span>
+                </button>
+
+                <!-- Quick Templates & Languages Toggle Icon -->
+                <button type="button" id="btn-toggle-quick-tools"
+                  onclick="var p=document.getElementById('inbox-quick-tools-panel');if(!p)return;var isH=p.classList.toggle('hidden');this.classList.toggle('bg-emerald-600',!isH);this.classList.toggle('text-white',!isH);this.classList.toggle('border-emerald-600',!isH);this.classList.toggle('bg-slate-100',isH);this.classList.toggle('text-slate-600',isH);this.classList.toggle('border-slate-200',isH);"
+                  class="flex p-2 bg-slate-100 hover:bg-emerald-50 text-slate-600 hover:text-emerald-700 border border-slate-200 hover:border-emerald-300 rounded-xl transition shrink-0 items-center justify-center shadow-2xs cursor-pointer"
+                  title="Show / Hide Quick Templates &amp; Languages">
+                  <span class="material-symbols-outlined text-[19px]">bolt</span>
                 </button>
 
                 <!-- Input Field: Message Text (Always visible on mobile & desktop) -->
