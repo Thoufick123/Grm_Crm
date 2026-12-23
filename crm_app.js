@@ -9274,6 +9274,28 @@ function renderChatMessages() {
 
   if (messages.length === 0) {
     const emptyFp = `empty_${ACTIVE_CUSTOMER_ID}`;
+    if (ACTIVE_CUSTOMER_ID && (!window._EMPTY_FETCHED_CIDS || !window._EMPTY_FETCHED_CIDS.has(ACTIVE_CUSTOMER_ID))) {
+      if (!window._EMPTY_FETCHED_CIDS) window._EMPTY_FETCHED_CIDS = new Set();
+      window._EMPTY_FETCHED_CIDS.add(ACTIVE_CUSTOMER_ID);
+      const _cidToFetch = ACTIVE_CUSTOMER_ID;
+      const _custObj = (CRM_STATE.customers || []).find(c => c && String(c.id) === String(_cidToFetch));
+      const _phoneParam = _custObj && (_custObj.phone || _custObj.whatsapp) ? `&phone=${encodeURIComponent(_custObj.phone || _custObj.whatsapp)}` : '';
+      fetch(`api.php?action=get_customer_messages&customer_id=${encodeURIComponent(_cidToFetch)}${_phoneParam}`)
+        .then(r => r.json())
+        .then(res => {
+          const fetched = (res && Array.isArray(res.messages)) ? res.messages : (res && res.data && Array.isArray(res.data.messages) ? res.data.messages : []);
+          if (fetched.length > 0 && window.CRM_STATE && CRM_STATE.conversations) {
+            CRM_STATE.conversations[_cidToFetch] = fetched;
+            if (String(ACTIVE_CUSTOMER_ID) === String(_cidToFetch)) {
+              stream._lastRenderedFingerprint = null;
+              window._FORCE_CHAT_RE_RENDER = true;
+              if (typeof renderChatStream === 'function') renderChatStream();
+              window._FORCE_CHAT_RE_RENDER = false;
+            }
+          }
+        })
+        .catch(() => {});
+    }
     if (stream._lastRenderedFingerprint === emptyFp && !window._FORCE_CHAT_RE_RENDER) {
       return;
     }
@@ -41687,6 +41709,91 @@ function openEditOrderModal(orderId) {
 }
 window.openEditOrderModal = openEditOrderModal;
 
+window.updateEditOrderCustomPcBadge = function () {
+  const badge = document.getElementById('edit-order-custom-pc-badge');
+  if (!badge) return;
+  let total = 0;
+  document.querySelectorAll('#edit-order-custom-attr-rows .edit-order-attr-qty').forEach(inp => {
+    total += Math.max(1, parseInt(inp.value, 10) || 1);
+  });
+  badge.innerText = `${total} pc${total !== 1 ? 's' : ''}`;
+};
+
+window.addEditOrderAttrRow = function () {
+  const wrap = document.getElementById('edit-order-custom-attr-rows');
+  if (!wrap) return;
+  const row = document.createElement('div');
+  row.className = 'flex items-center gap-2 edit-order-attr-row';
+  row.innerHTML = `
+    <input type="text" placeholder="Attribute (e.g. M / Red, L, XL...)"
+      class="flex-1 bg-white border border-slate-200 focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100 rounded-xl px-3 py-2 text-xs text-slate-700 outline-none edit-order-attr-input">
+    <span class="text-[10px] font-bold text-slate-500 uppercase">QTY</span>
+    <input type="number" min="1" value="1" oninput="updateEditOrderCustomPcBadge()"
+      class="w-16 text-center bg-white border border-slate-200 rounded-xl px-2 py-2 text-xs font-bold text-slate-800 outline-none edit-order-attr-qty">
+    <button type="button" onclick="removeEditOrderAttrRow(this)" class="text-slate-400 hover:text-rose-500 px-1 cursor-pointer" title="Remove">
+      <span class="material-symbols-outlined text-[16px]">close</span>
+    </button>
+  `;
+  wrap.appendChild(row);
+  window.updateEditOrderCustomPcBadge();
+};
+
+window.removeEditOrderAttrRow = function (btn) {
+  const wrap = document.getElementById('edit-order-custom-attr-rows');
+  if (!wrap) return;
+  if (wrap.querySelectorAll('.edit-order-attr-row').length > 1) {
+    btn.closest('.edit-order-attr-row').remove();
+  } else {
+    const row = btn.closest('.edit-order-attr-row');
+    row.querySelector('.edit-order-attr-input').value = '';
+    row.querySelector('.edit-order-attr-qty').value = '1';
+  }
+  window.updateEditOrderCustomPcBadge();
+};
+
+window.addCustomItemsToEditOrder = function () {
+  const nameInp = document.getElementById('edit-order-custom-item-name');
+  const itemName = (nameInp ? nameInp.value : '').trim();
+  if (!itemName) {
+    if (typeof showToast === 'function') showToast('Please enter an Item Name.', 'warning');
+    if (nameInp) nameInp.focus();
+    return;
+  }
+  const rows = document.querySelectorAll('#edit-order-custom-attr-rows .edit-order-attr-row');
+  rows.forEach(r => {
+    const attr = (r.querySelector('.edit-order-attr-input')?.value || '').trim() || 'Free Size';
+    const qty = Math.max(1, parseInt(r.querySelector('.edit-order-attr-qty')?.value, 10) || 1);
+    EDIT_ORDER_ITEMS.push({
+      id: 'custom_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+      name: itemName,
+      sku: 'ORDER',
+      size: attr,
+      qty: qty,
+      price: 0,
+      image: ''
+    });
+  });
+  if (nameInp) nameInp.value = '';
+  const wrap = document.getElementById('edit-order-custom-attr-rows');
+  if (wrap) {
+    wrap.innerHTML = `
+      <div class="flex items-center gap-2 edit-order-attr-row">
+        <input type="text" placeholder="Attribute (e.g. M / Red, L, XL...)"
+          class="flex-1 bg-white border border-slate-200 focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100 rounded-xl px-3 py-2 text-xs text-slate-700 outline-none edit-order-attr-input">
+        <span class="text-[10px] font-bold text-slate-500 uppercase">QTY</span>
+        <input type="number" min="1" value="1" oninput="updateEditOrderCustomPcBadge()"
+          class="w-16 text-center bg-white border border-slate-200 rounded-xl px-2 py-2 text-xs font-bold text-slate-800 outline-none edit-order-attr-qty">
+        <button type="button" onclick="removeEditOrderAttrRow(this)" class="text-slate-400 hover:text-rose-500 px-1 cursor-pointer" title="Remove">
+          <span class="material-symbols-outlined text-[16px]">close</span>
+        </button>
+      </div>
+    `;
+  }
+  window.updateEditOrderCustomPcBadge();
+  renderEditOrderItemsList();
+  if (typeof showToast === 'function') showToast(`Added "${itemName}" to order.`, 'success');
+};
+
 function renderEditOrderItemsList() {
   const container = document.getElementById('edit-order-items-list');
   const grandTotalEl = document.getElementById('edit-order-grand-total');
@@ -42057,6 +42164,12 @@ function saveEditedOrder() {
   EDIT_ORDER_ITEMS.forEach(it => {
     grandTotal += (parseFloat(it.price) || 0) * (parseInt(it.qty) || 1);
   });
+  if (grandTotal <= 0) {
+    const advVal = parseFloat(codAdvInput?.value || 0) || 0;
+    const balVal = parseFloat(codBalInput?.value || 0) || 0;
+    const existingTotal = parseFloat(CURRENT_EDIT_ORDER.grandTotal || CURRENT_EDIT_ORDER.grand_total || 0) || 0;
+    grandTotal = Math.max(advVal + balVal, existingTotal);
+  }
 
   const staffId = staffSelect ? staffSelect.value : (CURRENT_EDIT_ORDER.staffId || 'admin');
   const staffObj = (CRM_STATE?.staffList || []).find(s => s.id === staffId);
@@ -48190,8 +48303,8 @@ window.deleteBulkBatch = deleteBulkBatch;
 
       const row = grouped[key];
       const custOrders = (ordersByCust[cid] || []).filter(o => {
-        const oStaff = normalizeStaffId(o.staffId || o.staff_id || staffId);
-        return selectedCanonical === 'ALL' || oStaff === staffId;
+        const oStaff = normalizeStaffId(o.staffId || o.staff_id || o.staffName || staffId);
+        return oStaff === staffId;
       });
       const ordAmt = custOrders.reduce((s, o) => s + Number(o.grandTotal ?? o.grand_total ?? 0), 0);
 

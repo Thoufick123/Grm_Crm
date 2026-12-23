@@ -9157,20 +9157,48 @@
             </button>
           </div>
 
-          <!-- Optional Catalog Adder -->
+          <!-- Item & Attributes Adder (matches Image 3 flow) -->
           <div id="edit-order-catalog-row"
-            class="hidden mb-2.5 p-3 bg-blue-50/60 border border-blue-200 rounded-2xl space-y-2">
-            <span class="text-[10px] font-bold text-blue-900 uppercase tracking-wide block">Select item from catalog to add:</span>
-            <div class="flex items-center gap-2">
-              <select id="edit-order-product-select"
-                class="flex-1 bg-white border border-slate-300 text-slate-800 font-bold rounded-xl px-2.5 py-2 text-xs">
-                <!-- Dynamically populated from products -->
-              </select>
-              <button type="button" onclick="addSelectedProductToEditOrder()"
-                class="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs cursor-pointer shadow-xs">
-                Add
+            class="hidden mb-2.5 p-3.5 bg-white border border-slate-200 rounded-2xl space-y-2.5 shadow-2xs">
+            <div class="flex items-center justify-between">
+              <div class="flex items-center gap-2">
+                <span class="text-[10px] font-extrabold text-slate-700 uppercase tracking-wide">Items &amp; Attributes</span>
+                <span id="edit-order-custom-pc-badge" class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">1 pc</span>
+              </div>
+              <button type="button" onclick="toggleEditOrderCatalogPicker()" class="text-slate-400 hover:text-rose-600 cursor-pointer" title="Close">
+                <span class="material-symbols-outlined text-[17px]">close</span>
               </button>
             </div>
+            <div class="space-y-2">
+              <input type="text" id="edit-order-custom-item-name"
+                placeholder="Item Name (e.g. Feeding Maxi, Baby Frock...)"
+                class="w-full bg-white border border-slate-200 focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100 rounded-xl px-3 py-2 text-xs font-semibold text-slate-800 outline-none">
+              <div id="edit-order-custom-attr-rows" class="space-y-2">
+                <div class="flex items-center gap-2 edit-order-attr-row">
+                  <input type="text" placeholder="Attribute (e.g. M / Red, L, XL...)"
+                    class="flex-1 bg-white border border-slate-200 focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100 rounded-xl px-3 py-2 text-xs text-slate-700 outline-none edit-order-attr-input">
+                  <span class="text-[10px] font-bold text-slate-500 uppercase">QTY</span>
+                  <input type="number" min="1" value="1" oninput="updateEditOrderCustomPcBadge()"
+                    class="w-16 text-center bg-white border border-slate-200 rounded-xl px-2 py-2 text-xs font-bold text-slate-800 outline-none edit-order-attr-qty">
+                  <button type="button" onclick="removeEditOrderAttrRow(this)" class="text-slate-400 hover:text-rose-500 px-1 cursor-pointer" title="Remove">
+                    <span class="material-symbols-outlined text-[16px]">close</span>
+                  </button>
+                </div>
+              </div>
+              <div class="flex items-center justify-between pt-1">
+                <button type="button" onclick="addEditOrderAttrRow()"
+                  class="px-3 py-1.5 border border-dashed border-indigo-300 bg-indigo-50/40 hover:bg-indigo-50 text-indigo-700 rounded-xl text-[11px] font-bold flex items-center gap-1 cursor-pointer transition">
+                  <span>+ Add Attribute</span>
+                </button>
+                <button type="button" onclick="addCustomItemsToEditOrder()"
+                  class="px-4 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold flex items-center gap-1 cursor-pointer shadow-xs transition">
+                  <span class="material-symbols-outlined text-[15px]">add_circle</span>
+                  <span>Add Item</span>
+                </button>
+              </div>
+            </div>
+            <!-- Keep hidden catalog select for compatibility -->
+            <select id="edit-order-product-select" class="hidden"></select>
           </div>
 
           <div id="edit-order-items-list"
