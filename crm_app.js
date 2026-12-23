@@ -49257,79 +49257,31 @@ window.toggleAutoAssignSetting = async function (nextEnabled) {
 
 window.runBackgroundAutoAssign = async function () {
   try {
-    // 1. Run backend MySQL least-loaded auto-assign (enforces enabled & low_threshold server-side)
+    // Server (MySQL with GET_LOCK + atomic UNASSIGNED guard) is the single source of truth
     const res = await fetch('api.php?action=auto_assign_least_loaded', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ auto_check: true })
     });
     const data = await res.json().catch(() => null);
-    if (data && data.auto_enabled === false) return;
-    if (data && typeof data.low_threshold === 'number') {
+    if (!data || data.status !== 'success') return;
+    if (typeof data.low_threshold === 'number') {
       _AUTO_ASSIGN_STATE.lowThreshold = data.low_threshold;
     }
+    if (data.auto_enabled === false) return;
 
-    const threshold = _AUTO_ASSIGN_STATE.lowThreshold || 0;
-    let changed = Boolean(data && data.status === 'success' && (data.assigned_count || 0) > 0);
-
-    // 2. Also auto-assign any live/in-memory unassigned chats (from Socket.IO / live queue) respecting lowThreshold
-    const activeStaff = (CRM_STATE.staffList || []).filter(st => {
-      if (!st) return false;
-      const role = String(st.role || '').toLowerCase();
-      if (role === 'admin' || role === 'super admin' || role === 'superadmin') return false;
-      return !st.status || String(st.status).toUpperCase() === 'ACTIVE';
-    });
-
-    if (activeStaff.length > 0) {
-      const loadMap = {};
-      activeStaff.forEach(st => { loadMap[String(st.id)] = 0; });
-      (CRM_STATE.queries || []).forEach(q => {
-        const aid = String(q?.assignedTo || '');
-        const stUpper = String(q?.status || 'NEW').toUpperCase();
-        if (aid && aid.toUpperCase() !== 'UNASSIGNED' && loadMap[aid] !== undefined && !['RESOLVED', 'CONVERTED', 'DND', 'CLOSED'].includes(stUpper)) {
-          loadMap[aid]++;
+    if ((data.assigned_count || 0) > 0) {
+      // Refresh authoritative state from MySQL so no stale/duplicate owner is ever shown
+      if (typeof loadInitialDataFromBackend === 'function') {
+        await loadInitialDataFromBackend();
+      } else if (typeof fetch === 'function') {
+        const r2 = await fetch('api.php?action=get_all');
+        const d2 = await r2.json().catch(() => null);
+        const payload = d2 && (d2.data || d2);
+        if (payload && typeof applyAuthoritativeDatabaseState === 'function') {
+          applyAuthoritativeDatabaseState(payload);
         }
-      });
-
-      const pickLowestStaff = () => {
-        let best = null;
-        let bestLoad = Infinity;
-        for (let k = 0; k < activeStaff.length; k++) {
-          const cand = activeStaff[k];
-          const cLoad = loadMap[String(cand.id)] || 0;
-          if (threshold > 0 && cLoad >= threshold) continue;
-          if (cLoad < bestLoad) {
-            best = cand;
-            bestLoad = cLoad;
-          }
-        }
-        return best;
-      };
-
-      const unassignedQueries = (CRM_STATE.queries || []).filter(q => q && (!q.assignedTo || String(q.assignedTo).toUpperCase() === 'UNASSIGNED'));
-      for (const q of unassignedQueries) {
-        const chosen = pickLowestStaff();
-        if (!chosen) break; // All staff reached low threshold
-        const chosenId = String(chosen.id);
-        q.assignedTo = chosenId;
-        q.assigned_to = chosenId;
-        if (!q.status || q.status === 'NEW') q.status = 'ASSIGNED';
-        const cust = (CRM_STATE.customers || []).find(c => String(c.id) === String(q.customerId));
-        if (cust) {
-          cust.assignedTo = chosenId;
-          cust.assigned_to = chosenId;
-        }
-        loadMap[chosenId] = (loadMap[chosenId] || 0) + 1;
-        changed = true;
-        fetch('api.php?action=assign_query', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ query_id: q.id, customer_id: q.customerId, staff_id: chosenId, assigned_to: chosenId })
-        }).catch(() => {});
       }
-    }
-
-    if (changed) {
       if (typeof renderInbox === 'function') renderInbox();
       if (typeof updateBadgeCounters === 'function') updateBadgeCounters();
       if (typeof renderBulkAssignView === 'function') renderBulkAssignView();
