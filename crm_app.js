@@ -8355,8 +8355,8 @@ function renderInboxConversationList() {
     .map(f => String(f.customerId || '')));
 
   const isFollowupCard = c => {
-    const s = String(c.status || '').toUpperCase();
-    return s === 'FOLLOW_UP' || s === 'PENDING' || followupCustIds.has(String(c.customerId));
+    const s = String(c.status || '').trim().toUpperCase().replace(/[\s-]+/g, '_');
+    return s === 'FOLLOW_UP' || s === 'FOLLOWUP';
   };
 
   const isPaymentPendingCard = c => {
@@ -8390,7 +8390,7 @@ function renderInboxConversationList() {
   if (countUnassignedEl) countUnassignedEl.innerText = customerCards.filter(isUnassignedCard).length;
 
   const countNewLeadsEl = document.getElementById('count-new-leads');
-  if (countNewLeadsEl) countNewLeadsEl.innerText = customerCards.filter(isNewLeadCard).length;
+  if (countNewLeadsEl) countNewLeadsEl.innerText = customerCards.filter(c => isNewLeadCard(c) && Number(c.unreadCount || c.unread_count || 0) > 0).length;
 
   const countFollowupEl = document.getElementById('count-followup');
   if (countFollowupEl) countFollowupEl.innerText = customerCards.filter(isFollowupCard).length;
@@ -8411,7 +8411,7 @@ function renderInboxConversationList() {
       customerCards = customerCards.filter(c => !isUnassignedCard(c));
     }
   } else if (INBOX_FILTER === 'new_leads') {
-    customerCards = customerCards.filter(isNewLeadCard);
+    customerCards = customerCards.filter(c => isNewLeadCard(c) && Number(c.unreadCount || c.unread_count || 0) > 0);
   } else if (INBOX_FILTER === 'followup') {
     customerCards = customerCards.filter(isFollowupCard);
   } else if (INBOX_FILTER === 'payment_pending') {
@@ -8445,8 +8445,9 @@ function renderInboxConversationList() {
     let emptyMsg = `No conversations recorded on ${lineName}`;
     if (isStaffWorkstation) {
       const staffName = currentUser ? (currentUser.name || 'your workstation') : 'your workstation';
-      if (INBOX_FILTER === 'new_leads') emptyMsg = `No new leads currently assigned to ${staffName}.`;
+      if (INBOX_FILTER === 'new_leads') emptyMsg = `No unread new leads currently assigned to ${staffName}.`;
       else if (INBOX_FILTER === 'followup') emptyMsg = `No follow-ups currently scheduled for ${staffName}.`;
+      else if (INBOX_FILTER === 'payment_pending') emptyMsg = `No payment pending chats for ${staffName}.`;
       else if (INBOX_FILTER === 'never_replied') emptyMsg = `No un-replied chats assigned to ${staffName}.`;
       else if (INBOX_FILTER === 'awaiting_reply') emptyMsg = `No chats awaiting reply for ${staffName}.`;
       else if (INBOX_FILTER === 'replied') emptyMsg = `No replied chats for ${staffName} yet.`;
@@ -17886,6 +17887,7 @@ window.resetInboxViewFilters = resetInboxViewFilters;
 
 // Live WhatsApp Inbox Refresh Controller (Provides visual time confirmation)
 async function refreshInboxDataNow(btn) {
+  if (typeof window.syncCountsFromServer === 'function') window.syncCountsFromServer(true);
   const icon = btn ? btn.querySelector('.material-symbols-outlined') : null;
   const label = document.getElementById('header-refresh-inbox-label');
   if (icon) icon.classList.add('animate-spin');
@@ -39070,11 +39072,12 @@ function updateBadgeCounters() {
     }
   }
 
+  // Leave #count-new-leads and #count-followup to renderInboxQueue() (single source of truth)
   const countNewLeads = document.getElementById('count-new-leads');
-  if (countNewLeads) countNewLeads.innerText = newLeadsCount;
+  if (countNewLeads && !document.getElementById('filter-new-leads')) countNewLeads.innerText = newLeadsCount;
 
   const countFollowup = document.getElementById('count-followup');
-  if (countFollowup) countFollowup.innerText = followupCount;
+  if (countFollowup && !document.getElementById('filter-followup')) countFollowup.innerText = followupCount;
 
   // Sidenav WhatsApp Inbox Badge (Strictly 1 count per person who sent messages):
   const bUnread = document.getElementById('badge-total-unread');
