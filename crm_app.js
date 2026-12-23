@@ -10332,21 +10332,39 @@ function updateLightboxAlbumControls() {
   const prevBtn = document.getElementById('lightbox-prev-btn');
   const nextBtn = document.getElementById('lightbox-next-btn');
   const counterEl = document.getElementById('lightbox-album-counter');
+  const stripWrap = document.getElementById('lightbox-thumb-strip-wrap');
+  const strip = document.getElementById('lightbox-thumb-strip');
   const hasMultiple = Array.isArray(CURRENT_LIGHTBOX_ALBUM) && CURRENT_LIGHTBOX_ALBUM.length > 1;
   if (prevBtn) prevBtn.classList.toggle('hidden', !hasMultiple);
   if (nextBtn) nextBtn.classList.toggle('hidden', !hasMultiple);
   if (counterEl) {
     counterEl.classList.toggle('hidden', !hasMultiple);
     if (hasMultiple) {
-      counterEl.innerText = `${CURRENT_LIGHTBOX_INDEX + 1} / ${CURRENT_LIGHTBOX_ALBUM.length}`;
+      counterEl.innerText = `${CURRENT_LIGHTBOX_INDEX + 1} of ${CURRENT_LIGHTBOX_ALBUM.length}`;
+    }
+  }
+  if (stripWrap) stripWrap.classList.toggle('hidden', !hasMultiple);
+  if (strip && hasMultiple) {
+    strip.innerHTML = CURRENT_LIGHTBOX_ALBUM.map((rawUrl, idx) => {
+      const thumbUrl = resolveAppMediaUrl(rawUrl);
+      const isActive = idx === CURRENT_LIGHTBOX_INDEX;
+      return `<button type="button" data-lb-thumb="${idx}" onclick="event.stopPropagation(); jumpToLightboxIndex(${idx})"
+        class="shrink-0 rounded-md overflow-hidden transition cursor-pointer p-0 bg-white"
+        style="width:52px;height:52px;border:${isActive ? '2.5px solid #059669' : '2px solid transparent'};opacity:${isActive ? '1' : '0.45'};">
+        <img src="${thumbUrl}" alt="" class="w-full h-full object-cover block" loading="lazy">
+      </button>`;
+    }).join('');
+    const activeThumb = strip.querySelector(`[data-lb-thumb="${CURRENT_LIGHTBOX_INDEX}"]`);
+    if (activeThumb && typeof activeThumb.scrollIntoView === 'function') {
+      activeThumb.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
     }
   }
 }
 
-window.navigateLightboxAlbum = function (delta) {
-  if (!Array.isArray(CURRENT_LIGHTBOX_ALBUM) || CURRENT_LIGHTBOX_ALBUM.length <= 1) return;
+window.jumpToLightboxIndex = function (idx) {
+  if (!Array.isArray(CURRENT_LIGHTBOX_ALBUM) || CURRENT_LIGHTBOX_ALBUM.length === 0) return;
   const len = CURRENT_LIGHTBOX_ALBUM.length;
-  CURRENT_LIGHTBOX_INDEX = (CURRENT_LIGHTBOX_INDEX + delta + len) % len;
+  CURRENT_LIGHTBOX_INDEX = ((idx % len) + len) % len;
   const nextSrc = resolveAppMediaUrl(CURRENT_LIGHTBOX_ALBUM[CURRENT_LIGHTBOX_INDEX]);
   CURRENT_LIGHTBOX_SRC = nextSrc;
   CURRENT_LIGHTBOX_ZOOM = 1.0;
@@ -10358,6 +10376,11 @@ window.navigateLightboxAlbum = function (delta) {
   }
   if (zoomPctEl) zoomPctEl.innerText = '100%';
   updateLightboxAlbumControls();
+};
+
+window.navigateLightboxAlbum = function (delta) {
+  if (!Array.isArray(CURRENT_LIGHTBOX_ALBUM) || CURRENT_LIGHTBOX_ALBUM.length <= 1) return;
+  window.jumpToLightboxIndex(CURRENT_LIGHTBOX_INDEX + delta);
 };
 
 window.openImageLightbox = function (msgIdOrSrc, customTitle, albumList = null, startIndex = 0) {
