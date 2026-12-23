@@ -2092,7 +2092,7 @@ function endBrandMaskedCall(saveOutcome = false) {
 
     saveCRMState();
     if (ACTIVE_CUSTOMER_ID === customer.id) renderChatMessages();
-    const qListEl = document.getElementById('inbox-conversation-list') || document.getElementById('conversation-list');
+    const qListEl = document.getElementById('conversation-list-container');
   if (qListEl) {
     qListEl._lastRenderedFingerprint = null;
     qListEl._lastQueueFp = null;
@@ -2162,7 +2162,7 @@ function toggleRevealPhone(customerId) {
   }
   renderChatHeader();
   renderCustomer360Panel();
-  const qListEl = document.getElementById('inbox-conversation-list') || document.getElementById('conversation-list');
+  const qListEl = document.getElementById('conversation-list-container');
   if (qListEl) {
     qListEl._lastRenderedFingerprint = null;
     qListEl._lastQueueFp = null;
@@ -2835,7 +2835,7 @@ function initSocketIO() {
         }
         window._FORCE_CONV_LIST_RENDER = true;
         if (typeof renderInboxConversationList === 'function') {
-          const qListEl = document.getElementById('inbox-conversation-list') || document.getElementById('conversation-list');
+          const qListEl = document.getElementById('conversation-list-container');
   if (qListEl) {
     qListEl._lastRenderedFingerprint = null;
     qListEl._lastQueueFp = null;
@@ -3984,7 +3984,7 @@ function initSSEStream() {
             if (hasAssignmentUpdates) {
               window._FORCE_CONV_LIST_RENDER = true;
               if (typeof renderInboxConversationList === 'function') {
-                const qListEl = document.getElementById('inbox-conversation-list') || document.getElementById('conversation-list');
+                const qListEl = document.getElementById('conversation-list-container');
   if (qListEl) {
     qListEl._lastRenderedFingerprint = null;
     qListEl._lastQueueFp = null;
@@ -7817,7 +7817,7 @@ function setInboxFilter(filter) {
       }
     }
   });
-  const qListEl = document.getElementById('inbox-conversation-list') || document.getElementById('conversation-list');
+  const qListEl = document.getElementById('conversation-list-container');
   if (qListEl) {
     qListEl._lastRenderedFingerprint = null;
     qListEl._lastQueueFp = null;
@@ -10398,7 +10398,7 @@ window.triggerCategorySelection = function (categoryNum, customerId) {
 
   saveCRMState();
   renderChatMessages();
-  const qListEl = document.getElementById('inbox-conversation-list') || document.getElementById('conversation-list');
+  const qListEl = document.getElementById('conversation-list-container');
   if (qListEl) {
     qListEl._lastRenderedFingerprint = null;
     qListEl._lastQueueFp = null;
@@ -16272,7 +16272,7 @@ async function handleSendMessage(event) {
   input.value = '';
   clearChatAttachedImage();
   renderChatMessages();
-  const qListEl = document.getElementById('inbox-conversation-list') || document.getElementById('conversation-list');
+  const qListEl = document.getElementById('conversation-list-container');
   if (qListEl) {
     qListEl._lastRenderedFingerprint = null;
     qListEl._lastQueueFp = null;
@@ -39289,7 +39289,7 @@ let _filterConvTimer = null;
 function filterConversations(val) {
   if (_filterConvTimer) clearTimeout(_filterConvTimer);
   _filterConvTimer = setTimeout(() => {
-    const qListEl = document.getElementById('inbox-conversation-list') || document.getElementById('conversation-list');
+    const qListEl = document.getElementById('conversation-list-container');
   if (qListEl) {
     qListEl._lastRenderedFingerprint = null;
     qListEl._lastQueueFp = null;
@@ -40879,7 +40879,7 @@ async function startAutomatedBroadcast() {
   saveCRMState();
 
   if (typeof renderInboxConversationList === 'function') {
-    const qListEl = document.getElementById('inbox-conversation-list') || document.getElementById('conversation-list');
+    const qListEl = document.getElementById('conversation-list-container');
   if (qListEl) {
     qListEl._lastRenderedFingerprint = null;
     qListEl._lastQueueFp = null;
@@ -43771,7 +43771,7 @@ async function syncCustomerMessagesFromDB(customerId) {
       if (changed) {
         window._FORCE_CONV_LIST_RENDER = true;
         if (typeof renderInboxConversationList === 'function') {
-          const qListEl = document.getElementById('inbox-conversation-list') || document.getElementById('conversation-list');
+          const qListEl = document.getElementById('conversation-list-container');
   if (qListEl) {
     qListEl._lastRenderedFingerprint = null;
     qListEl._lastQueueFp = null;
@@ -48611,7 +48611,7 @@ async function handleSaveEditBulkBatch(e) {
       closeModal('modal-edit-bulk-batch');
       renderBulkAssignList();
       if (typeof renderInboxConversationList === 'function') {
-        const qListEl = document.getElementById('inbox-conversation-list') || document.getElementById('conversation-list');
+        const qListEl = document.getElementById('conversation-list-container');
   if (qListEl) {
     qListEl._lastRenderedFingerprint = null;
     qListEl._lastQueueFp = null;
@@ -48697,7 +48697,7 @@ async function deleteBulkBatch(batchId, batchCode, assignedCount) {
 
       // 4. Update WhatsApp Inbox: Admin shows unassigned leads, Staff hides them
       if (typeof renderInboxConversationList === 'function') {
-        const qListEl = document.getElementById('inbox-conversation-list') || document.getElementById('conversation-list');
+        const qListEl = document.getElementById('conversation-list-container');
   if (qListEl) {
     qListEl._lastRenderedFingerprint = null;
     qListEl._lastQueueFp = null;
