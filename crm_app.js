@@ -8322,8 +8322,8 @@ function renderInboxConversationList() {
     .map(f => String(f.customerId || '')));
 
   const isFollowupCard = c => {
-    const s = String(c.status || '').toUpperCase();
-    return s === 'FOLLOW_UP' || s === 'PENDING' || followupCustIds.has(String(c.customerId));
+    const s = String(c.status || '').trim().toUpperCase().replace(/[\s-]+/g, '_');
+    return s === 'FOLLOW_UP' || s === 'FOLLOWUP';
   };
 
   const isPaymentPendingCard = c => {
@@ -8357,7 +8357,7 @@ function renderInboxConversationList() {
   if (countUnassignedEl) countUnassignedEl.innerText = customerCards.filter(isUnassignedCard).length;
 
   const countNewLeadsEl = document.getElementById('count-new-leads');
-  if (countNewLeadsEl) countNewLeadsEl.innerText = customerCards.filter(isNewLeadCard).length;
+  if (countNewLeadsEl) countNewLeadsEl.innerText = customerCards.filter(c => isNewLeadCard(c) && Number(c.unreadCount || c.unread_count || 0) > 0).length;
 
   const countFollowupEl = document.getElementById('count-followup');
   if (countFollowupEl) countFollowupEl.innerText = customerCards.filter(isFollowupCard).length;
