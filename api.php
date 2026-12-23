@@ -5211,32 +5211,45 @@ if ($action === 'auto_assign_least_loaded' && $_SERVER['REQUEST_METHOD'] === 'PO
 
         $unassigned = ($limit > 0 && $limit < $totalUnassigned) ? array_slice($allUnassigned, 0, $limit) : $allUnassigned;
 
-        // 4. Dynamically assign each unassigned query to the staff member with the lowest current load
-        $updQ = $pdo->prepare("UPDATE queries SET assigned_to = ? WHERE id = ?");
-        $updC = $pdo->prepare("UPDATE customers SET assigned_to = ? WHERE id = ?");
+        // 4. Acquire advisory lock so two admin tabs/requests cannot double-assign the same customer
+        $gotLock = (int)$pdo->query("SELECT COALESCE(GET_LOCK('grm_auto_assign_lock', 2), 0)")->fetchColumn();
+        if (!$gotLock) {
+            echo json_encode(['status' => 'success', 'auto_enabled' => $autoEnabled, 'low_threshold' => $lowThreshold, 'assigned_count' => 0, 'message' => 'Auto-assign already running.']);
+            exit;
+        }
+
+        // Atomic UNASSIGNED guard guarantees only one staff member can ever win a query
+        $updQ = $pdo->prepare("UPDATE queries SET assigned_to = ? WHERE id = ? AND (assigned_to IS NULL OR assigned_to = '' OR UPPER(assigned_to) = 'UNASSIGNED')");
+        $updC = $pdo->prepare("UPDATE customers SET assigned_to = ? WHERE id = ? AND (assigned_to IS NULL OR assigned_to = '' OR UPPER(assigned_to) = 'UNASSIGNED')");
         $totalAssigned = 0;
 
-        foreach ($unassigned as $uq) {
-            $bestId = null;
-            $bestLoad = PHP_INT_MAX;
-            foreach ($loadMap as $sid => $ld) {
-                if ($lowThreshold > 0 && $ld >= $lowThreshold) {
-                    continue; // Staff already reached or exceeded admin's low threshold
+        try {
+            foreach ($unassigned as $uq) {
+                $bestId = null;
+                $bestLoad = PHP_INT_MAX;
+                foreach ($loadMap as $sid => $ld) {
+                    if ($lowThreshold > 0 && $ld >= $lowThreshold) {
+                        continue; // Staff already reached or exceeded admin's low threshold
+                    }
+                    if ($ld < $bestLoad) {
+                        $bestLoad = $ld;
+                        $bestId = $sid;
+                    }
                 }
-                if ($ld < $bestLoad) {
-                    $bestLoad = $ld;
-                    $bestId = $sid;
-                }
-            }
-            if ($bestId === null) break;
+                if ($bestId === null) break;
 
-            $updQ->execute([$bestId, $uq['id']]);
-            if (!empty($uq['customer_id'])) {
-                $updC->execute([$bestId, $uq['customer_id']]);
+                $updQ->execute([$bestId, $uq['id']]);
+                if ($updQ->rowCount() > 0) {
+                    if (!empty($uq['customer_id'])) {
+                        $updC->execute([$bestId, $uq['customer_id']]);
+                    }
+                    $loadMap[$bestId]++;
+                    $assignedNow[$bestId]++;
+                    $totalAssigned++;
+                }
             }
-            $loadMap[$bestId]++;
-            $assignedNow[$bestId]++;
-            $totalAssigned++;
+        } finally {
+            @$pdo->query("SELECT RELEASE_LOCK('grm_auto_assign_lock')");
         }
 
         $distribution = [];
