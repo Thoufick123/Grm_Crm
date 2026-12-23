@@ -23385,7 +23385,9 @@ function renderEnquiriesTable() {
 
   // Render Workload Cards
   if (workloadContainer) {
-    const unassignedCount = CRM_STATE.queries.filter(q => q.assignedTo === 'UNASSIGNED').length;
+    const unassignedCount = (CRM_STATE.queryCounts && typeof CRM_STATE.queryCounts.unassigned === 'number')
+      ? CRM_STATE.queryCounts.unassigned
+      : CRM_STATE.queries.filter(q => !q.assignedTo || q.assignedTo === 'UNASSIGNED').length;
     workloadContainer.innerHTML = `
       <div class="bg-amber-50 border border-amber-200 p-4 rounded-2xl">
         <div class="flex items-center justify-between">
@@ -23396,7 +23398,15 @@ function renderEnquiriesTable() {
         <p class="text-[10px] text-amber-700 mt-1">Awaiting Admin Assignment</p>
       </div>
     ` + CRM_STATE.staffList.map(staff => {
-      const count = CRM_STATE.queries.filter(q => q.assignedTo === staff.id).length;
+      const sIds = [staff.id, staff.username, staff.name, staff.email, staff.phone].filter(Boolean).map(s => String(s).trim().toLowerCase());
+      let count = 0;
+      if (CRM_STATE.queryCounts && CRM_STATE.queryCounts.byStaff) {
+        Object.entries(CRM_STATE.queryCounts.byStaff).forEach(([k, v]) => {
+          if (sIds.includes(String(k).trim().toLowerCase())) count += Number(v.total || 0);
+        });
+      } else {
+        count = CRM_STATE.queries.filter(q => sIds.includes(String(q.assignedTo || q.assigned_to || '').trim().toLowerCase())).length;
+      }
       return `
         <div class="bg-white border border-slate-200 p-4 rounded-2xl shadow-sm">
           <div class="flex items-center justify-between">
@@ -36722,7 +36732,9 @@ function renderStaffTable() {
   // Update KPI counters
   const totalStaff = staffList.length;
   const activeStaff = staffList.filter(s => (s.status || 'ACTIVE') === 'ACTIVE').length;
-  const totalLeadsHandled = (CRM_STATE.queries || []).filter(q => q.assignedTo && q.assignedTo !== 'UNASSIGNED').length;
+  const totalLeadsHandled = (CRM_STATE.queryCounts && typeof CRM_STATE.queryCounts.assigned === 'number')
+    ? CRM_STATE.queryCounts.assigned
+    : (CRM_STATE.queries || []).filter(q => q.assignedTo && q.assignedTo !== 'UNASSIGNED').length;
   const totalOrders = (CRM_STATE.orders || []).length;
 
   const totalEl = document.getElementById('kpi-staff-total');
@@ -36767,11 +36779,19 @@ function renderStaffTable() {
     const quota = staff.dailyQuota || 70;
     const handled = staff.todayHandled || 0;
     const handledPct = quota > 0 ? Math.min(100, Math.round((handled / quota) * 100)) : 0;
-    const activeLeads = (CRM_STATE.queries || []).filter(q =>
-      (q.assignedTo === staff.id || (q.staff && q.staff.id === staff.id)) &&
-      (!q.assignedStaffName || q.assignedStaffName.toLowerCase() === staff.name.toLowerCase()) &&
-      q.status !== 'RESOLVED' && q.status !== 'CLOSED'
-    ).length;
+    const sIds = [staff.id, staff.username, staff.name, staff.email, staff.phone].filter(Boolean).map(s => String(s).trim().toLowerCase());
+    let activeLeads = 0;
+    if (CRM_STATE.queryCounts && CRM_STATE.queryCounts.byStaff) {
+      Object.entries(CRM_STATE.queryCounts.byStaff).forEach(([k, v]) => {
+        if (sIds.includes(String(k).trim().toLowerCase())) activeLeads += Number(v.active || 0);
+      });
+    } else {
+      activeLeads = (CRM_STATE.queries || []).filter(q => {
+        const qAssigned = String(q.assignedTo || q.assigned_to || (q.staff && q.staff.id) || '').trim().toLowerCase();
+        const st = String(q.status || 'OPEN').toUpperCase();
+        return sIds.includes(qAssigned) && st !== 'RESOLVED' && st !== 'CLOSED' && st !== 'DND';
+      }).length;
+    }
     const convertedOrders = (CRM_STATE.orders || []).filter(o =>
       o.staffId === staff.id &&
       (!o.staffName || o.staffName.toLowerCase() === staff.name.toLowerCase())
@@ -38587,6 +38607,7 @@ function updateBadgeCounters() {
         staff.id,
         staff.username,
         staff.name,
+        staff.email,
         staff.phone
       ].filter(Boolean).map(s => String(s).trim().toLowerCase());
 
@@ -48042,14 +48063,27 @@ window.deleteBulkBatch = deleteBulkBatch;
     const selectedStaff = (document.getElementById('sr-staff-filter') || {}).value || 'ALL';
 
     const staffMap = {};
+    const staffCanonical = {};
     ((CRM_STATE.staffList || CRM_STATE.users || CRM_STATE.staff) || []).forEach(u => {
       const displayName = u.name || u.fullName || u.username || u.email || u.staffId || u.id;
-      [u.id, u.staffId, u.staff_id, u.email, u.username].forEach(k => {
+      const canonId = String(u.id || u.staffId || u.staff_id || u.email || u.username || displayName);
+      [u.id, u.staffId, u.staff_id, u.email, u.username, displayName].forEach(k => {
         if (k !== undefined && k !== null && k !== '') {
-          staffMap[String(k)] = displayName;
+          const ks = String(k);
+          staffMap[ks] = displayName;
+          staffMap[ks.toLowerCase()] = displayName;
+          staffCanonical[ks] = canonId;
+          staffCanonical[ks.toLowerCase()] = canonId;
         }
       });
     });
+
+    const normalizeStaffId = (val) => {
+      if (!val || val === 'UNASSIGNED') return 'UNASSIGNED';
+      const s = String(val);
+      return staffCanonical[s] || staffCanonical[s.toLowerCase()] || s;
+    };
+    const selectedCanonical = selectedStaff === 'ALL' ? 'ALL' : normalizeStaffId(selectedStaff);
 
     const customersById = {};
     (CRM_STATE.customers || []).forEach(c => {
@@ -48079,32 +48113,44 @@ window.deleteBulkBatch = deleteBulkBatch;
     let totalRevenue = 0;
 
     queries.forEach(q => {
-      const staffId = q.assignedTo || q.assigned_to || q.staffId || 'UNASSIGNED';
-      if (selectedStaff !== 'ALL' && staffId !== selectedStaff) return;
-
-      const assignDate = toYMD(q.assignedAt || q.assigned_at || q.createdAt || q.created_at || q.updatedAt);
-      if (!assignDate || assignDate < fromDate || assignDate > toDate) return;
+      const rawStaffId = q.assignedTo || q.assigned_to || q.staffId || q.staff_id || 'UNASSIGNED';
+      const staffId = normalizeStaffId(rawStaffId);
+      if (selectedCanonical !== 'ALL' && staffId !== selectedCanonical) return;
 
       const cust = customersById[q.customerId || q.customer_id] || {};
+      const presetVal = (document.getElementById('sr-date-preset') || {}).value || '';
+      const rawDate = q.assignedAt || q.assigned_at || cust.assignedAt || cust.assigned_at || q.createdAt || q.created_at || q.updatedAt || q.updated_at || q.lastMessageAt || q.last_message_at || cust.createdAt || cust.created_at;
+      const assignDate = toYMD(rawDate) || (presetVal === 'all' ? 'Unknown' : '');
+      if (presetVal !== 'all') {
+        if (!assignDate || assignDate < fromDate || assignDate > toDate) return;
+      }
+
       const cid = q.customerId || q.customer_id || q.id;
       const unread = Number(q.unreadCount ?? cust.unreadCount ?? 0);
-      const st = String(q.status || 'OPEN').toUpperCase();
+      const rawSt = String(q.status || cust.status || 'NEW').trim().toUpperCase().replace(/[\s-]+/g, '_');
+      const st = rawSt || 'NEW';
 
       if (cid) {
         uniqueCustIds.add(cid);
         if (unread > 0) uniqueUnreadIds.add(cid);
       }
-      if (st === 'OPEN' || st === 'NEW' || st === 'PENDING' || st === 'IN_PROGRESS') statusTotals.OPEN++;
-      if (st === 'FOLLOW_UP' || st === 'FOLLOWUP') statusTotals.FOLLOW_UP++;
-      if (st === 'RESOLVED' || st === 'CONVERTED') statusTotals.RESOLVED++;
+      if (st === 'FOLLOW_UP' || st === 'FOLLOWUP') {
+        statusTotals.FOLLOW_UP++;
+      } else if (st === 'RESOLVED' || st === 'CONVERTED') {
+        statusTotals.RESOLVED++;
+      } else if (st !== 'CLOSED' && st !== 'DND') {
+        statusTotals.OPEN++;
+      }
 
       const key = `${assignDate}__${staffId}`;
       if (!grouped[key]) {
         grouped[key] = {
           date: assignDate,
           staffId,
-          staffName: staffMap[staffId] || (staffId === 'UNASSIGNED' ? 'Unassigned' : staffId),
+          staffName: staffMap[staffId] || staffMap[rawStaffId] || (staffId === 'UNASSIGNED' ? 'Unassigned' : staffId),
           customers: [],
+          custSet: new Set(),
+          unreadSet: new Set(),
           assigned: 0,
           unread: 0,
           newCnt: 0,
@@ -48122,20 +48168,33 @@ window.deleteBulkBatch = deleteBulkBatch;
 
       const row = grouped[key];
       const custOrders = (ordersByCust[cid] || []).filter(o => {
-        const oStaff = o.staffId || o.staff_id || staffId;
-        return selectedStaff === 'ALL' || oStaff === staffId;
+        const oStaff = normalizeStaffId(o.staffId || o.staff_id || staffId);
+        return selectedCanonical === 'ALL' || oStaff === staffId;
       });
       const ordAmt = custOrders.reduce((s, o) => s + Number(o.grandTotal ?? o.grand_total ?? 0), 0);
 
-      row.assigned++;
-      if (unread > 0) row.unread++;
-      if (st === 'NEW') row.newCnt++;
+      if (cid && !row.custSet.has(cid)) {
+        row.custSet.add(cid);
+        row.assigned++;
+      } else if (!cid) {
+        row.assigned++;
+      }
+      if (unread > 0) {
+        if (cid && !row.unreadSet.has(cid)) {
+          row.unreadSet.add(cid);
+          row.unread++;
+        } else if (!cid) {
+          row.unread++;
+        }
+      }
+      if (st === 'NEW' || st === 'NEW_LEAD' || st === 'NEW_LEADS') row.newCnt++;
       else if (st === 'OPEN') row.openCnt++;
       else if (st === 'PENDING') row.pendingCnt++;
       else if (st === 'IN_PROGRESS') row.inProgCnt++;
       else if (st === 'FOLLOW_UP' || st === 'FOLLOWUP') row.followUpCnt++;
       else if (st === 'RESOLVED' || st === 'CONVERTED') row.resolvedCnt++;
       else if (st === 'CLOSED') row.closedCnt++;
+      else if (st !== 'DND') row.newCnt++;
 
       row.ordersCnt += custOrders.length;
       row.revenue += ordAmt;

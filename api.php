@@ -1654,6 +1654,52 @@ if ($action === 'get_state' || $action === 'get_all') {
             $queries[] = $q;
         }
 
+        // Real server-side counts across ALL queries (unbounded by $queryLimit)
+        $queryCounts = [
+            'total' => 0,
+            'unassigned' => 0,
+            'assigned' => 0,
+            'active_assigned' => 0,
+            'byStaff' => []
+        ];
+        try {
+            $cntSql = "SELECT COALESCE(NULLIF(TRIM(`assigned_to`), ''), 'UNASSIGNED') AS `assigned_key`,
+                              COUNT(*) AS `total_cnt`,
+                              SUM(CASE WHEN UPPER(COALESCE(`status`, 'OPEN')) NOT IN ('RESOLVED', 'CLOSED', 'DND') THEN 1 ELSE 0 END) AS `active_cnt`,
+                              SUM(CASE WHEN UPPER(COALESCE(`status`, '')) = 'RESOLVED' THEN 1 ELSE 0 END) AS `resolved_cnt`,
+                              SUM(CASE WHEN UPPER(COALESCE(`status`, '')) = 'CLOSED' THEN 1 ELSE 0 END) AS `closed_cnt`,
+                              SUM(CASE WHEN UPPER(COALESCE(`status`, '')) = 'DND' THEN 1 ELSE 0 END) AS `dnd_cnt`
+                       FROM `queries`";
+            if ($hasAccountFilter) {
+                $cntSql .= " WHERE `account_id` = ?";
+            }
+            $cntSql .= " GROUP BY `assigned_key`";
+            $cntStmt = $pdo->prepare($cntSql);
+            if ($hasAccountFilter) {
+                $cntStmt->bindValue(1, $accountFilter, PDO::PARAM_STR);
+            }
+            $cntStmt->execute();
+            foreach ($cntStmt->fetchAll() as $cRow) {
+                $aKey = $cRow['assigned_key'];
+                $tot = (int)$cRow['total_cnt'];
+                $act = (int)$cRow['active_cnt'];
+                $queryCounts['total'] += $tot;
+                if (strtoupper($aKey) === 'UNASSIGNED') {
+                    $queryCounts['unassigned'] += $tot;
+                } else {
+                    $queryCounts['assigned'] += $tot;
+                    $queryCounts['active_assigned'] += $act;
+                    $queryCounts['byStaff'][$aKey] = [
+                        'total' => $tot,
+                        'active' => $act,
+                        'resolved' => (int)$cRow['resolved_cnt'],
+                        'closed' => (int)$cRow['closed_cnt'],
+                        'dnd' => (int)$cRow['dnd_cnt']
+                    ];
+                }
+            }
+        } catch (Exception $eCnt) {}
+
         // 6. Conversations map grouped by customer_id (High-Speed Recent Snippets)
         $conversations = [];
         if (!$isDashboardScope) {
@@ -1969,6 +2015,7 @@ if ($action === 'get_state' || $action === 'get_all') {
                 "products" => $products,
                 "customers" => $customers,
                 "queries" => $queries,
+                "queryCounts" => $queryCounts,
                 "conversations" => (object)$conversations,
                 "orders" => $orders,
                 "followups" => $followups,
