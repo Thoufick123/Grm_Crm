@@ -3628,26 +3628,37 @@ function initSSEStream() {
         const parsed = JSON.parse(event.data);
         const d = parsed?.data || parsed;
         const msgUid = d?.message_uid;
+        const waMsgId = d?.whatsapp_msg_id;
         const accId = d?.account_id;
         const rawStatus = d?.status;
-        if (!msgUid || !rawStatus) return;
+        if ((!msgUid && !waMsgId) || !rawStatus) return;
 
         const st = String(rawStatus).toUpperCase();
+        const matchIds = [msgUid, waMsgId].filter(Boolean).map(String);
+        let stateUpdated = false;
         if (typeof CRM_STATE !== 'undefined' && CRM_STATE && CRM_STATE.conversations) {
           Object.values(CRM_STATE.conversations).forEach(list => {
             if (!Array.isArray(list)) return;
             list.forEach(m => {
-              if (m && (m.message_uid === msgUid || m.whatsapp_msg_id === msgUid)) {
-                if (!accId || !m.account_id || m.account_id === accId) {
+              if (!m) return;
+              const isMatch = matchIds.includes(String(m.message_uid || '')) || matchIds.includes(String(m.whatsapp_msg_id || ''));
+              if (isMatch && (!accId || !m.account_id || m.account_id === accId)) {
+                if (m.status !== st) {
                   m.status = st;
+                  stateUpdated = true;
                 }
               }
             });
           });
         }
+        if (stateUpdated && typeof saveCRMState === 'function') saveCRMState();
 
-        const safeId = (typeof CSS !== 'undefined' && CSS.escape) ? CSS.escape(msgUid) : msgUid;
-        const wrapper = document.querySelector(`[data-wa-msg-id="${safeId}"]`);
+        let wrapper = null;
+        for (const idCandidate of matchIds) {
+          const safeId = (typeof CSS !== 'undefined' && CSS.escape) ? CSS.escape(idCandidate) : idCandidate;
+          wrapper = document.querySelector(`[data-wa-msg-id="${safeId}"]`);
+          if (wrapper) break;
+        }
         if (wrapper) {
           const domAcc = wrapper.getAttribute('data-wa-account-id');
           if (!accId || !domAcc || domAcc === accId) {
@@ -3699,7 +3710,16 @@ function initSSEStream() {
               const cPhone = asgn.phone || asgn.customer_phone || '';
               const clean10 = cPhone ? String(cPhone).replace(/\D/g, '').slice(-10) : '';
 
-              let q = (CRM_STATE.queries || []).find(qry => qry && (qry.id === qId || qry.customerId === cId || qry.customer_id === cId || (clean10 && String(qry.customerPhone || qry.customer_phone || '').includes(clean10))));
+              let q = (CRM_STATE.queries || []).find(qry => {
+                if (!qry) return false;
+                if (qId && String(qry.id) === String(qId)) return true;
+                if (cId && (String(qry.customerId) === String(cId) || String(qry.customer_id) === String(cId))) return true;
+                if (clean10) {
+                  const qpDigits = String(qry.customerPhone || qry.customer_phone || '').replace(/\D/g, '');
+                  if (qpDigits.length >= 7 && qpDigits.slice(-10) === clean10) return true;
+                }
+                return false;
+              });
               if (q) {
                 if (q.assignedTo !== staffId || q.assigned_to !== staffId) {
                   q.assignedTo = staffId;
@@ -3731,7 +3751,15 @@ function initSSEStream() {
                 hasAssignmentUpdates = true;
               }
 
-              let c = (CRM_STATE.customers || []).find(cust => cust && (cust.id === cId || (clean10 && String(cust.phone || cust.whatsapp || '').includes(clean10))));
+              let c = (CRM_STATE.customers || []).find(cust => {
+                if (!cust) return false;
+                if (cId && String(cust.id) === String(cId)) return true;
+                if (clean10) {
+                  const cpDigits = String(cust.phone || cust.whatsapp || '').replace(/\D/g, '');
+                  if (cpDigits.length >= 7 && cpDigits.slice(-10) === clean10) return true;
+                }
+                return false;
+              });
               if (c) {
                 if (c.assignedTo !== staffId || c.assigned_to !== staffId) {
                   c.assignedTo = staffId;
@@ -3753,23 +3781,27 @@ function initSSEStream() {
                 if (!Array.isArray(CRM_STATE.customers)) CRM_STATE.customers = [];
                 CRM_STATE.customers.unshift(newC);
                 hasAssignmentUpdates = true;
+                c = newC;
               }
 
-              // Check if notification is for current logged-in staff member
-              if (!targetStaffNotified && currentUser && staffId) {
-                const isTargetStaff = (
+              // Silent inbox update on assignment/reassignment: hydrate full message history immediately
+              const targetCustId = (c && c.id) ? c.id : (cId || (clean10 ? ('cust_' + clean10) : null));
+              if (targetCustId && (!CRM_STATE.conversations || !Array.isArray(CRM_STATE.conversations[targetCustId]) || CRM_STATE.conversations[targetCustId].length === 0)) {
+                if (currentUser && staffId && (
                   String(currentUser.id).toLowerCase() === String(staffId).toLowerCase() ||
                   String(currentUser.staffId || '').toLowerCase() === String(staffId).toLowerCase() ||
                   String(currentUser.staff_id || '').toLowerCase() === String(staffId).toLowerCase() ||
                   String(currentUser.username || '').toLowerCase() === String(staffId).toLowerCase()
-                );
-                if (isTargetStaff) {
-                  targetStaffNotified = true;
-                  if (typeof playChime === 'function') playChime('inbound');
-                  
+                )) {
+                  if (typeof syncCustomerMessagesFromDB === 'function') {
+                    try { syncCustomerMessagesFromDB(targetCustId); } catch (eSync) {}
+                  }
                 }
               }
             });
+            if (res.server_time) {
+              LAST_POLL_EPOCH = Math.max(LAST_POLL_EPOCH, res.server_time);
+            }
           }
 
           if (Array.isArray(res.incoming_calls) && res.incoming_calls.length > 0) {
@@ -3799,6 +3831,15 @@ function initSSEStream() {
 
           if (hasAssignmentUpdates || hasMsgUpdates || hasCustUpdates) {
             saveCRMState();
+            if (hasAssignmentUpdates) {
+              window._FORCE_CONV_LIST_RENDER = true;
+              if (typeof renderInboxConversationList === 'function') {
+                renderInboxConversationList();
+              }
+              if (ACTIVE_VIEW === 'dashboard' && typeof renderDashboard === 'function') {
+                renderDashboard();
+              }
+            }
             if (ACTIVE_VIEW === 'inbox') {
               renderInbox();
             }
@@ -7583,14 +7624,14 @@ function applyRoleBasedAccessControl(user) {
 // =========================================================================
 function setInboxFilter(filter) {
   INBOX_FILTER = filter;
-  ['all', 'new_leads', 'followup', 'unassigned', 'my', 'urgent'].forEach(f => {
+  ['all', 'new_leads', 'followup', 'payment_pending', 'unassigned', 'my', 'urgent'].forEach(f => {
     const btn = document.getElementById(`filter-${f.replace('_', '-')}`) || document.getElementById(`filter-${f}`);
     // btn handled above
     if (btn) {
       if (f === filter) {
-        btn.className = "px-2.5 py-1 rounded-lg font-semibold bg-brand-wa text-white text-[11px] shrink-0 shadow-sm";
+        btn.className = "px-2.5 py-1 rounded-lg font-semibold bg-brand-wa text-white text-[11px] shrink-0 shadow-sm cursor-pointer transition";
       } else {
-        btn.className = "px-2.5 py-1 rounded-lg font-semibold bg-white text-slate-600 hover:bg-slate-200 border border-slate-200 text-[11px] shrink-0";
+        btn.className = "px-2.5 py-1 rounded-lg font-semibold bg-white text-slate-600 hover:bg-slate-200 border border-slate-200 text-[11px] shrink-0 cursor-pointer transition";
       }
     }
   });
@@ -7909,6 +7950,26 @@ function renderInboxConversationList() {
     let conv = CRM_STATE.conversations[cust.id] || (phone10 ? convPhoneMap.get(phone10) : null) || [];
     const lastMsgObj = conv.length > 0 ? conv[conv.length - 1] : null;
 
+    // Reply-status calculation (bot auto-replies do NOT count as human staff replies)
+    let hasHumanReply = false;
+    let lastNonBotSender = null;
+    for (let i = 0; i < conv.length; i++) {
+      const m = conv[i];
+      if (!m) continue;
+      const isBotMsg = m.isBot === true || m.is_bot === true || m.is_bot === 1 || m.sender === 'bot' || m.source === 'BOT_AUTO_REPLY';
+      if (isBotMsg) continue;
+      const isStaffMsg = m.sender === 'staff' || m.direction === 'outbound' || m.is_outbound === true;
+      if (isStaffMsg) {
+        hasHumanReply = true;
+        lastNonBotSender = 'staff';
+      } else {
+        lastNonBotSender = 'customer';
+      }
+    }
+    const replyStatus = !hasHumanReply
+      ? 'never_replied'
+      : (lastNonBotSender === 'customer' ? 'awaiting_reply' : 'replied');
+
     // Filter out contacts with no messages and no active query from the inbox list
     const custLastMsg = cust.lastMessage || cust.last_message || '';
     // Do NOT discard contacts if they have messages, active query, recorded last message, or is active customer
@@ -7995,7 +8056,8 @@ function renderInboxConversationList() {
       unreadCount: custUnreadNum,
       lastTimeEpoch: lastTimeEpoch,
       accountId: custAccountId,
-      businessNumber: custBusinessNumber
+      businessNumber: custBusinessNumber,
+      replyStatus: replyStatus
     };
     customerCards.push(card);
     if (phone10) cardByPhone10.set(phone10, card);
@@ -8158,16 +8220,15 @@ function renderInboxConversationList() {
     return s === 'FOLLOW_UP' || s === 'PENDING' || followupCustIds.has(String(c.customerId));
   };
 
-  const isNewLeadCard = c => {
+  const isPaymentPendingCard = c => {
     const s = String(c.status || '').toUpperCase();
-    if (isFollowupCard(c)) return false;
-    if (s === 'NEW' || s === 'OPEN' || s === 'ASSIGNED') return true;
-    const isUnassigned = !c.assignedTo || c.assignedTo === 'UNASSIGNED' || c.assignedTo === 'unassigned';
-    if (isUnassigned && s !== 'RESOLVED' && s !== 'CLOSED' && s !== 'CONVERTED') return true;
-    return false;
+    return s === 'PAYMENT_PENDING' || c.isPaymentPending === true || c.is_payment_pending === 1 ||
+      (c.customer && (c.customer.isPaymentPending === true || c.customer.is_payment_pending === 1));
   };
 
-  // Dynamically update counter pills in Inbox header: All, New Leads, Follow-up
+  const isNewLeadCard = c => (c.replyStatus || 'never_replied') === 'never_replied';
+
+  // Dynamically update counter pills in Inbox header: All, New Leads (Never Replied), Follow-up, Payment Pending
   const countAllEl = document.getElementById('count-all');
   if (countAllEl) countAllEl.innerText = customerCards.length;
 
@@ -8177,11 +8238,16 @@ function renderInboxConversationList() {
   const countFollowupEl = document.getElementById('count-followup');
   if (countFollowupEl) countFollowupEl.innerText = customerCards.filter(isFollowupCard).length;
 
+  const countPaymentPendingEl = document.getElementById('count-payment-pending');
+  if (countPaymentPendingEl) countPaymentPendingEl.innerText = customerCards.filter(isPaymentPendingCard).length;
+
   // Filter based on active filter tab
   if (INBOX_FILTER === 'new_leads') {
     customerCards = customerCards.filter(isNewLeadCard);
   } else if (INBOX_FILTER === 'followup') {
     customerCards = customerCards.filter(isFollowupCard);
+  } else if (INBOX_FILTER === 'payment_pending') {
+    customerCards = customerCards.filter(isPaymentPendingCard);
   } else if (INBOX_FILTER === 'unassigned') {
     if (!isStaffWorkstation) {
       customerCards = customerCards.filter(c => !c.assignedTo || c.assignedTo === 'UNASSIGNED');
@@ -8213,10 +8279,16 @@ function renderInboxConversationList() {
       const staffName = currentUser ? (currentUser.name || 'your workstation') : 'your workstation';
       if (INBOX_FILTER === 'new_leads') emptyMsg = `No new leads currently assigned to ${staffName}.`;
       else if (INBOX_FILTER === 'followup') emptyMsg = `No follow-ups currently scheduled for ${staffName}.`;
+      else if (INBOX_FILTER === 'never_replied') emptyMsg = `No un-replied chats assigned to ${staffName}.`;
+      else if (INBOX_FILTER === 'awaiting_reply') emptyMsg = `No chats awaiting reply for ${staffName}.`;
+      else if (INBOX_FILTER === 'replied') emptyMsg = `No replied chats for ${staffName} yet.`;
       else emptyMsg = `No customer chats assigned to ${staffName} yet. Super Admin will assign leads to your workstation.`;
     } else {
       if (INBOX_FILTER === 'new_leads') emptyMsg = `No new leads currently in queue on ${lineName}`;
       else if (INBOX_FILTER === 'followup') emptyMsg = `No follow-up conversations scheduled on ${lineName}`;
+      else if (INBOX_FILTER === 'never_replied') emptyMsg = `No never-replied conversations on ${lineName}`;
+      else if (INBOX_FILTER === 'awaiting_reply') emptyMsg = `No conversations awaiting reply on ${lineName}`;
+      else if (INBOX_FILTER === 'replied') emptyMsg = `No replied conversations on ${lineName}`;
       else if (INBOX_FILTER === 'unassigned') emptyMsg = `No unassigned conversations on ${lineName}`;
     }
     container.innerHTML = `
@@ -8248,7 +8320,7 @@ function renderInboxConversationList() {
 
   // Performance Guard: Skip full DOM regeneration if conversation list items haven't changed
   const convListFp = `${INBOX_FILTER}#${searchQuery}#${ACTIVE_CUSTOMER_ID}#` +
-    customerCards.map(c => `${c.customerId}:${c.unreadCount}:${c.lastTimeEpoch}:${c.lastTime || c.createdAt}:${c.status}:${c.assignedTo}`).join(';');
+    customerCards.map(c => `${c.customerId}:${c.unreadCount}:${c.lastTimeEpoch}:${c.lastTime || c.createdAt}:${c.status}:${c.assignedTo}:${c.replyStatus || 'never_replied'}`).join(';');
 
   if (container._lastConvListFp === convListFp && !window._FORCE_CONV_LIST_RENDER) {
     return;
@@ -8301,7 +8373,7 @@ function renderInboxConversationList() {
         <!-- Avatar -->
         <div class="relative shrink-0">
           <div class="w-10 h-10 rounded-full bg-gradient-to-tr from-slate-700 to-slate-900 text-white font-bold text-xs flex items-center justify-center">
-            ${item.customer ? item.customer.avatar : 'CU'}
+            ${(item.customer && item.customer.avatar && item.customer.avatar !== 'undefined') ? item.customer.avatar : (String(custDisplayName || 'CU').replace(/[^A-Za-z0-9]/g, '').slice(0, 2).toUpperCase() || 'CU')}
           </div>
           ${isUnassigned ? `
             <span class="absolute -top-1 -right-1 flex h-3 w-3">
@@ -8331,6 +8403,11 @@ function renderInboxConversationList() {
           <div class="flex items-center justify-between flex-wrap gap-1.5 mt-2 pt-1 border-t border-slate-100">
             <div class="flex items-center gap-1.5 flex-wrap">
               ${statusBadge}
+              ${(item.replyStatus || 'never_replied') === 'never_replied'
+                ? `<span class="bg-amber-50 text-amber-800 border border-amber-300 text-[9px] font-bold px-1.5 py-0.5 rounded">New Leads</span>`
+                : (item.replyStatus === 'awaiting_reply'
+                  ? `<span class="bg-rose-50 text-rose-700 border border-rose-300 text-[9px] font-bold px-1.5 py-0.5 rounded">Awaiting Reply</span>`
+                  : `<span class="bg-emerald-50 text-emerald-700 border border-emerald-300 text-[9px] font-bold px-1.5 py-0.5 rounded">✓ Replied</span>`)}
             </div>
 
             <!-- Staff Assignment Tag -->
@@ -17141,7 +17218,13 @@ function handleConfirmAssignment(event) {
       logAudit('STAFF_ASSIGNMENT', 'STAFF_ASSIGN', `Assigned query ${query.id} to ${staff.name} by Admin. Note: ${note || 'None'}`);
     }
 
-    staff.activeQueries += 1;
+    if (oldStaff !== staffId) {
+      if (oldStaff && oldStaff !== 'UNASSIGNED') {
+        const prevStaff = (CRM_STATE.staffList || []).find(s => s && (s.id === oldStaff || s.name === oldStaff));
+        if (prevStaff && prevStaff.activeQueries > 0) prevStaff.activeQueries -= 1;
+      }
+      staff.activeQueries = (staff.activeQueries || 0) + 1;
+    }
 
     // Asynchronously sync query assignment to MySQL Database
     fetch('api.php?action=assign_query', {
@@ -42930,6 +43013,12 @@ async function syncCustomerMessagesFromDB(customerId) {
 
       CRM_STATE.conversations[customerId] = cleanList;
       if (typeof saveCRMState === 'function') saveCRMState();
+      if (changed) {
+        window._FORCE_CONV_LIST_RENDER = true;
+        if (typeof renderInboxConversationList === 'function') {
+          renderInboxConversationList();
+        }
+      }
       if (ACTIVE_CUSTOMER_ID === customerId && typeof renderChatMessages === 'function') {
         renderChatMessages();
       }

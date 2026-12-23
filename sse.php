@@ -81,6 +81,7 @@ flush();
 
 $startTime = time();
 $lastPingTime = time();
+$lastDbCheckTime = 0; // Run DB delta check immediately once, then every 3s
 $maxExecutionSeconds = isset($maxExecutionSeconds) ? (int)$maxExecutionSeconds : 18; // Recycled every 18s to quickly release PHP workers on shared hosting
 
 $lastQueueMtime = file_exists($messagesFile) ? (int)filemtime($messagesFile) : 0;
@@ -89,6 +90,8 @@ $lastCallsMtime = file_exists($callsFile) ? (int)filemtime($callsFile) : 0;
 // Track emitted message IDs during this connection to prevent duplicates
 $emittedMsgUids = [];
 $emittedAsgnUids = [];
+$emittedStatusKeys = [];
+$statusQueueFile = __DIR__ . '/live_status_updates.json';
 
 while (true) {
     // Break immediately if browser closed tab or aborted connection
@@ -102,6 +105,13 @@ while (true) {
     $assignments = [];
     $incomingCalls = [];
     $updatedCustomers = [];
+
+    clearstatcache(true, $messagesFile);
+    clearstatcache(true, $assignsFile);
+    clearstatcache(true, $callsFile);
+    clearstatcache(true, $cUpdatesFile);
+    clearstatcache(true, $accUpdatesFile);
+    clearstatcache(true, $statusQueueFile);
 
     // --- CHECK 1: New Inbound Messages from live_messages_queue.json ---
     if (file_exists($messagesFile)) {
@@ -137,17 +147,21 @@ while (true) {
                 foreach ($asgnQueue as $asgnItem) {
                     $itemEpoch = (int)($asgnItem['timestamp_epoch'] ?? 0);
                     $asgnUid = (string)($asgnItem['id'] ?? ($asgnItem['query_id'] ?? ''));
-                    if ($itemEpoch > $since && !isset($emittedAsgnUids[$asgnUid])) {
+                    if ($itemEpoch >= ($since - 1) && !isset($emittedAsgnUids[$asgnUid])) {
                         $assignments[] = $asgnItem;
                         $emittedAsgnUids[$asgnUid] = true;
+                        if ($itemEpoch > $maxEpoch) {
+                            $maxEpoch = $itemEpoch;
+                        }
                     }
                 }
             }
         }
     }
 
-    // --- CHECK 2: Database Messages & Lead Assignments ---
-    if ($pdo) {
+    // --- CHECK 2: Database Messages & Lead Assignments (throttled to every 3s; file queues remain 200ms instant) ---
+    if ($pdo && ($currentTime - $lastDbCheckTime) >= 3) {
+        $lastDbCheckTime = $currentTime;
         try {
             // Delta query for new messages
             $mStmt = $pdo->prepare("
@@ -351,25 +365,32 @@ while (true) {
     }
 
     // --- CHECK 6: Message Status / Read Receipt Updates ---
-    $statusQueueFile = __DIR__ . '/live_status_updates.json';
     if (file_exists($statusQueueFile)) {
         $sq = json_decode(@file_get_contents($statusQueueFile), true) ?: [];
+        $maxStatusEpoch = $since;
         foreach ($sq as $su) {
             $suEpoch = (int)($su['timestamp_epoch'] ?? 0);
-            if ($suEpoch > $since) {
+            $suUid = (string)($su['message_uid'] ?? '');
+            $suWaId = (string)($su['whatsapp_msg_id'] ?? '');
+            $suStatus = (string)($su['status'] ?? 'SENT');
+            $suKey = $suUid . '|' . $suWaId . '|' . $suStatus . '|' . $suEpoch;
+            if ($suEpoch >= ($since - 1) && !isset($emittedStatusKeys[$suKey])) {
+                $emittedStatusKeys[$suKey] = true;
                 echo "id: {$suEpoch}\n";
                 echo "event: message_status_update\n";
                 echo "data: " . json_encode([
                     'type' => 'message_status_update',
                     'data' => [
-                        'message_uid' => $su['message_uid'] ?? '',
+                        'message_uid' => $suUid,
+                        'whatsapp_msg_id' => $suWaId,
                         'account_id' => $su['account_id'] ?? 'account_1',
-                        'status' => $su['status'] ?? 'SENT'
+                        'status' => $suStatus
                     ]
                 ], JSON_UNESCAPED_UNICODE) . "\n\n";
-                if ($suEpoch > $since) $since = $suEpoch;
+                if ($suEpoch > $maxStatusEpoch) $maxStatusEpoch = $suEpoch;
             }
         }
+        if ($maxStatusEpoch > $since) $since = $maxStatusEpoch;
     }
 
     // --- EMIT REAL-TIME SSE EVENT WHEN NEW DATA ARRIVES ---
@@ -402,6 +423,6 @@ while (true) {
         break;
     }
 
-    // Sleep for 1.25s (sub-second push latency with 75% lower DB/CPU overhead)
-    usleep(1250000);
+    // Sleep for 200ms for near-instant (~0s) SSE push latency
+    usleep(200000);
 }

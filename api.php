@@ -8737,7 +8737,7 @@ if ($action === 'assign_query' && $_SERVER['REQUEST_METHOD'] === 'POST') {
             if ($assignedTo !== 'UNASSIGNED') {
                 $pdo->prepare("
                     UPDATE `users` 
-                    SET `active_queries` = (SELECT COUNT(*) FROM `queries` WHERE `assigned_to` = ? AND `status` NOT IN ('RESOLVED', 'CLOSED', 'DND'))
+                    SET `active_queries` = (SELECT COUNT(DISTINCT `customer_id`) FROM `queries` WHERE `assigned_to` = ? AND `status` NOT IN ('RESOLVED', 'CLOSED', 'DND'))
                     WHERE `id` = ?
                 ")->execute([$assignedTo, $assignedTo]);
             }
@@ -8748,6 +8748,30 @@ if ($action === 'assign_query' && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 INSERT INTO `audit_logs` (`user`, `action`, `module`, `details`, `timestamp_str`)
                 VALUES (?, 'QUERY_STATUS_UPDATED', 'QUERIES', ?, ?)
             ")->execute([$user, $details, date("h:i A")]);
+
+            // Real-Time Push: Append single-chat assignment / reassignment to live_assignments_queue.json for silent SSE broadcast
+            try {
+                $assignsQueueFile = __DIR__ . '/live_assignments_queue.json';
+                $existingAsgns = [];
+                if (file_exists($assignsQueueFile)) {
+                    $existingAsgns = json_decode(@file_get_contents($assignsQueueFile), true) ?: [];
+                }
+                $nowEpoch = time();
+                $asgnEvent = [
+                    'id' => 'asgn_' . uniqid(),
+                    'query_id' => $queryId,
+                    'customer_id' => $cid,
+                    'customer_name' => $cData['name'] ?? ($customerName ?: 'Customer'),
+                    'customer_phone' => $cData['phone'] ?? ($cData['whatsapp'] ?? ($phone ?: '')),
+                    'account_id' => $q['account_id'] ?? ($q['accountId'] ?? 'account_1'),
+                    'assigned_to' => $assignedTo,
+                    'status' => $status,
+                    'timestamp_epoch' => $nowEpoch,
+                    'created_at' => date('Y-m-d H:i:s')
+                ];
+                $mergedQueue = array_slice(array_merge([$asgnEvent], $existingAsgns), 0, 100);
+                atomicWriteJson($assignsQueueFile, $mergedQueue);
+            } catch (Exception $eAsgnPush) {}
 
             echo json_encode(["status" => "success", "message" => "Query status and DND records successfully updated in MySQL", "notes" => $notes]);
             exit;
@@ -9414,7 +9438,7 @@ if ($action === 'execute_bulk_assign' && $_SERVER['REQUEST_METHOD'] === 'POST') 
             // Update staff user active query counter
             $pdo->prepare("
                 UPDATE `users` 
-                SET `active_queries` = (SELECT COUNT(*) FROM `queries` WHERE `assigned_to` = ? AND `status` NOT IN ('RESOLVED', 'CLOSED', 'DND'))
+                SET `active_queries` = (SELECT COUNT(DISTINCT `customer_id`) FROM `queries` WHERE `assigned_to` = ? AND `status` NOT IN ('RESOLVED', 'CLOSED', 'DND'))
                 WHERE `id` = ? OR `username` = ?
             ")->execute([$staffId, $staffId, $staffId]);
 
@@ -9700,13 +9724,13 @@ if ($action === 'edit_bulk_assignment') {
         try {
             $pdo->prepare("
                 UPDATE `users` 
-                SET `active_queries` = (SELECT COUNT(*) FROM `queries` WHERE `assigned_to` = ? AND `status` NOT IN ('RESOLVED', 'CLOSED', 'DND'))
+                SET `active_queries` = (SELECT COUNT(DISTINCT `customer_id`) FROM `queries` WHERE `assigned_to` = ? AND `status` NOT IN ('RESOLVED', 'CLOSED', 'DND'))
                 WHERE `id` = ? OR `username` = ?
             ")->execute([$oldStaffId, $oldStaffId, $oldStaffId]);
 
             $pdo->prepare("
                 UPDATE `users` 
-                SET `active_queries` = (SELECT COUNT(*) FROM `queries` WHERE `assigned_to` = ? AND `status` NOT IN ('RESOLVED', 'CLOSED', 'DND'))
+                SET `active_queries` = (SELECT COUNT(DISTINCT `customer_id`) FROM `queries` WHERE `assigned_to` = ? AND `status` NOT IN ('RESOLVED', 'CLOSED', 'DND'))
                 WHERE `id` = ? OR `username` = ?
             ")->execute([$newStaffId, $newStaffId, $newStaffId]);
         } catch (Exception $eUsr) {}
@@ -9790,7 +9814,7 @@ if ($action === 'delete_bulk_assignment') {
         try {
             $pdo->prepare("
                 UPDATE `users` 
-                SET `active_queries` = (SELECT COUNT(*) FROM `queries` WHERE `assigned_to` = ? AND `status` NOT IN ('RESOLVED', 'CLOSED', 'DND'))
+                SET `active_queries` = (SELECT COUNT(DISTINCT `customer_id`) FROM `queries` WHERE `assigned_to` = ? AND `status` NOT IN ('RESOLVED', 'CLOSED', 'DND'))
                 WHERE `id` = ? OR `username` = ?
             ")->execute([$staffId, $staffId, $staffId]);
         } catch (Exception $eUsr) {}

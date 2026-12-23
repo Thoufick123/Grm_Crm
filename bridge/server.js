@@ -36,6 +36,7 @@ const path = require('path');
         } catch (e) {}
     }
 });
+const PHP_API_BASE = (process.env.PHP_API_BASE || process.env.APP_URL || 'http://localhost:8000').replace(/\/+$/, '');
 const http = require('http');
 const pino = require('pino');
 const { Server } = require('socket.io');
