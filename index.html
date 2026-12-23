@@ -3380,7 +3380,13 @@
                 <span>Bulk WhatsApp Inquiry Assignment</span>
               </h2>
             </div>
-            <div class="flex items-center gap-2.5 self-stretch sm:self-auto shrink-0">
+            <div class="flex flex-wrap items-center gap-2.5 self-stretch sm:self-auto shrink-0">
+              <button type="button" onclick="autoAssignLeastLoaded(this)" id="btn-auto-assign-lowest"
+                class="w-full sm:w-auto px-4 py-2.5 bg-indigo-600 hover:bg-indigo-500 active:scale-95 text-white rounded-xl text-xs font-bold transition shadow-lg shadow-indigo-900/30 flex items-center justify-center gap-2 cursor-pointer"
+                title="Dynamically distribute all unassigned messages to active staff with the lowest active message count first">
+                <span class="material-symbols-outlined text-[18px]">balance</span>
+                <span>Auto-Assign (Lowest Load)</span>
+              </button>
               <button type="button" onclick="showAddBulkAssignPage()" id="btn-toggle-add-bulk"
                 class="w-full sm:w-auto px-4 py-2.5 bg-brand-wa hover:bg-emerald-500 active:scale-95 text-white rounded-xl text-xs font-bold transition shadow-lg shadow-emerald-900/30 flex items-center justify-center gap-2 cursor-pointer">
                 <span class="material-symbols-outlined text-[18px]">add_circle</span>

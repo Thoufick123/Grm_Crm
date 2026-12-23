@@ -5013,7 +5013,10 @@ if ($action === 'edit_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         }
 
         $waKey = !empty($msgRow['whatsapp_key_json']) ? json_decode($msgRow['whatsapp_key_json'], true) : null;
-        $waMsgId = (is_array($waKey) && !empty($waKey['id'])) ? $waKey['id'] : ($msgRow['whatsapp_msg_id'] ?? null);
+        if (!is_array($waKey) && !empty($data['whatsapp_key'])) {
+            $waKey = is_string($data['whatsapp_key']) ? json_decode($data['whatsapp_key'], true) : $data['whatsapp_key'];
+        }
+        $waMsgId = (is_array($waKey) && !empty($waKey['id'])) ? $waKey['id'] : ($msgRow['whatsapp_msg_id'] ?: ($data['whatsapp_msg_id'] ?? null));
         if (empty($waMsgId) || preg_match('/^\d{13}$/', (string)$waMsgId) || strpos((string)$waMsgId, 'wamid_') === 0 || strpos((string)$waMsgId, 'msg_') === 0) {
             $pdo->prepare("UPDATE messages SET text = ?, message_text = ?, is_edited = 1, edited_at = NOW(), edited_by = ? WHERE id = ?")
                 ->execute([$newText, $newText, $actor, $msgRow['id']]);
@@ -5034,7 +5037,7 @@ if ($action === 'edit_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
             ->execute([$opUid, $msgRow['id'], $waMsgId, $resolvedAccountId, $resolvedJid ?: $phone, $actor]);
 
         // Call Bridge FIRST — only update MySQL after Bridge confirms
-        $bridgeBase = defined('BRIDGE_URL') ? rtrim(BRIDGE_URL, '/') : 'http://localhost:3000';
+        $bridgeBase = function_exists('getEffectiveBridgeUrl') ? rtrim(getEffectiveBridgeUrl(), '/') : (defined('BRIDGE_URL') ? rtrim(BRIDGE_URL, '/') : 'http://localhost:3000');
         $ch = curl_init($bridgeBase . '/api/messages/edit');
         curl_setopt_array($ch, [
             CURLOPT_POST => true,
@@ -5098,11 +5101,169 @@ if ($action === 'update_outbound_whatsapp_id' && $_SERVER['REQUEST_METHOD'] === 
     $remoteJid = trim((string)($data['remote_jid'] ?? ''));
     $accountId = trim((string)($data['account_id'] ?? 'account_1'));
     if ($waId !== '' && ($tempId !== '' || $msgUid !== '')) {
-        $stmt = $pdo->prepare("UPDATE `messages` SET `whatsapp_msg_id` = ?, `whatsapp_key_json` = COALESCE(?, `whatsapp_key_json`), `remote_jid` = COALESCE(NULLIF(?, ''), `remote_jid`), `status` = 'DELIVERED' WHERE `account_id` = ? AND (`temp_client_id` = ? OR `message_uid` = ?) LIMIT 1");
-        $stmt->execute([$waId, $waKey, $remoteJid, $accountId, $tempId, $msgUid]);
+        $stmt = $pdo->prepare("UPDATE `messages` SET `whatsapp_msg_id` = ?, `whatsapp_key_json` = COALESCE(?, `whatsapp_key_json`), `remote_jid` = COALESCE(NULLIF(?, ''), `remote_jid`), `status` = 'DELIVERED' WHERE (`temp_client_id` != '' AND `temp_client_id` = ?) OR (`message_uid` != '' AND `message_uid` = ?) ORDER BY `id` DESC LIMIT 1");
+        $stmt->execute([$waId, $waKey, $remoteJid, $tempId, $msgUid]);
     }
     echo json_encode(['status' => 'success']);
     exit;
+}
+
+if ($action === 'auto_assign_settings') {
+    $cfgFile = __DIR__ . '/config/auto_assign_settings.json';
+    $existing = file_exists($cfgFile) ? json_decode(@file_get_contents($cfgFile), true) : [];
+    if (!is_array($existing)) $existing = [];
+    if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+        $reqData = json_decode(file_get_contents('php://input'), true) ?: $_POST;
+        $enabled = array_key_exists('enabled', $reqData) ? (bool)$reqData['enabled'] : (array_key_exists('enabled', $existing) ? (bool)$existing['enabled'] : true);
+        $lowThreshold = array_key_exists('low_threshold', $reqData) ? max(0, (int)$reqData['low_threshold']) : (isset($existing['low_threshold']) ? max(0, (int)$existing['low_threshold']) : 0);
+        @file_put_contents($cfgFile, json_encode(['enabled' => $enabled, 'low_threshold' => $lowThreshold], JSON_PRETTY_PRINT), LOCK_EX);
+        echo json_encode(['status' => 'success', 'enabled' => $enabled, 'low_threshold' => $lowThreshold]);
+        exit;
+    }
+    $enabled = array_key_exists('enabled', $existing) ? (bool)$existing['enabled'] : true;
+    $lowThreshold = isset($existing['low_threshold']) ? max(0, (int)$existing['low_threshold']) : 0;
+    echo json_encode(['status' => 'success', 'enabled' => $enabled, 'low_threshold' => $lowThreshold]);
+    exit;
+}
+
+if ($action === 'auto_assign_least_loaded' && $_SERVER['REQUEST_METHOD'] === 'POST') {
+    if (empty($_SESSION['user']['id'])) {
+        http_response_code(401);
+        echo json_encode(['status' => 'error', 'message' => 'Authentication required']);
+        exit;
+    }
+    try {
+        $reqData = json_decode(file_get_contents('php://input'), true) ?: $_POST;
+        $isPreview = !empty($reqData['preview']);
+        $isAutoCheck = !empty($reqData['auto_check']);
+        $limit = isset($reqData['limit']) && is_numeric($reqData['limit']) ? max(0, (int)$reqData['limit']) : 0;
+
+        $cfgFile = __DIR__ . '/config/auto_assign_settings.json';
+        $cfg = file_exists($cfgFile) ? json_decode(@file_get_contents($cfgFile), true) : null;
+        $autoEnabled = is_array($cfg) && array_key_exists('enabled', $cfg) ? (bool)$cfg['enabled'] : true;
+        $lowThreshold = is_array($cfg) && isset($cfg['low_threshold']) ? max(0, (int)$cfg['low_threshold']) : 0;
+
+        if ($isAutoCheck && !$autoEnabled) {
+            echo json_encode(['status' => 'success', 'auto_enabled' => false, 'low_threshold' => $lowThreshold, 'assigned_count' => 0]);
+            exit;
+        }
+
+        // 1. Fetch active staff members (exclude admin/Super Admin)
+        $staffStmt = $pdo->query("SELECT id, name, username, role, status FROM users WHERE (status IS NULL OR UPPER(status) = 'ACTIVE') AND LOWER(COALESCE(role, '')) NOT IN ('admin', 'super admin', 'superadmin') ORDER BY id ASC");
+        $staffRows = $staffStmt->fetchAll(PDO::FETCH_ASSOC);
+        if (empty($staffRows)) {
+            echo json_encode(['status' => 'error', 'message' => 'No active staff members found to assign messages to.']);
+            exit;
+        }
+
+        // 2. Count current active assigned queries per staff member
+        $loadMap = [];
+        $assignedNow = [];
+        $nameMap = [];
+        $roleMap = [];
+        foreach ($staffRows as $sr) {
+            $sid = (string)$sr['id'];
+            $loadMap[$sid] = 0;
+            $assignedNow[$sid] = 0;
+            $nameMap[$sid] = $sr['name'] ?: ($sr['username'] ?: $sid);
+            $roleMap[$sid] = $sr['role'] ?: 'Staff';
+        }
+
+        $cntStmt = $pdo->query("SELECT assigned_to, COUNT(*) AS cnt FROM queries WHERE assigned_to IS NOT NULL AND assigned_to != '' AND UPPER(assigned_to) != 'UNASSIGNED' AND UPPER(COALESCE(status, 'NEW')) NOT IN ('RESOLVED', 'CONVERTED', 'DND', 'CLOSED') GROUP BY assigned_to");
+        foreach ($cntStmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            $aid = (string)$row['assigned_to'];
+            if (isset($loadMap[$aid])) {
+                $loadMap[$aid] = (int)$row['cnt'];
+            }
+        }
+
+        // 3. Fetch unassigned queries (oldest first)
+        $qStmt = $pdo->query("SELECT id, customer_id FROM queries WHERE assigned_to IS NULL OR assigned_to = '' OR UPPER(assigned_to) = 'UNASSIGNED' ORDER BY id ASC");
+        $allUnassigned = $qStmt->fetchAll(PDO::FETCH_ASSOC);
+        $totalUnassigned = count($allUnassigned);
+
+        if ($isPreview) {
+            $staffList = [];
+            foreach ($nameMap as $sid => $sName) {
+                $staffList[] = [
+                    'staff_id' => $sid,
+                    'staff_name' => $sName,
+                    'role' => $roleMap[$sid],
+                    'current_active' => $loadMap[$sid]
+                ];
+            }
+            usort($staffList, function ($a, $b) {
+                return $a['current_active'] <=> $b['current_active'];
+            });
+            echo json_encode([
+                'status' => 'success',
+                'preview' => true,
+                'unassigned_count' => $totalUnassigned,
+                'staff' => $staffList
+            ]);
+            exit;
+        }
+
+        if ($totalUnassigned === 0) {
+            echo json_encode(['status' => 'success', 'assigned_count' => 0, 'message' => 'No unassigned messages found.', 'distribution' => []]);
+            exit;
+        }
+
+        $unassigned = ($limit > 0 && $limit < $totalUnassigned) ? array_slice($allUnassigned, 0, $limit) : $allUnassigned;
+
+        // 4. Dynamically assign each unassigned query to the staff member with the lowest current load
+        $updQ = $pdo->prepare("UPDATE queries SET assigned_to = ? WHERE id = ?");
+        $updC = $pdo->prepare("UPDATE customers SET assigned_to = ? WHERE id = ?");
+        $totalAssigned = 0;
+
+        foreach ($unassigned as $uq) {
+            $bestId = null;
+            $bestLoad = PHP_INT_MAX;
+            foreach ($loadMap as $sid => $ld) {
+                if ($lowThreshold > 0 && $ld >= $lowThreshold) {
+                    continue; // Staff already reached or exceeded admin's low threshold
+                }
+                if ($ld < $bestLoad) {
+                    $bestLoad = $ld;
+                    $bestId = $sid;
+                }
+            }
+            if ($bestId === null) break;
+
+            $updQ->execute([$bestId, $uq['id']]);
+            if (!empty($uq['customer_id'])) {
+                $updC->execute([$bestId, $uq['customer_id']]);
+            }
+            $loadMap[$bestId]++;
+            $assignedNow[$bestId]++;
+            $totalAssigned++;
+        }
+
+        $distribution = [];
+        foreach ($nameMap as $sid => $sName) {
+            $distribution[] = [
+                'staff_id' => $sid,
+                'staff_name' => $sName,
+                'role' => $roleMap[$sid],
+                'assigned_added' => $assignedNow[$sid],
+                'total_active_now' => $loadMap[$sid]
+            ];
+        }
+        usort($distribution, function ($a, $b) {
+            return $a['total_active_now'] <=> $b['total_active_now'];
+        });
+
+        echo json_encode([
+            'status' => 'success',
+            'assigned_count' => $totalAssigned,
+            'remaining_unassigned' => max(0, $totalUnassigned - $totalAssigned),
+            'distribution' => $distribution
+        ]);
+        exit;
+    } catch (Exception $e) {
+        echo json_encode(['status' => 'error', 'message' => 'Auto-assign failed: ' . $e->getMessage()]);
+        exit;
+    }
 }
 
 if ($action === 'webhook_message_revoke' && $_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -5162,6 +5323,52 @@ if ($action === 'delete_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         $stmt->execute($params);
         $msgRow = $stmt->fetch(PDO::FETCH_ASSOC);
 
+        $deleteForMe = !empty($data['delete_for_me']) || (($data['delete_mode'] ?? '') === 'me');
+        if ($deleteForMe) {
+            $custIdFallback = trim((string)($data['customer_id'] ?? ($msgRow['customer_id'] ?? '')));
+            $textFallback = trim((string)($data['text'] ?? ''));
+            if (!$msgRow && $custIdFallback !== '' && $textFallback !== '') {
+                $fbStmt = $pdo->prepare("SELECT id, message_uid, whatsapp_msg_id FROM messages WHERE customer_id = ? AND (text = ? OR message_text = ?) ORDER BY id DESC LIMIT 1");
+                $fbStmt->execute([$custIdFallback, $textFallback, $textFallback]);
+                $msgRow = $fbStmt->fetch(PDO::FETCH_ASSOC);
+            }
+            if ($msgRow) {
+                $delStmt = $pdo->prepare("DELETE FROM `messages` WHERE `id` = ? OR (message_uid IS NOT NULL AND message_uid != '' AND message_uid = ?) OR (whatsapp_msg_id IS NOT NULL AND whatsapp_msg_id != '' AND whatsapp_msg_id = ?)");
+                $delStmt->execute([$msgRow['id'], (string)($msgRow['message_uid'] ?? ''), (string)($msgRow['whatsapp_msg_id'] ?? '')]);
+            }
+            // Purge from live_messages_queue.json so it never reappears on refresh or sync
+            $qFile = __DIR__ . '/live_messages_queue.json';
+            if (file_exists($qFile)) {
+                $qItems = json_decode(@file_get_contents($qFile), true);
+                if (is_array($qItems)) {
+                    $mIdStr = (string)($msgRow['id'] ?? $msgId);
+                    $mUidStr = (string)($msgRow['message_uid'] ?? $altUid);
+                    $mWaStr = (string)($msgRow['whatsapp_msg_id'] ?? $altWaId);
+                    $p10 = !empty($phone) ? substr(preg_replace('/[^0-9]/', '', $phone), -10) : '';
+                    $newQ = array_values(array_filter($qItems, function ($it) use ($mIdStr, $mUidStr, $mWaStr, $custIdFallback, $p10, $textFallback) {
+                        if (!is_array($it)) return false;
+                        $iId = (string)($it['id'] ?? '');
+                        $iUid = (string)($it['message_uid'] ?? '');
+                        $iWa = (string)($it['whatsapp_msg_id'] ?? '');
+                        if ($mIdStr !== '' && ($iId === $mIdStr || $iUid === $mIdStr || $iWa === $mIdStr)) return false;
+                        if ($mUidStr !== '' && ($iId === $mUidStr || $iUid === $mUidStr || $iWa === $mUidStr)) return false;
+                        if ($mWaStr !== '' && ($iId === $mWaStr || $iUid === $mWaStr || $iWa === $mWaStr)) return false;
+                        $iTxt = trim((string)($it['text'] ?? ($it['message_text'] ?? '')));
+                        if ($textFallback !== '' && $iTxt === $textFallback) {
+                            $iCust = (string)($it['customer_id'] ?? '');
+                            $iP10 = !empty($it['phone']) ? substr(preg_replace('/[^0-9]/', '', $it['phone']), -10) : '';
+                            if (($custIdFallback !== '' && $iCust === $custIdFallback) || ($p10 !== '' && $iP10 === $p10)) return false;
+                        }
+                        return true;
+                    }));
+                    if (count($newQ) !== count($qItems)) {
+                        @file_put_contents($qFile, json_encode($newQ, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE), LOCK_EX);
+                    }
+                }
+            }
+            echo json_encode(['status' => 'success', 'mode' => 'me', 'message' => 'Message deleted for you (CRM only)']);
+            exit;
+        }
         if (!$msgRow) {
             echo json_encode(['status' => 'error', 'message' => 'Message not found']);
             exit;
@@ -5178,12 +5385,15 @@ if ($action === 'delete_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         }
 
         $waKey = !empty($msgRow['whatsapp_key_json']) ? json_decode($msgRow['whatsapp_key_json'], true) : null;
-        $waMsgId = (is_array($waKey) && !empty($waKey['id'])) ? $waKey['id'] : ($msgRow['whatsapp_msg_id'] ?? null);
+        if (!is_array($waKey) && !empty($data['whatsapp_key'])) {
+            $waKey = is_string($data['whatsapp_key']) ? json_decode($data['whatsapp_key'], true) : $data['whatsapp_key'];
+        }
+        $waMsgId = (is_array($waKey) && !empty($waKey['id'])) ? $waKey['id'] : ($msgRow['whatsapp_msg_id'] ?: ($data['whatsapp_msg_id'] ?? null));
         if (empty($waMsgId) || preg_match('/^\d{13}$/', (string)$waMsgId) || strpos((string)$waMsgId, 'wamid_') === 0 || strpos((string)$waMsgId, 'msg_') === 0) {
             $deletedPlaceholder = '🚫 This message was deleted';
             $pdo->prepare("UPDATE messages SET text = ?, message_text = ?, media_url = NULL, is_deleted = 1, deleted_at = NOW(), deleted_by = ? WHERE id = ?")
                 ->execute([$deletedPlaceholder, $deletedPlaceholder, $actor, $msgRow['id']]);
-            echo json_encode(['status' => 'success', 'message' => 'Message deleted from CRM']);
+            echo json_encode(['status' => 'success', 'whatsapp_revoked' => false, 'message' => 'Deleted in CRM only — this message has no WhatsApp message ID saved, so it could not be removed from the customer\'s phone.']);
             exit;
         }
 
@@ -5198,7 +5408,7 @@ if ($action === 'delete_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         @$pdo->prepare("INSERT IGNORE INTO message_operations (operation_uid, message_id, message_uid, operation_type, status, account_id, remote_jid, requested_by) VALUES (?, ?, ?, 'delete', 'pending', ?, ?, ?)")
             ->execute([$opUid, $msgRow['id'], $waMsgId, $resolvedAccountId, $resolvedJid ?: $phone, $actor]);
 
-        $bridgeBase = defined('BRIDGE_URL') ? rtrim(BRIDGE_URL, '/') : 'http://localhost:3000';
+        $bridgeBase = function_exists('getEffectiveBridgeUrl') ? rtrim(getEffectiveBridgeUrl(), '/') : (defined('BRIDGE_URL') ? rtrim(BRIDGE_URL, '/') : 'http://localhost:3000');
         $ch = curl_init($bridgeBase . '/api/messages/delete');
         curl_setopt_array($ch, [
             CURLOPT_POST => true,
@@ -5384,10 +5594,10 @@ if ($action === 'send_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
                     }
                 }
 
-                $rawWaId = $decRes['whatsapp_msg_id'] ?? ($decRes['message_id'] ?? null);
+                $waKey = $decRes['whatsapp_key'] ?? ($decRes['key'] ?? ($decRes['data']['key'] ?? null));
+                $rawWaId = $decRes['whatsapp_msg_id'] ?? ($decRes['message_id'] ?? (is_array($waKey) ? ($waKey['id'] ?? null) : null));
                 $isRealWaId = !empty($rawWaId) && !preg_match('/^\d{13}$/', (string)$rawWaId) && strpos((string)$rawWaId, 'wamid_') !== 0 && strpos((string)$rawWaId, 'msg_') !== 0;
                 $waMsgId = $isRealWaId ? (string)$rawWaId : null;
-                $waKey = $decRes['whatsapp_key'] ?? null;
                 $waKeyJson = (is_array($waKey) && $isRealWaId) ? json_encode($waKey) : null;
                 $remoteJid = $decRes['remote_jid'] ?? ($decRes['jid'] ?? $cleanBridgeJid);
                 $permanentUid = $msgUid ?: ('msg_out_' . bin2hex(random_bytes(8)));
