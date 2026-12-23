@@ -2398,6 +2398,19 @@ function initSocketIO() {
     // Shared monotonic outbound status applier (Socket.IO, SSE, state sync, reconciliation)
     if (typeof window.applyWhatsAppMessageStatus !== 'function') {
       window.WA_MSG_STATUS_RANK = { SENDING: 0, PENDING: 0, SENT: 1, DELIVERED: 2, READ: 3, PLAYED: 4 };
+      window.mergeMonotonicWaStatus = function (curRaw, nxtRaw) {
+        const cur = String(curRaw || '').trim().toUpperCase();
+        const nxtNorm = String(nxtRaw || '').trim().toUpperCase();
+        const nxt = nxtNorm === 'PENDING' ? 'SENDING' : nxtNorm;
+        const rank = window.WA_MSG_STATUS_RANK;
+        if (!nxt) return cur || 'SENDING';
+        if (nxt === 'FAILED' || nxt === 'UNKNOWN') {
+          return ['DELIVERED', 'READ', 'PLAYED'].includes(cur) ? cur : nxt;
+        }
+        if (!(nxt in rank)) return cur || nxt;
+        if (!(cur in rank)) return nxt;
+        return rank[nxt] > rank[cur] ? nxt : cur;
+      };
       window.applyWhatsAppMessageStatus = function (payload) {
         const d = (payload && payload.data && typeof payload.data === 'object') ? payload.data : (payload || {});
         const rawStatus = d.status || d.message_status || '';
@@ -3072,22 +3085,34 @@ function ingestInboundMessage(payload, suppressChime = false) {
   if (matchingMessage && matchingMessage !== true) {
     matchingMessage.id = payloadUid || matchingMessage.id;
     matchingMessage.message_uid = payloadUid || matchingMessage.message_uid;
-    matchingMessage.status = payload.status || 'DELIVERED';
+    const incomingStatus = payload.status || (isOutboundMsg ? 'SENT' : 'DELIVERED');
+    matchingMessage.status = typeof window.mergeMonotonicWaStatus === 'function'
+      ? window.mergeMonotonicWaStatus(matchingMessage.status, incomingStatus)
+      : incomingStatus;
     matchingMessage.timestamp = matchingMessage.timestamp || msgTimestamp;
     if (payload.whatsapp_msg_id) matchingMessage.whatsapp_msg_id = payload.whatsapp_msg_id;
+    if (payload.account_id) matchingMessage.account_id = payload.account_id;
+    if (payload.temp_client_id && !matchingMessage.temp_client_id) matchingMessage.temp_client_id = payload.temp_client_id;
+    if (payload.remote_jid && !matchingMessage.remote_jid) matchingMessage.remote_jid = payload.remote_jid;
     if (mediaUrl && (!matchingMessage.media_url || (String(matchingMessage.media_url).startsWith('data:') && !String(mediaUrl).startsWith('data:')))) matchingMessage.media_url = mediaUrl;
     if (payloadMediaUrls.length > 1) matchingMessage.media_urls = payloadMediaUrls;
     if (albumParentId && !matchingMessage.album_parent_id) matchingMessage.album_parent_id = albumParentId;
   } else if (!matchingMessage) {
     const newMsg = {
       id: payload.id || msgTimestamp,
+      message_uid: payloadUid || undefined,
+      whatsapp_msg_id: payload.whatsapp_msg_id || undefined,
+      temp_client_id: payload.temp_client_id || undefined,
+      remote_jid: payload.remote_jid || undefined,
+      account_id: payload.account_id || undefined,
+      direction: isOutboundMsg ? 'outbound' : 'inbound',
       sender: msgSender,
       isBot: isBotMsg,
       rule_name: payload.rule_name || null,
       rule_id: payload.rule_id || null,
       text: messageText,
       time: timeStr,
-      status: 'DELIVERED',
+      status: payload.status || (isOutboundMsg ? 'SENT' : 'DELIVERED'),
       type: msgType,
       media_url: mediaUrl,
       media_urls: payloadMediaUrls.length > 1 ? payloadMediaUrls : undefined,
@@ -4779,7 +4804,15 @@ function applyAuthoritativeDatabaseState(data) {
               }
               if (im.audio_duration) target.audio_duration = im.audio_duration;
               if (im.duration) target.duration = im.duration;
-              if (im.status) target.status = im.status;
+              if (im.whatsapp_msg_id && !target.whatsapp_msg_id) target.whatsapp_msg_id = im.whatsapp_msg_id;
+              if (im.temp_client_id && !target.temp_client_id) target.temp_client_id = im.temp_client_id;
+              if (im.remote_jid && !target.remote_jid) target.remote_jid = im.remote_jid;
+              if (im.message_uid && !target.message_uid) target.message_uid = im.message_uid;
+              if (im.status) {
+                target.status = typeof window.mergeMonotonicWaStatus === 'function'
+                  ? window.mergeMonotonicWaStatus(target.status, im.status)
+                  : im.status;
+              }
             } else if (mid) {
               msgMap.set(mid, im);
             }
@@ -15213,10 +15246,19 @@ async function dispatchWhatsAppOutbound(phone, text, msgRef, jid = null, account
           resolved = true;
           clearTimeout(timer);
           if (res && res.status === 'success') {
-            if (msgRef) msgRef.status = 'DELIVERED';
+            if (msgRef) {
+              const ackStatus = res.message_status || 'SENT';
+              msgRef.status = typeof window.mergeMonotonicWaStatus === 'function'
+                ? window.mergeMonotonicWaStatus(msgRef.status, ackStatus)
+                : ackStatus;
+            }
             const _waKey = res.whatsapp_key || res.result?.whatsapp_key || res.result?.key || null;
             const _waId = res.whatsapp_msg_id || res.result?.whatsapp_msg_id || res.result?.message_id || (_waKey && _waKey.id) || null;
             const _remJid = res.remote_jid || res.result?.remote_jid || res.result?.jid || cleanJid || null;
+            const _actualAccId = res.account_id || res.result?.account_id || null;
+            if (msgRef && _actualAccId) {
+              msgRef.account_id = _actualAccId;
+            }
             if (msgRef && _waId) {
               msgRef.whatsapp_msg_id = _waId;
               if (_waKey) msgRef.whatsapp_key = _waKey;
@@ -15225,23 +15267,8 @@ async function dispatchWhatsAppOutbound(phone, text, msgRef, jid = null, account
             if (typeof window.reconcileOutboundMessageIdentity === 'function') {
               window.reconcileOutboundMessageIdentity(effectiveCustId, (msgRef && msgRef.temp_client_id) || msgUid, res);
             }
-            if (_waId) {
-              fetch('api.php?action=update_outbound_whatsapp_id', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  temp_client_id: (msgRef && msgRef.temp_client_id) || msgUid,
-                  message_uid: (msgRef && msgRef.message_uid) || msgUid,
-                  whatsapp_msg_id: _waId,
-                  whatsapp_key: _waKey,
-                  remote_jid: _remJid,
-                  account_id: targetAccId
-                })
-              }).catch(() => {});
-            }
-            if (typeof updateMessageStatusOnBackend === 'function') updateMessageStatusOnBackend((msgRef && msgRef.message_uid) || msgUid, 'DELIVERED');
             if (typeof renderChatMessages === 'function') renderChatMessages();
-            // Routine delivery toast suppressed: double ticks ✓✓ on chat bubble indicate delivery cleanly
+            // Routine delivery toast suppressed: ticks on chat bubble indicate send/delivery cleanly
             resolve(true);
           } else {
             console.warn('[Socket Send Notice]:', res);
@@ -15293,10 +15320,17 @@ async function dispatchWhatsAppOutbound(phone, text, msgRef, jid = null, account
     });
     let result = await resp.json();
     if (result && result.status === 'success') {
-      if (msgRef) msgRef.status = 'DELIVERED';
-      if (typeof updateMessageStatusOnBackend === 'function') updateMessageStatusOnBackend(msgUid, 'DELIVERED');
+      if (msgRef) {
+        const ackStatus = result.message_status || 'SENT';
+        msgRef.status = typeof window.mergeMonotonicWaStatus === 'function'
+          ? window.mergeMonotonicWaStatus(msgRef.status, ackStatus)
+          : ackStatus;
+      }
+      if (typeof window.reconcileOutboundMessageIdentity === 'function') {
+        window.reconcileOutboundMessageIdentity(effectiveCustId, (msgRef && msgRef.temp_client_id) || msgUid, result);
+      }
       if (typeof renderChatMessages === 'function') renderChatMessages();
-      // Routine delivery toast suppressed: double ticks ✓✓ on chat bubble indicate delivery cleanly
+      // Routine delivery toast suppressed: ticks on chat bubble indicate send/delivery cleanly
       return true;
     } else {
       console.warn('[Bridge Send Notice]:', result);
@@ -15338,10 +15372,17 @@ async function dispatchWhatsAppOutbound(phone, text, msgRef, jid = null, account
     });
     let fResult = await fResp.json();
     if (fResult && fResult.status === 'success') {
-      if (msgRef) msgRef.status = 'DELIVERED';
-      if (typeof updateMessageStatusOnBackend === 'function') updateMessageStatusOnBackend(msgUid, 'DELIVERED');
+      if (msgRef) {
+        const ackStatus = fResult.message_status || 'SENT';
+        msgRef.status = typeof window.mergeMonotonicWaStatus === 'function'
+          ? window.mergeMonotonicWaStatus(msgRef.status, ackStatus)
+          : ackStatus;
+      }
+      if (typeof window.reconcileOutboundMessageIdentity === 'function') {
+        window.reconcileOutboundMessageIdentity(effectiveCustId, (msgRef && msgRef.temp_client_id) || msgUid, fResult);
+      }
       if (typeof renderChatMessages === 'function') renderChatMessages();
-      // Routine delivery toast suppressed: double ticks ✓✓ on chat bubble indicate delivery cleanly
+      // Routine delivery toast suppressed: ticks on chat bubble indicate send/delivery cleanly
       return true;
     }
   } catch (e) {
@@ -43579,11 +43620,24 @@ async function syncCustomerMessagesFromDB(customerId) {
 
         if (target) {
           target.id = dbMsg.id;
+          if (dbMsg.message_uid && !target.message_uid) target.message_uid = dbMsg.message_uid;
+          if (dbMsg.whatsapp_msg_id && !target.whatsapp_msg_id) target.whatsapp_msg_id = dbMsg.whatsapp_msg_id;
+          if (dbMsg.temp_client_id && !target.temp_client_id) target.temp_client_id = dbMsg.temp_client_id;
+          if (dbMsg.remote_jid && !target.remote_jid) target.remote_jid = dbMsg.remote_jid;
           if (dbMsg.sender_name && !target.sender_name) target.sender_name = dbMsg.sender_name;
           if (dbMsg.direction) target.direction = dbMsg.direction;
           if (typeof dbMsg.isBot !== 'undefined') target.isBot = dbMsg.isBot;
           if (dbMsg.account_id && !target.account_id) target.account_id = dbMsg.account_id;
           if (dbMsg.timestamp_epoch && !target.timestamp) target.timestamp = dbMsg.timestamp_epoch * 1000;
+          if (dbMsg.status) {
+            const nextSt = typeof window.mergeMonotonicWaStatus === 'function'
+              ? window.mergeMonotonicWaStatus(target.status, dbMsg.status)
+              : dbMsg.status;
+            if (nextSt !== target.status) {
+              target.status = nextSt;
+              changed = true;
+            }
+          }
           if (Array.isArray(dbMsg.media_urls) && dbMsg.media_urls.length > 1) {
             target.media_urls = dbMsg.media_urls;
             target.media_url = dbMsg.media_url || JSON.stringify(dbMsg.media_urls);

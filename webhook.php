@@ -44,15 +44,50 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $input = file_get_contents('php://input');
     $payload = json_decode($input, true);
 
-    // Handle Baileys Bridge Message Status / Read Receipt Updates
+    // Handle Baileys Bridge Message Status / Read Receipt Updates (authenticated + monotonic + account/direction-scoped)
     if (is_array($payload) && ($payload['event'] ?? '') === 'message_status') {
+        $configuredSecret = (string)(getenv('BRIDGE_RECEIPT_SECRET') ?: (getenv('BRIDGE_INTERNAL_SECRET') ?: ($_ENV['BRIDGE_RECEIPT_SECRET'] ?? ($_ENV['BRIDGE_INTERNAL_SECRET'] ?? ''))));
+        if ($configuredSecret === '' && is_readable(__DIR__ . '/.env')) {
+            $envLines = @file(__DIR__ . '/.env', FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+            if (is_array($envLines)) {
+                foreach ($envLines as $envLine) {
+                    $envLine = trim($envLine);
+                    if ($envLine === '' || $envLine[0] === '#') continue;
+                    if (preg_match('/^(BRIDGE_RECEIPT_SECRET|BRIDGE_INTERNAL_SECRET)\s*=\s*(.*)$/', $envLine, $m)) {
+                        $val = trim($m[2], " \t\n\r\0\x0B\"'");
+                        if ($val !== '') {
+                            $configuredSecret = $val;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        $providedSecret = (string)($_SERVER['HTTP_X_BRIDGE_SECRET'] ?? '');
+        if ($configuredSecret === '' || $providedSecret === '' || !hash_equals($configuredSecret, $providedSecret)) {
+            http_response_code(401);
+            echo json_encode(["status" => "error", "message" => "Unauthorized receipt update"]);
+            exit;
+        }
+
         $waMsgId = trim((string)($payload['whatsapp_msg_id'] ?? ''));
-        $newStatus = trim((string)($payload['status'] ?? ''));
-        if ($waMsgId !== '' && in_array($newStatus, ['sent', 'delivered', 'read'], true)) {
+        $accountId = trim((string)($payload['account_id'] ?? ''));
+        $newStatus = strtoupper(trim((string)($payload['status'] ?? '')));
+        if ($waMsgId !== '' && $accountId !== '' && in_array($newStatus, ['SENT', 'DELIVERED', 'READ', 'PLAYED'], true)) {
             require_once __DIR__ . '/config/db.php';
             if (isset($pdo)) {
-                $stmt = $pdo->prepare("UPDATE messages SET status = ? WHERE whatsapp_msg_id = ?");
-                $stmt->execute([$newStatus, $waMsgId]);
+                $stmt = $pdo->prepare("
+                    UPDATE `messages`
+                    SET `status` = CASE
+                        WHEN ? = 'PLAYED' AND COALESCE(UPPER(`status`), '') IN ('', 'SENDING', 'PENDING', 'SENT', 'DELIVERED', 'READ') THEN 'PLAYED'
+                        WHEN ? = 'READ' AND COALESCE(UPPER(`status`), '') IN ('', 'SENDING', 'PENDING', 'SENT', 'DELIVERED') THEN 'READ'
+                        WHEN ? = 'DELIVERED' AND COALESCE(UPPER(`status`), '') IN ('', 'SENDING', 'PENDING', 'SENT') THEN 'DELIVERED'
+                        WHEN ? = 'SENT' AND COALESCE(UPPER(`status`), '') IN ('', 'SENDING', 'PENDING') THEN 'SENT'
+                        ELSE `status`
+                    END
+                    WHERE `whatsapp_msg_id` = ? AND `account_id` = ? AND `direction` = 'outbound'
+                ");
+                $stmt->execute([$newStatus, $newStatus, $newStatus, $newStatus, $waMsgId, $accountId]);
             }
         }
         echo json_encode(["status" => "success", "event" => "message_status"]);

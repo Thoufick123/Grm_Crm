@@ -2907,7 +2907,7 @@ async function initAccountSession(accountId, label = 'WhatsApp Account') {
                                 is_outbound: true,
                                 is_bot: false,
                                 source: 'WHATSAPP_PHONE_DIRECT',
-                                status: 'DELIVERED',
+                                status: 'SENT',
                                 timestamp_epoch: Math.floor(Date.now() / 1000),
                                 received_at: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
                                 lid: isLid ? digitsOnly : null
@@ -2962,11 +2962,16 @@ function detectImageMime(imgBuf) {
 // Core Function to Send WhatsApp Message (Supports Text, Audio, Single Image & Multi-Photo Albums)
 async function sendWhatsAppMessage(target, text, accountId = null, mediaUrl = null, mediaUrls = null) {
     let activeAcc = null;
+    const requestedAccId = accountId ? String(accountId).trim() : '';
 
-    if (accountId && accounts.has(accountId) && accounts.get(accountId).status === 'CONNECTED') {
-        activeAcc = accounts.get(accountId);
+    if (requestedAccId) {
+        if (accounts.has(requestedAccId) && accounts.get(requestedAccId).status === 'CONNECTED' && accounts.get(requestedAccId).sock) {
+            activeAcc = accounts.get(requestedAccId);
+        } else {
+            throw new Error(`Selected WhatsApp account (${requestedAccId}) is not connected. Please connect it or switch to an active line.`);
+        }
     } else {
-        // Use first available connected account
+        // Only when no specific accountId was requested, pick the first available connected account
         for (const acc of accounts.values()) {
             if (acc.status === 'CONNECTED' && acc.sock) {
                 activeAcc = acc;
@@ -3417,21 +3422,22 @@ io.on('connection', (socket) => {
             const imageTarget = sendMediaList.length > 1 ? JSON.stringify(sendMediaList) : (sendMediaList[0] || null);
             const persistTarget = persistMediaList.length > 1 ? JSON.stringify(persistMediaList) : (persistMediaList[0] || imageTarget);
             const result = await sendWhatsAppMessage(target, text, accountId, imageTarget, sendMediaList);
+            const actualAccId = result?.account_id || accountId || 'account_1';
+            const actualWaMsgId = result?.whatsapp_msg_id || result?.message_id || null;
+            const outboundMsgUid = String(message_uid || messageUid || result?.id || ('msg_out_' + Date.now()));
 
             if (typeof callback === 'function') {
                 callback({
                     status: 'success',
                     result,
-                    whatsapp_msg_id: result?.whatsapp_msg_id || result?.message_id || null,
+                    account_id: actualAccId,
+                    message_uid: outboundMsgUid,
+                    whatsapp_msg_id: actualWaMsgId,
                     whatsapp_key: result?.whatsapp_key || null,
                     remote_jid: result?.remote_jid || result?.jid || null
                 });
             }
 
-            const outboundMsgUid = String(message_uid || messageUid || result?.id || ('msg_out_' + Date.now()));
-
-            const actualAccId = result?.account_id || accountId || 'account_1';
-            const actualWaMsgId = result?.whatsapp_msg_id || result?.message_id || null;
             // Record outbound message in CRM PHP backend so it persists in MySQL across refreshes
             callCrmApi('record_outbound_message', {
                 phone: phone || '',
@@ -3454,6 +3460,9 @@ io.on('connection', (socket) => {
             const outboundPayload = {
                 id: outboundMsgUid,
                 message_uid: outboundMsgUid,
+                temp_client_id: data.temp_client_id || outboundMsgUid,
+                whatsapp_msg_id: actualWaMsgId,
+                remote_jid: result?.remote_jid || result?.jid || jid || null,
                 customer_id: data.customerId || null,
                 sender: 'staff',
                 sender_name: 'Super Admin',
@@ -3464,14 +3473,14 @@ io.on('connection', (socket) => {
                 type: persistTarget ? 'image' : 'text',
                 media_url: persistTarget,
                 media_urls: persistMediaList.length > 1 ? persistMediaList : undefined,
-                account_id: accountId || 'account_1',
+                account_id: actualAccId,
                 direction: 'outbound',
                 is_outbound: true,
                 source: 'CRM_OUTBOUND',
                 timestamp_epoch: Math.floor(Date.now() / 1000),
                 received_at: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
                 time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-                status: 'DELIVERED'
+                status: 'SENT'
             };
 
             // Real-time broadcast to all connected staff tabs & browsers
@@ -3484,7 +3493,7 @@ io.on('connection', (socket) => {
                 text: text,
                 media_url: persistTarget,
                 media_urls: persistMediaList.length > 1 ? persistMediaList : undefined,
-                status: 'DELIVERED',
+                status: 'SENT',
                 timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
             });
 
@@ -4322,8 +4331,18 @@ app.post('/api/send', async (req, res) => {
         }
 
         let finalTextToSend = text || '';
-        let activeAcc = (accountId && accounts.has(accountId) && accounts.get(accountId).status === 'CONNECTED' && accounts.get(accountId).sock) ? accounts.get(accountId) : null;
-        if (!activeAcc) {
+        const requestedAccId = accountId ? String(accountId).trim() : '';
+        let activeAcc = null;
+        if (requestedAccId) {
+            if (accounts.has(requestedAccId) && accounts.get(requestedAccId).status === 'CONNECTED' && accounts.get(requestedAccId).sock) {
+                activeAcc = accounts.get(requestedAccId);
+            } else {
+                return res.status(409).json({
+                    status: 'error',
+                    message: `Selected WhatsApp account (${requestedAccId}) is not connected. Please connect it or switch to an active line.`
+                });
+            }
+        } else {
             for (const acc of accounts.values()) {
                 if (acc.status === 'CONNECTED' && acc.sock) {
                     activeAcc = acc;

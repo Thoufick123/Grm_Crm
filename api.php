@@ -1805,7 +1805,10 @@ if ($action === 'get_state' || $action === 'get_all') {
                     'audioDuration' => $msg['audio_duration'],
                     'time' => $msg['time_str'],
                     'timestamp_epoch' => (int)($msg['timestamp_epoch'] ?? strtotime($msg['created_at'])),
-                    'status' => $msg['status'] ?: 'DELIVERED',
+                    'whatsapp_msg_id' => $msg['whatsapp_msg_id'] ?? null,
+                    'temp_client_id' => $msg['temp_client_id'] ?? null,
+                    'remote_jid' => $msg['remote_jid'] ?? null,
+                    'status' => $msg['status'] ?: ($dir === 'outbound' ? 'SENDING' : 'DELIVERED'),
                     'created_at' => $msg['created_at']
                 ];
                 }
