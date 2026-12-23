@@ -1604,14 +1604,12 @@ if ($action === 'get_state' || $action === 'get_all') {
             $customers[] = $c;
         }
 
-        // 5. Queries (Bounded limit for high performance and zero memory bloat)
+        // 5. Queries (Load all permitted queries — no arbitrary LIMIT truncation)
         if ($hasAccountFilter) {
-            $qStmt = $pdo->prepare("SELECT * FROM `queries` WHERE `account_id` = ? ORDER BY `created_at` DESC LIMIT ?");
+            $qStmt = $pdo->prepare("SELECT * FROM `queries` WHERE `account_id` = ? ORDER BY `created_at` DESC");
             $qStmt->bindValue(1, $accountFilter, PDO::PARAM_STR);
-            $qStmt->bindValue(2, $queryLimit, PDO::PARAM_INT);
         } else {
-            $qStmt = $pdo->prepare("SELECT * FROM `queries` ORDER BY `created_at` DESC LIMIT ?");
-            $qStmt->bindValue(1, $queryLimit, PDO::PARAM_INT);
+            $qStmt = $pdo->prepare("SELECT * FROM `queries` ORDER BY `created_at` DESC");
         }
         $qStmt->execute();
         $rawQueries = $qStmt->fetchAll();
@@ -1685,42 +1683,43 @@ if ($action === 'get_state' || $action === 'get_all') {
             'unassigned' => 0,
             'assigned' => 0,
             'active_assigned' => 0,
-            'byStaff' => []
+            'byStaff' => [],
+            'byAccount' => []
         ];
         try {
-            $cntSql = "SELECT COALESCE(NULLIF(TRIM(`assigned_to`), ''), 'UNASSIGNED') AS `assigned_key`,
+            $cntSql = "SELECT COALESCE(NULLIF(TRIM(`account_id`), ''), 'account_1') AS `acc_key`,
+                              COALESCE(NULLIF(TRIM(`assigned_to`), ''), 'UNASSIGNED') AS `assigned_key`,
                               COUNT(*) AS `total_cnt`,
                               SUM(CASE WHEN UPPER(COALESCE(`status`, 'OPEN')) NOT IN ('RESOLVED', 'CLOSED', 'DND') THEN 1 ELSE 0 END) AS `active_cnt`,
                               SUM(CASE WHEN UPPER(COALESCE(`status`, '')) = 'RESOLVED' THEN 1 ELSE 0 END) AS `resolved_cnt`,
                               SUM(CASE WHEN UPPER(COALESCE(`status`, '')) = 'CLOSED' THEN 1 ELSE 0 END) AS `closed_cnt`,
                               SUM(CASE WHEN UPPER(COALESCE(`status`, '')) = 'DND' THEN 1 ELSE 0 END) AS `dnd_cnt`
-                       FROM `queries`";
-            if ($hasAccountFilter) {
-                $cntSql .= " WHERE `account_id` = ?";
-            }
-            $cntSql .= " GROUP BY `assigned_key`";
-            $cntStmt = $pdo->prepare($cntSql);
-            if ($hasAccountFilter) {
-                $cntStmt->bindValue(1, $accountFilter, PDO::PARAM_STR);
-            }
-            $cntStmt->execute();
+                       FROM `queries`
+                       GROUP BY `acc_key`, `assigned_key`";
+            $cntStmt = $pdo->query($cntSql);
             foreach ($cntStmt->fetchAll() as $cRow) {
+                $accKey = $cRow['acc_key'];
                 $aKey = $cRow['assigned_key'];
                 $tot = (int)$cRow['total_cnt'];
                 $act = (int)$cRow['active_cnt'];
                 $queryCounts['total'] += $tot;
+                if (!isset($queryCounts['byAccount'][$accKey])) {
+                    $queryCounts['byAccount'][$accKey] = 0;
+                }
+                $queryCounts['byAccount'][$accKey] += $tot;
                 if (strtoupper($aKey) === 'UNASSIGNED') {
                     $queryCounts['unassigned'] += $tot;
                 } else {
                     $queryCounts['assigned'] += $tot;
                     $queryCounts['active_assigned'] += $act;
-                    $queryCounts['byStaff'][$aKey] = [
-                        'total' => $tot,
-                        'active' => $act,
-                        'resolved' => (int)$cRow['resolved_cnt'],
-                        'closed' => (int)$cRow['closed_cnt'],
-                        'dnd' => (int)$cRow['dnd_cnt']
-                    ];
+                    if (!isset($queryCounts['byStaff'][$aKey])) {
+                        $queryCounts['byStaff'][$aKey] = ['total' => 0, 'active' => 0, 'resolved' => 0, 'closed' => 0, 'dnd' => 0];
+                    }
+                    $queryCounts['byStaff'][$aKey]['total'] += $tot;
+                    $queryCounts['byStaff'][$aKey]['active'] += $act;
+                    $queryCounts['byStaff'][$aKey]['resolved'] += (int)$cRow['resolved_cnt'];
+                    $queryCounts['byStaff'][$aKey]['closed'] += (int)$cRow['closed_cnt'];
+                    $queryCounts['byStaff'][$aKey]['dnd'] += (int)$cRow['dnd_cnt'];
                 }
             }
         } catch (Exception $eCnt) {}

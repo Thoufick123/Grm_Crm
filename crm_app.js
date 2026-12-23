@@ -5728,12 +5728,9 @@ function renderPhoneSwitcherDropdown() {
   }
 
   const availableAccountIds = accounts.map(a => a.id);
-  const totalChats = (CRM_STATE?.customers || []).filter(c => {
-    const q = (CRM_STATE?.queries || []).find(qry => qry.customerId === c.id);
-    const accId = String(c.accountId || c.account_id || (q ? (q.accountId || q.account_id) : '') || 'account_1').trim().toLowerCase();
-    const isPrimary = accId === 'account_1' || accId === '1' || accId.includes('primary') || !accId || accId === 'null';
-    return isPrimary || availableAccountIds.some(aid => String(aid).toLowerCase() === accId);
-  }).length;
+  const totalChats = (CRM_STATE?.queryCounts && typeof CRM_STATE.queryCounts.total === 'number' && CRM_STATE.queryCounts.total > 0)
+    ? CRM_STATE.queryCounts.total
+    : (CRM_STATE?.queries || []).length;
 
   let html = '';
 
@@ -5772,13 +5769,24 @@ function renderPhoneSwitcherDropdown() {
       : (isConn && !isStaffNum ? (acc.connected_number || CRM_STATE?.whatsappAccount?.phoneNumber || 'Awaiting Link') : (isScanning ? 'Scan QR Code' : (acc.connected_number || 'Awaiting Link')));
     const targetSlot = String(acc.id || acc.account_slot || '').trim().toLowerCase();
     const isTargetPrimary = targetSlot === 'account_1' || targetSlot === '1' || targetSlot.includes('primary');
-    const custCount = (CRM_STATE?.customers || []).filter(c => {
-      const q = (CRM_STATE?.queries || []).find(qry => qry.customerId === c.id);
-      const accId = String(c.accountId || c.account_id || (q ? (q.accountId || q.account_id) : '') || 'account_1').trim().toLowerCase();
-      const isAccPrimary = accId === 'account_1' || accId === '1' || accId.includes('primary') || !accId || accId === 'null' || accId === 'undefined';
-      if (isTargetPrimary) return isAccPrimary;
-      return accId === targetSlot || targetSlot.includes(accId);
-    }).length;
+    let custCount = 0;
+    if (CRM_STATE?.queryCounts && CRM_STATE.queryCounts.byAccount) {
+      Object.entries(CRM_STATE.queryCounts.byAccount).forEach(([k, v]) => {
+        const lk = String(k || '').trim().toLowerCase();
+        const cntVal = (typeof v === 'object' && v !== null) ? Number(v.total || 0) : Number(v || 0);
+        const isAccPrimary = lk === 'account_1' || lk === '1' || lk.includes('primary') || !lk || lk === 'null' || lk === 'undefined';
+        if (isTargetPrimary ? isAccPrimary : (lk === targetSlot || targetSlot.includes(lk))) {
+          custCount += cntVal;
+        }
+      });
+    } else {
+      custCount = (CRM_STATE?.queries || []).filter(q => {
+        const accId = String(q.accountId || q.account_id || 'account_1').trim().toLowerCase();
+        const isAccPrimary = accId === 'account_1' || accId === '1' || accId.includes('primary') || !accId || accId === 'null' || accId === 'undefined';
+        if (isTargetPrimary) return isAccPrimary;
+        return accId === targetSlot || targetSlot.includes(accId);
+      }).length;
+    }
 
     return `
       <div onclick="switchActiveWhatsAppLine('${acc.id}', '${rawCleanDigits.length >= 7 ? acc.connected_number : ''}', '${acc.label || 'Line ' + (index + 1)}')" class="p-2.5 rounded-xl hover:bg-slate-50 cursor-pointer transition flex items-center justify-between group ${isCurrent ? 'bg-emerald-50/80 border border-emerald-300' : ''}">
@@ -10332,21 +10340,39 @@ function updateLightboxAlbumControls() {
   const prevBtn = document.getElementById('lightbox-prev-btn');
   const nextBtn = document.getElementById('lightbox-next-btn');
   const counterEl = document.getElementById('lightbox-album-counter');
+  const stripWrap = document.getElementById('lightbox-thumb-strip-wrap');
+  const strip = document.getElementById('lightbox-thumb-strip');
   const hasMultiple = Array.isArray(CURRENT_LIGHTBOX_ALBUM) && CURRENT_LIGHTBOX_ALBUM.length > 1;
   if (prevBtn) prevBtn.classList.toggle('hidden', !hasMultiple);
   if (nextBtn) nextBtn.classList.toggle('hidden', !hasMultiple);
   if (counterEl) {
     counterEl.classList.toggle('hidden', !hasMultiple);
     if (hasMultiple) {
-      counterEl.innerText = `${CURRENT_LIGHTBOX_INDEX + 1} / ${CURRENT_LIGHTBOX_ALBUM.length}`;
+      counterEl.innerText = `${CURRENT_LIGHTBOX_INDEX + 1} of ${CURRENT_LIGHTBOX_ALBUM.length}`;
+    }
+  }
+  if (stripWrap) stripWrap.classList.toggle('hidden', !hasMultiple);
+  if (strip && hasMultiple) {
+    strip.innerHTML = CURRENT_LIGHTBOX_ALBUM.map((rawUrl, idx) => {
+      const thumbUrl = resolveAppMediaUrl(rawUrl);
+      const isActive = idx === CURRENT_LIGHTBOX_INDEX;
+      return `<button type="button" data-lb-thumb="${idx}" onclick="event.stopPropagation(); jumpToLightboxIndex(${idx})"
+        class="shrink-0 rounded-md overflow-hidden transition cursor-pointer p-0 bg-white"
+        style="width:52px;height:52px;border:${isActive ? '2.5px solid #059669' : '2px solid transparent'};opacity:${isActive ? '1' : '0.45'};">
+        <img src="${thumbUrl}" alt="" class="w-full h-full object-cover block" loading="lazy">
+      </button>`;
+    }).join('');
+    const activeThumb = strip.querySelector(`[data-lb-thumb="${CURRENT_LIGHTBOX_INDEX}"]`);
+    if (activeThumb && typeof activeThumb.scrollIntoView === 'function') {
+      activeThumb.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
     }
   }
 }
 
-window.navigateLightboxAlbum = function (delta) {
-  if (!Array.isArray(CURRENT_LIGHTBOX_ALBUM) || CURRENT_LIGHTBOX_ALBUM.length <= 1) return;
+window.jumpToLightboxIndex = function (idx) {
+  if (!Array.isArray(CURRENT_LIGHTBOX_ALBUM) || CURRENT_LIGHTBOX_ALBUM.length === 0) return;
   const len = CURRENT_LIGHTBOX_ALBUM.length;
-  CURRENT_LIGHTBOX_INDEX = (CURRENT_LIGHTBOX_INDEX + delta + len) % len;
+  CURRENT_LIGHTBOX_INDEX = ((idx % len) + len) % len;
   const nextSrc = resolveAppMediaUrl(CURRENT_LIGHTBOX_ALBUM[CURRENT_LIGHTBOX_INDEX]);
   CURRENT_LIGHTBOX_SRC = nextSrc;
   CURRENT_LIGHTBOX_ZOOM = 1.0;
@@ -10358,6 +10384,11 @@ window.navigateLightboxAlbum = function (delta) {
   }
   if (zoomPctEl) zoomPctEl.innerText = '100%';
   updateLightboxAlbumControls();
+};
+
+window.navigateLightboxAlbum = function (delta) {
+  if (!Array.isArray(CURRENT_LIGHTBOX_ALBUM) || CURRENT_LIGHTBOX_ALBUM.length <= 1) return;
+  window.jumpToLightboxIndex(CURRENT_LIGHTBOX_INDEX + delta);
 };
 
 window.openImageLightbox = function (msgIdOrSrc, customTitle, albumList = null, startIndex = 0) {
@@ -38987,8 +39018,16 @@ function updateBadgeCounters() {
     if (p.isUnassigned) unassignedCount++;
   });
 
+  const countAssignedElRef = document.getElementById('count-assigned');
   const countAll = document.getElementById('count-all');
-  if (countAll) countAll.innerText = totalUniqueChats;
+  if (countAll) {
+    if (countAssignedElRef && !document.getElementById('filter-assigned')?.classList.contains('hidden')) {
+      const aNum = parseInt(countAssignedElRef.innerText, 10) || 0;
+      countAll.innerText = aNum + unassignedCount;
+    } else {
+      countAll.innerText = totalUniqueChats;
+    }
+  }
 
   const countNewLeads = document.getElementById('count-new-leads');
   if (countNewLeads) countNewLeads.innerText = newLeadsCount;
@@ -49348,8 +49387,8 @@ window.deleteCrmMessage = async function (msgId) {
     document.querySelectorAll(`[data-msg-id="${msgId}"]`).forEach(el => el.remove());
     if (window.SELECTED_CHAT_MESSAGES) window.SELECTED_CHAT_MESSAGES.clear();
     if (typeof saveCRMState === 'function') saveCRMState();
-    if (typeof renderInbox === 'function') renderInbox();
-    if (typeof renderActiveChat === 'function') renderActiveChat();
+    // Do NOT call renderInbox() before the DB delete completes (it triggers syncCustomerMessagesFromDB and restores the old row)
+    if (typeof renderInboxConversationList === 'function') renderInboxConversationList();
     if (typeof renderChatMessages === 'function') renderChatMessages();
     try {
       const res = await fetch('api.php?action=delete_message', {
@@ -49372,6 +49411,9 @@ window.deleteCrmMessage = async function (msgId) {
       if (!data || data.status !== 'success') {
         console.warn('[GRM Delete for Me] Failed:', data);
         alert((data && data.message) ? data.message : 'Could not delete message from database.');
+      } else {
+        if (typeof renderInboxConversationList === 'function') renderInboxConversationList();
+        if (typeof renderChatMessages === 'function') renderChatMessages();
       }
     } catch (e) {
       console.warn('[GRM Delete for Me] API error:', e);
@@ -49402,8 +49444,8 @@ window.deleteCrmMessage = async function (msgId) {
   }
   if (window.SELECTED_CHAT_MESSAGES) window.SELECTED_CHAT_MESSAGES.clear();
   if (typeof saveCRMState === 'function') saveCRMState();
-  if (typeof renderInbox === 'function') renderInbox();
-  if (typeof renderActiveChat === 'function') renderActiveChat();
+  // Do NOT call renderInbox() before the DB/bridge delete completes (it triggers a premature sync)
+  if (typeof renderInboxConversationList === 'function') renderInboxConversationList();
   if (typeof renderChatMessages === 'function') renderChatMessages();
   const delTextEl = document.getElementById(`msg-text-${msgId}`) || document.querySelector(`[data-msg-id="${msgId}"] .msg-text-content`);
   if (delTextEl) delTextEl.textContent = '🚫 This message was deleted';
