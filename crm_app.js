@@ -3025,10 +3025,16 @@ function ingestInboundMessage(payload, suppressChime = false) {
   let matchingMessage = null;
   let isDuplicate = false;
 
-  if (payloadUid) {
-    matchingMessage = existingMsgs.find(m =>
-      String(m.message_uid || m.id || '') === payloadUid
-    );
+  const payloadTempId = payload.temp_client_id ? String(payload.temp_client_id) : '';
+  const payloadWaId = payload.whatsapp_msg_id ? String(payload.whatsapp_msg_id) : '';
+  if (payloadUid || payloadTempId || payloadWaId) {
+    matchingMessage = existingMsgs.find(m => {
+      if (!m) return false;
+      const mIds = [m.message_uid, m.id, m.temp_client_id, m.whatsapp_msg_id].filter(Boolean).map(String);
+      return (payloadUid && mIds.includes(payloadUid)) ||
+             (payloadTempId && mIds.includes(payloadTempId)) ||
+             (payloadWaId && mIds.includes(payloadWaId));
+    });
   }
 
   if (!matchingMessage && isOutboundMsg) {
@@ -4788,14 +4794,20 @@ function applyAuthoritativeDatabaseState(data) {
         } else {
           const existingList = CRM_STATE.conversations[cid];
           const msgMap = new Map();
+          const resultList = [];
           existingList.forEach(m => {
-            const mid = String(m.message_uid || m.id || '');
-            if (mid) msgMap.set(mid, m);
+            if (!m) return;
+            resultList.push(m);
+            [m.message_uid, m.id, m.temp_client_id, m.whatsapp_msg_id].filter(Boolean).forEach(k => msgMap.set(String(k), m));
           });
           incomingMsgs.forEach(im => {
-            const mid = String(im.message_uid || im.id || '');
-            if (mid && msgMap.has(mid)) {
-              const target = msgMap.get(mid);
+            if (!im) return;
+            const keys = [im.message_uid, im.id, im.temp_client_id, im.whatsapp_msg_id].filter(Boolean).map(String);
+            let target = null;
+            for (const k of keys) {
+              if (msgMap.has(k)) { target = msgMap.get(k); break; }
+            }
+            if (target) {
               if (im.media_url && (!target.media_url || target.media_url === '' || target.media_url.startsWith('data:'))) {
                 target.media_url = im.media_url;
               }
@@ -4808,16 +4820,19 @@ function applyAuthoritativeDatabaseState(data) {
               if (im.temp_client_id && !target.temp_client_id) target.temp_client_id = im.temp_client_id;
               if (im.remote_jid && !target.remote_jid) target.remote_jid = im.remote_jid;
               if (im.message_uid && !target.message_uid) target.message_uid = im.message_uid;
+              if (im.id) target.id = im.id;
               if (im.status) {
                 target.status = typeof window.mergeMonotonicWaStatus === 'function'
                   ? window.mergeMonotonicWaStatus(target.status, im.status)
                   : im.status;
               }
-            } else if (mid) {
-              msgMap.set(mid, im);
+              keys.forEach(k => msgMap.set(k, target));
+            } else if (keys.length > 0) {
+              resultList.push(im);
+              keys.forEach(k => msgMap.set(k, im));
             }
           });
-          CRM_STATE.conversations[cid] = Array.from(msgMap.values());
+          CRM_STATE.conversations[cid] = resultList;
         }
       }
     });
@@ -15190,7 +15205,7 @@ async function dispatchWhatsAppOutbound(phone, text, msgRef, jid = null, account
         text: text,
         media_url: targetMedia,
         media_urls: isMultiPhoto ? resolvedMediaList : undefined,
-        status: 'DELIVERED',
+        status: 'SENDING',
         time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
       }
     });
@@ -15234,6 +15249,7 @@ async function dispatchWhatsAppOutbound(phone, text, msgRef, jid = null, account
           accountId: targetAccId,
           messageUid: msgUid,
           message_uid: msgUid,
+          temp_client_id: (msgRef && msgRef.temp_client_id) ? msgRef.temp_client_id : msgUid,
           mediaUrl: isMultiPhoto ? absoluteMediaUrl : (targetBase64 || absoluteMediaUrl),
           media_url: isMultiPhoto ? absoluteMediaUrl : (targetBase64 || absoluteMediaUrl),
           mediaUrls: absoluteMediaUrls,
@@ -15367,8 +15383,9 @@ async function dispatchWhatsAppOutbound(phone, text, msgRef, jid = null, account
         mediaData: targetBase64,
         media_data_list: resolvedBase64List,
         mediaDataList: resolvedBase64List,
-        customer_id: effectiveCustId,
-        message_uid: msgUid
+        customerId: effectiveCustId,
+        message_uid: msgUid,
+        temp_client_id: (msgRef && msgRef.temp_client_id) ? msgRef.temp_client_id : msgUid
       })
     });
     let fResult = await fResp.json();
@@ -43594,7 +43611,7 @@ async function syncCustomerMessagesFromDB(customerId) {
 
       existing.forEach(m => {
         if (!m) return;
-        if (m.id) msgMap.set(String(m.id), m);
+        [m.id, m.message_uid, m.temp_client_id, m.whatsapp_msg_id].filter(Boolean).forEach(k => msgMap.set(String(k), m));
         const isMediaItem = Boolean(m.type === 'image' || m.media_type === 'image' || m.type === 'audio' || m.media_type === 'audio' || m.media_url);
         if (!isMediaItem) {
           const timeKey = `${m.sender}_${m.time}_${(m.text || '').slice(0, 25)}`;
@@ -43612,7 +43629,12 @@ async function syncCustomerMessagesFromDB(customerId) {
         const keyByTime = !isDbMedia ? `${dbMsg.sender}_${dbMsg.time}_${(dbMsg.text || '').slice(0, 25)}` : null;
         const medKey = (dbMsg.media_url && typeof dbMsg.media_url === 'string' && dbMsg.media_url.length > 15) ? ('med_' + dbMsg.media_url.slice(-35)) : null;
 
-        let target = msgMap.get(keyById) || (keyByTime ? msgMap.get(keyByTime) : null) || (medKey ? msgMap.get(medKey) : null);
+        let target = msgMap.get(keyById) ||
+          (dbMsg.message_uid ? msgMap.get(String(dbMsg.message_uid)) : null) ||
+          (dbMsg.temp_client_id ? msgMap.get(String(dbMsg.temp_client_id)) : null) ||
+          (dbMsg.whatsapp_msg_id ? msgMap.get(String(dbMsg.whatsapp_msg_id)) : null) ||
+          (keyByTime ? msgMap.get(keyByTime) : null) ||
+          (medKey ? msgMap.get(medKey) : null);
         if (!target && !isDbMedia) {
           target = existing.find(m =>
             m.sender === dbMsg.sender &&
