@@ -989,7 +989,7 @@ async function callCrmApi(action, postData) {
         try {
             const isGet = !postData || Object.keys(postData).length === 0;
             const headers = { 'Content-Type': 'application/json' };
-            if (action === 'update_message_status' && BRIDGE_RECEIPT_SECRET) {
+            if ((action === 'update_message_status' || action === 'update_outbound_whatsapp_id') && BRIDGE_RECEIPT_SECRET) {
                 headers['X-Bridge-Secret'] = BRIDGE_RECEIPT_SECRET;
             }
             const resp = await fetch(`${base}/api.php?action=${action}`, {
@@ -998,7 +998,7 @@ async function callCrmApi(action, postData) {
                 body: isGet ? undefined : JSON.stringify(postData),
                 signal: AbortSignal.timeout(3000)
             });
-            if (resp.status === 401 && action === 'update_message_status') {
+            if (resp.status === 401 && (action === 'update_message_status' || action === 'update_outbound_whatsapp_id')) {
                 return { status: 'error', code: 'UNAUTHORIZED', httpStatus: 401 };
             }
             if (resp.ok) {
@@ -4355,8 +4355,10 @@ app.post('/api/send', async (req, res) => {
             whatsapp_key: result?.whatsapp_key || null,
             remote_jid: result?.remote_jid || result?.jid || jid || null,
             account_id: actualAccId
-        }).then(() => {
-            if (actualWaMsgId) flushPendingReceipt(actualAccId, actualWaMsgId).catch(() => {});
+        }).then((idRes) => {
+            if (actualWaMsgId && idRes && idRes.status === 'success' && idRes.result === 'updated') {
+                flushPendingReceipt(actualAccId, actualWaMsgId).catch(() => {});
+            }
         }).catch(() => {});
         res.json(result);
     } catch (err) {

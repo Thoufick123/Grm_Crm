@@ -875,9 +875,25 @@ if (!in_array($action, $publicActions)) {
     // 1. Verify active PHP Session
     $isAuthenticated = !empty($_SESSION['user']) && !empty($_SESSION['user']['id']);
 
-    // 1b. Narrowly scoped server-to-server secret auth ONLY for update_message_status
-    if (!$isAuthenticated && $action === 'update_message_status') {
+    // 1b. Narrowly scoped server-to-server secret auth ONLY for bridge receipt/identity actions
+    if (!$isAuthenticated && in_array($action, ['update_message_status', 'update_outbound_whatsapp_id'], true)) {
         $configuredSecret = (string)(getenv('BRIDGE_RECEIPT_SECRET') ?: (getenv('BRIDGE_INTERNAL_SECRET') ?: ($_ENV['BRIDGE_RECEIPT_SECRET'] ?? ($_ENV['BRIDGE_INTERNAL_SECRET'] ?? ''))));
+        if ($configuredSecret === '' && is_readable(__DIR__ . '/.env')) {
+            $envLines = @file(__DIR__ . '/.env', FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+            if (is_array($envLines)) {
+                foreach ($envLines as $envLine) {
+                    $envLine = trim($envLine);
+                    if ($envLine === '' || $envLine[0] === '#') continue;
+                    if (preg_match('/^(BRIDGE_RECEIPT_SECRET|BRIDGE_INTERNAL_SECRET)\s*=\s*(.*)$/', $envLine, $m)) {
+                        $val = trim($m[2], " \t\n\r\0\x0B\"'");
+                        if ($val !== '') {
+                            $configuredSecret = $val;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
         $providedSecret = (string)($_SERVER['HTTP_X_BRIDGE_SECRET'] ?? '');
         if ($configuredSecret !== '' && $providedSecret !== '' && hash_equals($configuredSecret, $providedSecret)) {
             $isAuthenticated = true;
@@ -5266,7 +5282,8 @@ if ($action === 'update_outbound_whatsapp_id' && $_SERVER['REQUEST_METHOD'] === 
     $waKey = !empty($data['whatsapp_key']) ? (is_string($data['whatsapp_key']) ? $data['whatsapp_key'] : json_encode($data['whatsapp_key'])) : null;
     $remoteJid = trim((string)($data['remote_jid'] ?? ''));
     $accountId = trim((string)($data['account_id'] ?? 'account_1'));
-    if ($waId !== '' && ($tempId !== '' || $msgUid !== '')) {
+    $resultCode = 'unmatched';
+    if ($waId !== '' && $accountId !== '' && ($tempId !== '' || $msgUid !== '')) {
         $stmt = $pdo->prepare("
             UPDATE `messages`
             SET `whatsapp_msg_id` = ?,
@@ -5276,13 +5293,16 @@ if ($action === 'update_outbound_whatsapp_id' && $_SERVER['REQUEST_METHOD'] === 
                     WHEN UPPER(COALESCE(`status`, '')) IN ('DELIVERED', 'READ', 'PLAYED') THEN `status`
                     ELSE 'SENT'
                 END
-            WHERE (`temp_client_id` != '' AND `temp_client_id` = ?) OR (`message_uid` != '' AND `message_uid` = ?)
+            WHERE `direction` = 'outbound'
+              AND `account_id` = ?
+              AND ((`temp_client_id` != '' AND `temp_client_id` = ?) OR (`message_uid` != '' AND `message_uid` = ?))
             ORDER BY `id` DESC
             LIMIT 1
         ");
-        $stmt->execute([$waId, $waKey, $remoteJid, $tempId, $msgUid]);
+        $stmt->execute([$waId, $waKey, $remoteJid, $accountId, $tempId, $msgUid]);
+        $resultCode = $stmt->rowCount() > 0 ? 'updated' : 'unmatched';
     }
-    echo json_encode(['status' => 'success']);
+    echo json_encode(['status' => 'success', 'result' => $resultCode, 'whatsapp_msg_id' => $waId, 'account_id' => $accountId]);
     exit;
 }
 
@@ -6383,20 +6403,29 @@ if ($action === 'receive_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
             } catch (Exception $eCol) {}
         }
 
-        // Deduplicate outbound fromMe echoes against recent send_message rows
+        // Deduplicate outbound fromMe echoes against recent send_message rows (account-scoped, monotonic status)
+        $echoAccId = trim((string)($payload['account_id'] ?? 'account_1'));
         if ($direction === 'outbound' && !empty($customerId)) {
-            $dupStmt = $pdo->prepare("SELECT id FROM `messages` WHERE `customer_id` = ? AND `direction` = 'outbound' AND `whatsapp_msg_id` IS NULL AND ABS(COALESCE(`timestamp_epoch`, 0) - ?) <= 15 ORDER BY id DESC LIMIT 1");
-            $dupStmt->execute([$customerId, (int)$timestampEpoch]);
+            $dupStmt = $pdo->prepare("SELECT id FROM `messages` WHERE `customer_id` = ? AND `account_id` = ? AND `direction` = 'outbound' AND (`whatsapp_msg_id` IS NULL OR `whatsapp_msg_id` = '') AND ABS(COALESCE(`timestamp_epoch`, 0) - ?) <= 15 ORDER BY id DESC LIMIT 1");
+            $dupStmt->execute([$customerId, $echoAccId, (int)$timestampEpoch]);
             $existingOutId = $dupStmt->fetchColumn();
             if ($existingOutId) {
-                $pdo->prepare("UPDATE `messages` SET `whatsapp_msg_id` = ?, `status` = 'DELIVERED' WHERE `id` = ?")
-                    ->execute([$msgUid, $existingOutId]);
+                $pdo->prepare("
+                    UPDATE `messages`
+                    SET `whatsapp_msg_id` = ?,
+                        `status` = CASE
+                            WHEN UPPER(COALESCE(`status`, '')) IN ('DELIVERED', 'READ', 'PLAYED') THEN `status`
+                            ELSE 'SENT'
+                        END
+                    WHERE `id` = ?
+                ")->execute([$msgUid, $existingOutId]);
                 echo json_encode(['status' => 'success', 'deduplicated' => true, 'message_id' => $existingOutId]);
                 exit;
             }
         }
 
         // Insert message (Deduplicated with UNIQUE message_uid, all values stored!)
+        $initialEchoStatus = ($direction === 'outbound') ? 'SENT' : 'DELIVERED';
         try {
             $pdo->prepare("
                 INSERT INTO `messages` (
@@ -6404,7 +6433,7 @@ if ($action === 'receive_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
                     `direction`, `text`, `message_text`, `media_type`, `media_url`, `quoted_message_id`, `quoted_message_data`, `audio_duration`,
                     `account_id`, `received_on_number`, `is_bot`, `rule_name`, `rule_id`, `source`,
                     `time_str`, `timestamp_epoch`, `status`
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'DELIVERED')
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON DUPLICATE KEY UPDATE 
                     `sender_name` = IF(VALUES(`sender_name`) IS NOT NULL, VALUES(`sender_name`), `sender_name`),
                     `account_id` = IF(VALUES(`account_id`) IS NOT NULL, VALUES(`account_id`), `account_id`),
@@ -6418,9 +6447,9 @@ if ($action === 'receive_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
             ")->execute([
                 $msgUid, $custId, $sender, $senderName, $senderPhone, $payload['sender_jid'] ?? null,
                 $direction, $messageText, $messageText, $type, $mediaUrl, $quotedMsgId, $quotedMsgData, $duration,
-                $payload['account_id'] ?? 'account_1', $payload['received_on_number'] ?? null,
+                $echoAccId, $payload['received_on_number'] ?? null,
                 $isBot, $payload['rule_name'] ?? null, $payload['rule_id'] ?? null, $payload['source'] ?? 'REAL_WHATSAPP_LIVE',
-                $receivedAt, (int)$timestampEpoch
+                $receivedAt, (int)$timestampEpoch, $initialEchoStatus
             ]);
         } catch (Exception $eMsgFull) {
             try {
@@ -6687,6 +6716,9 @@ if ($action === 'get_customer_messages') {
             $msgs[] = [
                 'id' => (string)($r['message_uid'] ?: $r['id']),
                 'message_uid' => (string)($r['message_uid'] ?: $r['id']),
+                'whatsapp_msg_id' => $r['whatsapp_msg_id'] ?? null,
+                'temp_client_id' => $r['temp_client_id'] ?? null,
+                'remote_jid' => $r['remote_jid'] ?? null,
                 'db_id' => (int)$r['id'],
                 'sender' => $r['sender'],
                 'sender_name' => $r['sender_name'] ?? ($r['sender'] === 'bot' ? 'Bot (Auto-Reply)' : ($r['sender'] === 'staff' ? 'Super Admin' : 'Customer')),
@@ -6714,7 +6746,7 @@ if ($action === 'get_customer_messages') {
                 'audioDuration' => (float)($r['audio_duration'] ?: 8),
                 'time' => $r['time_str'],
                 'timestamp_epoch' => (int)($r['timestamp_epoch'] ?? strtotime($r['created_at'])),
-                'status' => $r['status'] ?: 'DELIVERED',
+                'status' => $r['status'] ?: (($r['direction'] ?? ($r['sender'] === 'customer' ? 'inbound' : 'outbound')) === 'outbound' ? 'SENDING' : 'DELIVERED'),
                 'created_at' => $r['created_at']
             ];
         }
