@@ -2092,7 +2092,14 @@ function endBrandMaskedCall(saveOutcome = false) {
 
     saveCRMState();
     if (ACTIVE_CUSTOMER_ID === customer.id) renderChatMessages();
-    renderInboxConversationList();
+    const qListEl = document.getElementById('inbox-conversation-list') || document.getElementById('conversation-list');
+  if (qListEl) {
+    qListEl._lastRenderedFingerprint = null;
+    qListEl._lastQueueFp = null;
+  }
+  window._FORCE_INBOX_RE_RENDER = true;
+  renderInboxConversationList();
+  window._FORCE_INBOX_RE_RENDER = false;
 
     logAudit('BRAND_MASKED_CALL_ENDED', 'CALLING', `In-CRM Call ended with ${customer.name} (Duration: ${durationStr}). Notes: "${notesText || 'No notes'}"`);
 
@@ -2155,7 +2162,14 @@ function toggleRevealPhone(customerId) {
   }
   renderChatHeader();
   renderCustomer360Panel();
+  const qListEl = document.getElementById('inbox-conversation-list') || document.getElementById('conversation-list');
+  if (qListEl) {
+    qListEl._lastRenderedFingerprint = null;
+    qListEl._lastQueueFp = null;
+  }
+  window._FORCE_INBOX_RE_RENDER = true;
   renderInboxConversationList();
+  window._FORCE_INBOX_RE_RENDER = false;
 }
 
 function updateMaskingUI() {
@@ -2821,7 +2835,14 @@ function initSocketIO() {
         }
         window._FORCE_CONV_LIST_RENDER = true;
         if (typeof renderInboxConversationList === 'function') {
-          renderInboxConversationList();
+          const qListEl = document.getElementById('inbox-conversation-list') || document.getElementById('conversation-list');
+  if (qListEl) {
+    qListEl._lastRenderedFingerprint = null;
+    qListEl._lastQueueFp = null;
+  }
+  window._FORCE_INBOX_RE_RENDER = true;
+  renderInboxConversationList();
+  window._FORCE_INBOX_RE_RENDER = false;
         }
         if (typeof updateBadgeCounters === 'function') {
           updateBadgeCounters();
@@ -3963,7 +3984,14 @@ function initSSEStream() {
             if (hasAssignmentUpdates) {
               window._FORCE_CONV_LIST_RENDER = true;
               if (typeof renderInboxConversationList === 'function') {
-                renderInboxConversationList();
+                const qListEl = document.getElementById('inbox-conversation-list') || document.getElementById('conversation-list');
+  if (qListEl) {
+    qListEl._lastRenderedFingerprint = null;
+    qListEl._lastQueueFp = null;
+  }
+  window._FORCE_INBOX_RE_RENDER = true;
+  renderInboxConversationList();
+  window._FORCE_INBOX_RE_RENDER = false;
               }
               if (ACTIVE_VIEW === 'dashboard' && typeof renderDashboard === 'function') {
                 renderDashboard();
@@ -7789,7 +7817,14 @@ function setInboxFilter(filter) {
       }
     }
   });
+  const qListEl = document.getElementById('inbox-conversation-list') || document.getElementById('conversation-list');
+  if (qListEl) {
+    qListEl._lastRenderedFingerprint = null;
+    qListEl._lastQueueFp = null;
+  }
+  window._FORCE_INBOX_RE_RENDER = true;
   renderInboxConversationList();
+  window._FORCE_INBOX_RE_RENDER = false;
 }
 window.setInboxFilter = setInboxFilter;
 
@@ -10363,7 +10398,14 @@ window.triggerCategorySelection = function (categoryNum, customerId) {
 
   saveCRMState();
   renderChatMessages();
+  const qListEl = document.getElementById('inbox-conversation-list') || document.getElementById('conversation-list');
+  if (qListEl) {
+    qListEl._lastRenderedFingerprint = null;
+    qListEl._lastQueueFp = null;
+  }
+  window._FORCE_INBOX_RE_RENDER = true;
   renderInboxConversationList();
+  window._FORCE_INBOX_RE_RENDER = false;
   if (typeof playChime === 'function') playChime('order');
 
   // Dispatch live to WhatsApp
@@ -16230,7 +16272,14 @@ async function handleSendMessage(event) {
   input.value = '';
   clearChatAttachedImage();
   renderChatMessages();
+  const qListEl = document.getElementById('inbox-conversation-list') || document.getElementById('conversation-list');
+  if (qListEl) {
+    qListEl._lastRenderedFingerprint = null;
+    qListEl._lastQueueFp = null;
+  }
+  window._FORCE_INBOX_RE_RENDER = true;
   renderInboxConversationList();
+  window._FORCE_INBOX_RE_RENDER = false;
   playChime('order');
 
   // Transmit live WhatsApp message across WebSocket bridge to customer's WhatsApp!
@@ -39240,7 +39289,14 @@ let _filterConvTimer = null;
 function filterConversations(val) {
   if (_filterConvTimer) clearTimeout(_filterConvTimer);
   _filterConvTimer = setTimeout(() => {
-    renderInboxConversationList();
+    const qListEl = document.getElementById('inbox-conversation-list') || document.getElementById('conversation-list');
+  if (qListEl) {
+    qListEl._lastRenderedFingerprint = null;
+    qListEl._lastQueueFp = null;
+  }
+  window._FORCE_INBOX_RE_RENDER = true;
+  renderInboxConversationList();
+  window._FORCE_INBOX_RE_RENDER = false;
   }, 100);
 }
 
@@ -40823,7 +40879,14 @@ async function startAutomatedBroadcast() {
   saveCRMState();
 
   if (typeof renderInboxConversationList === 'function') {
-    renderInboxConversationList();
+    const qListEl = document.getElementById('inbox-conversation-list') || document.getElementById('conversation-list');
+  if (qListEl) {
+    qListEl._lastRenderedFingerprint = null;
+    qListEl._lastQueueFp = null;
+  }
+  window._FORCE_INBOX_RE_RENDER = true;
+  renderInboxConversationList();
+  window._FORCE_INBOX_RE_RENDER = false;
   }
   if (typeof updateBadgeCounters === 'function') {
     updateBadgeCounters();
@@ -43708,7 +43771,14 @@ async function syncCustomerMessagesFromDB(customerId) {
       if (changed) {
         window._FORCE_CONV_LIST_RENDER = true;
         if (typeof renderInboxConversationList === 'function') {
-          renderInboxConversationList();
+          const qListEl = document.getElementById('inbox-conversation-list') || document.getElementById('conversation-list');
+  if (qListEl) {
+    qListEl._lastRenderedFingerprint = null;
+    qListEl._lastQueueFp = null;
+  }
+  window._FORCE_INBOX_RE_RENDER = true;
+  renderInboxConversationList();
+  window._FORCE_INBOX_RE_RENDER = false;
         }
       }
       if (ACTIVE_CUSTOMER_ID === customerId && typeof renderChatMessages === 'function') {
@@ -48541,7 +48611,14 @@ async function handleSaveEditBulkBatch(e) {
       closeModal('modal-edit-bulk-batch');
       renderBulkAssignList();
       if (typeof renderInboxConversationList === 'function') {
-        renderInboxConversationList();
+        const qListEl = document.getElementById('inbox-conversation-list') || document.getElementById('conversation-list');
+  if (qListEl) {
+    qListEl._lastRenderedFingerprint = null;
+    qListEl._lastQueueFp = null;
+  }
+  window._FORCE_INBOX_RE_RENDER = true;
+  renderInboxConversationList();
+  window._FORCE_INBOX_RE_RENDER = false;
       }
     alert(data.message || 'Batch reassigned successfully!');
     } else {
@@ -48620,7 +48697,14 @@ async function deleteBulkBatch(batchId, batchCode, assignedCount) {
 
       // 4. Update WhatsApp Inbox: Admin shows unassigned leads, Staff hides them
       if (typeof renderInboxConversationList === 'function') {
-        renderInboxConversationList();
+        const qListEl = document.getElementById('inbox-conversation-list') || document.getElementById('conversation-list');
+  if (qListEl) {
+    qListEl._lastRenderedFingerprint = null;
+    qListEl._lastQueueFp = null;
+  }
+  window._FORCE_INBOX_RE_RENDER = true;
+  renderInboxConversationList();
+  window._FORCE_INBOX_RE_RENDER = false;
       }
 
       // 5. Re-render batches table and KPI cards
