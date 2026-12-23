@@ -38987,8 +38987,16 @@ function updateBadgeCounters() {
     if (p.isUnassigned) unassignedCount++;
   });
 
+  const countAssignedElRef = document.getElementById('count-assigned');
   const countAll = document.getElementById('count-all');
-  if (countAll) countAll.innerText = totalUniqueChats;
+  if (countAll) {
+    if (countAssignedElRef && !document.getElementById('filter-assigned')?.classList.contains('hidden')) {
+      const aNum = parseInt(countAssignedElRef.innerText, 10) || 0;
+      countAll.innerText = aNum + unassignedCount;
+    } else {
+      countAll.innerText = totalUniqueChats;
+    }
+  }
 
   const countNewLeads = document.getElementById('count-new-leads');
   if (countNewLeads) countNewLeads.innerText = newLeadsCount;

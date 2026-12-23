@@ -1588,14 +1588,12 @@ if ($action === 'get_state' || $action === 'get_all') {
             $customers[] = $c;
         }
 
-        // 5. Queries (Bounded limit for high performance and zero memory bloat)
+        // 5. Queries (Load all permitted queries — no arbitrary LIMIT truncation)
         if ($hasAccountFilter) {
-            $qStmt = $pdo->prepare("SELECT * FROM `queries` WHERE `account_id` = ? ORDER BY `created_at` DESC LIMIT ?");
+            $qStmt = $pdo->prepare("SELECT * FROM `queries` WHERE `account_id` = ? ORDER BY `created_at` DESC");
             $qStmt->bindValue(1, $accountFilter, PDO::PARAM_STR);
-            $qStmt->bindValue(2, $queryLimit, PDO::PARAM_INT);
         } else {
-            $qStmt = $pdo->prepare("SELECT * FROM `queries` ORDER BY `created_at` DESC LIMIT ?");
-            $qStmt->bindValue(1, $queryLimit, PDO::PARAM_INT);
+            $qStmt = $pdo->prepare("SELECT * FROM `queries` ORDER BY `created_at` DESC");
         }
         $qStmt->execute();
         $rawQueries = $qStmt->fetchAll();
