@@ -48335,8 +48335,6 @@ window.deleteBulkBatch = deleteBulkBatch;
         const oStaff = normalizeStaffId(o.staffId || o.staff_id || o.staffName || staffId);
         return oStaff === staffId;
       });
-      const ordAmt = custOrders.reduce((s, o) => s + Number(o.grandTotal ?? o.grand_total ?? 0), 0);
-
       if (cid && !row.custSet.has(cid)) {
         row.custSet.add(cid);
         row.assigned++;
@@ -48360,10 +48358,7 @@ window.deleteBulkBatch = deleteBulkBatch;
       else if (st === 'CLOSED') row.closedCnt++;
       else if (st !== 'DND') row.newCnt++;
 
-      row.ordersCnt += custOrders.length;
-      row.revenue += ordAmt;
-      totalOrders += custOrders.length;
-      totalRevenue += ordAmt;
+      const ordAmt = 0;
 
       const isDnd = !!(cust.isDND || cust.is_dnd);
       if (isDnd) row.dndCnt++;
@@ -48381,6 +48376,48 @@ window.deleteBulkBatch = deleteBulkBatch;
         orderCount: custOrders.length,
         orderAmount: ordAmt
       });
+    });
+
+    // Aggregate Orders & Revenue directly from CRM_STATE.orders by (orderDate, order.staffId)
+    const presetValAll = (document.getElementById('sr-date-preset') || {}).value || '';
+    validOrders.forEach(o => {
+      const rawOStaff = o.staffId || o.staff_id || o.staffName || 'UNASSIGNED';
+      const oStaffId = normalizeStaffId(rawOStaff);
+      if (selectedCanonical !== 'ALL' && oStaffId !== selectedCanonical) return;
+
+      const oDate = toYMD(o.createdAt || o.created_at || o.orderDate || o.order_date) || (presetValAll === 'all' ? 'Unknown' : '');
+      if (presetValAll !== 'all') {
+        if (!oDate || oDate < fromDate || oDate > toDate) return;
+      }
+
+      const oKey = `${oDate}__${oStaffId}`;
+      if (!grouped[oKey]) {
+        grouped[oKey] = {
+          date: oDate,
+          staffId: oStaffId,
+          staffName: staffMap[oStaffId] || staffMap[rawOStaff] || (oStaffId === 'UNASSIGNED' ? 'Unassigned' : oStaffId),
+          customers: [],
+          custSet: new Set(),
+          unreadSet: new Set(),
+          assigned: 0,
+          unread: 0,
+          newCnt: 0,
+          openCnt: 0,
+          pendingCnt: 0,
+          inProgCnt: 0,
+          followUpCnt: 0,
+          resolvedCnt: 0,
+          closedCnt: 0,
+          dndCnt: 0,
+          ordersCnt: 0,
+          revenue: 0
+        };
+      }
+      const amt = Number(o.grandTotal ?? o.grand_total ?? 0);
+      grouped[oKey].ordersCnt++;
+      grouped[oKey].revenue += amt;
+      totalOrders++;
+      totalRevenue += amt;
     });
 
     const rows = Object.values(grouped).sort((a, b) => b.date.localeCompare(a.date));
