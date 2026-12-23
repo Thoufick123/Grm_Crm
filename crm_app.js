@@ -5728,12 +5728,9 @@ function renderPhoneSwitcherDropdown() {
   }
 
   const availableAccountIds = accounts.map(a => a.id);
-  const totalChats = (CRM_STATE?.customers || []).filter(c => {
-    const q = (CRM_STATE?.queries || []).find(qry => qry.customerId === c.id);
-    const accId = String(c.accountId || c.account_id || (q ? (q.accountId || q.account_id) : '') || 'account_1').trim().toLowerCase();
-    const isPrimary = accId === 'account_1' || accId === '1' || accId.includes('primary') || !accId || accId === 'null';
-    return isPrimary || availableAccountIds.some(aid => String(aid).toLowerCase() === accId);
-  }).length;
+  const totalChats = (CRM_STATE?.queryCounts && typeof CRM_STATE.queryCounts.total === 'number' && CRM_STATE.queryCounts.total > 0)
+    ? CRM_STATE.queryCounts.total
+    : (CRM_STATE?.queries || []).length;
 
   let html = '';
 
