@@ -49356,8 +49356,8 @@ window.deleteCrmMessage = async function (msgId) {
     document.querySelectorAll(`[data-msg-id="${msgId}"]`).forEach(el => el.remove());
     if (window.SELECTED_CHAT_MESSAGES) window.SELECTED_CHAT_MESSAGES.clear();
     if (typeof saveCRMState === 'function') saveCRMState();
-    if (typeof renderInbox === 'function') renderInbox();
-    if (typeof renderActiveChat === 'function') renderActiveChat();
+    // Do NOT call renderInbox() before the DB delete completes (it triggers syncCustomerMessagesFromDB and restores the old row)
+    if (typeof renderInboxConversationList === 'function') renderInboxConversationList();
     if (typeof renderChatMessages === 'function') renderChatMessages();
     try {
       const res = await fetch('api.php?action=delete_message', {
@@ -49380,6 +49380,9 @@ window.deleteCrmMessage = async function (msgId) {
       if (!data || data.status !== 'success') {
         console.warn('[GRM Delete for Me] Failed:', data);
         alert((data && data.message) ? data.message : 'Could not delete message from database.');
+      } else {
+        if (typeof renderInboxConversationList === 'function') renderInboxConversationList();
+        if (typeof renderChatMessages === 'function') renderChatMessages();
       }
     } catch (e) {
       console.warn('[GRM Delete for Me] API error:', e);
@@ -49410,8 +49413,8 @@ window.deleteCrmMessage = async function (msgId) {
   }
   if (window.SELECTED_CHAT_MESSAGES) window.SELECTED_CHAT_MESSAGES.clear();
   if (typeof saveCRMState === 'function') saveCRMState();
-  if (typeof renderInbox === 'function') renderInbox();
-  if (typeof renderActiveChat === 'function') renderActiveChat();
+  // Do NOT call renderInbox() before the DB/bridge delete completes (it triggers a premature sync)
+  if (typeof renderInboxConversationList === 'function') renderInboxConversationList();
   if (typeof renderChatMessages === 'function') renderChatMessages();
   const delTextEl = document.getElementById(`msg-text-${msgId}`) || document.querySelector(`[data-msg-id="${msgId}"] .msg-text-content`);
   if (delTextEl) delTextEl.textContent = '🚫 This message was deleted';
