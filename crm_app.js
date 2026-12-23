@@ -49730,3 +49730,74 @@ if (!window._autoAssignTimerStarted) {
     }
   }, 15000);
 }
+
+// =========================================================================
+// MULTI-WINDOW COUNT & VERSION SYNCHRONIZATION ENGINE
+// =========================================================================
+(function () {
+  if (typeof window === 'undefined' || window._GRM_COUNTS_SYNC_INIT) return;
+  window._GRM_COUNTS_SYNC_INIT = true;
+
+  let _syncInFlight = false;
+  let _debounceTimer = null;
+  let _lastSeenVersion = 0;
+  const _countsChannel = (typeof BroadcastChannel !== 'undefined')
+    ? new BroadcastChannel('grm_crm_counts_sync')
+    : null;
+
+  function applySyncedCounts(counts, version) {
+    if (!counts || typeof CRM_STATE === 'undefined') return;
+    if (version && version <= _lastSeenVersion) return;
+    if (version) _lastSeenVersion = version;
+    CRM_STATE.queryCounts = counts;
+    try {
+      if (typeof renderStaffTable === 'function' && document.getElementById('staff-table-body')) renderStaffTable();
+      if (typeof renderStaffPerformanceReport === 'function' && document.getElementById('sr-table-tbody')) renderStaffPerformanceReport();
+    } catch (e) {}
+  }
+
+  if (_countsChannel) {
+    _countsChannel.onmessage = (ev) => {
+      const msg = ev && ev.data;
+      if (msg && msg.type === 'COUNTS_UPDATED' && msg.queryCounts) {
+        applySyncedCounts(msg.queryCounts, msg.data_version);
+      }
+    };
+  }
+
+  window.syncCountsFromServer = function (force) {
+    if (_syncInFlight) return;
+    clearTimeout(_debounceTimer);
+    _debounceTimer = setTimeout(async () => {
+      if (_syncInFlight) return;
+      _syncInFlight = true;
+      try {
+        const activeAcc = (typeof ACTIVE_ACCOUNT_FILTER !== 'undefined' && ACTIVE_ACCOUNT_FILTER) ? ACTIVE_ACCOUNT_FILTER : 'ALL';
+        const res = await fetch(`api.php?action=get_counts&account_id=${encodeURIComponent(activeAcc)}`, { cache: 'no-store' });
+        if (!res.ok) return;
+        const json = await res.json();
+        if (json && json.status === 'success' && json.queryCounts) {
+          if (force || !json.data_version || json.data_version !== _lastSeenVersion) {
+            applySyncedCounts(json.queryCounts, json.data_version);
+            if (_countsChannel) {
+              _countsChannel.postMessage({
+                type: 'COUNTS_UPDATED',
+                data_version: json.data_version,
+                queryCounts: json.queryCounts
+              });
+            }
+          }
+        }
+      } catch (e) {}
+      finally {
+        _syncInFlight = false;
+      }
+    }, 350);
+  };
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      window.syncCountsFromServer(false);
+    }
+  });
+})();

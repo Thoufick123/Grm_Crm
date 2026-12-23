@@ -2053,6 +2053,104 @@ if ($action === 'get_state' || $action === 'get_all') {
 }
 
 // =========================================================================
+// 1B. CENTRALIZED LIGHTWEIGHT COUNTS & SYNC VERSION ENDPOINT
+// =========================================================================
+if ($action === 'get_counts' || $action === 'get_sync_state') {
+    header('Cache-Control: no-cache, no-store, must-revalidate');
+    try {
+        $pdo = getDBConnection();
+        $dataVersion = 1;
+        try {
+            $vStmt = $pdo->query("SELECT `data_version` FROM `crm_sync_state` WHERE `id` = 1 LIMIT 1");
+            $vRow = $vStmt ? $vStmt->fetchColumn() : false;
+            if ($vRow !== false) $dataVersion = (int)$vRow;
+        } catch (Exception $eV) {}
+
+        $accountFilter = isset($_GET['account_id']) ? trim((string)$_GET['account_id']) : '';
+        $hasAcc = ($accountFilter !== '' && strtoupper($accountFilter) !== 'ALL');
+
+        $counts = [
+            'total' => 0,
+            'unassigned' => 0,
+            'assigned' => 0,
+            'active_assigned' => 0,
+            'resolved' => 0,
+            'closed' => 0,
+            'dnd' => 0,
+            'byStaff' => [],
+            'byAccount' => []
+        ];
+
+        $sql = "SELECT COALESCE(NULLIF(TRIM(`account_id`), ''), 'account_1') AS `acc_key`,
+                       COALESCE(NULLIF(TRIM(`assigned_to`), ''), 'UNASSIGNED') AS `assigned_key`,
+                       COUNT(*) AS `total_cnt`,
+                       SUM(CASE WHEN UPPER(COALESCE(`status`, 'OPEN')) NOT IN ('RESOLVED', 'CLOSED', 'DND') THEN 1 ELSE 0 END) AS `active_cnt`,
+                       SUM(CASE WHEN UPPER(COALESCE(`status`, '')) = 'RESOLVED' THEN 1 ELSE 0 END) AS `resolved_cnt`,
+                       SUM(CASE WHEN UPPER(COALESCE(`status`, '')) = 'CLOSED' THEN 1 ELSE 0 END) AS `closed_cnt`,
+                       SUM(CASE WHEN UPPER(COALESCE(`status`, '')) = 'DND' THEN 1 ELSE 0 END) AS `dnd_cnt`
+                FROM `queries`";
+        if ($hasAcc) {
+            $sql .= " WHERE `account_id` = ?";
+        }
+        $sql .= " GROUP BY `acc_key`, `assigned_key`";
+
+        $stmt = $pdo->prepare($sql);
+        if ($hasAcc) $stmt->bindValue(1, $accountFilter, PDO::PARAM_STR);
+        $stmt->execute();
+
+        foreach ($stmt->fetchAll() as $row) {
+            $acc = $row['acc_key'];
+            $aKey = $row['assigned_key'];
+            $tot = (int)$row['total_cnt'];
+            $act = (int)$row['active_cnt'];
+            $res = (int)$row['resolved_cnt'];
+            $cls = (int)$row['closed_cnt'];
+            $dnd = (int)$row['dnd_cnt'];
+
+            $counts['total'] += $tot;
+            $counts['resolved'] += $res;
+            $counts['closed'] += $cls;
+            $counts['dnd'] += $dnd;
+
+            if (!isset($counts['byAccount'][$acc])) {
+                $counts['byAccount'][$acc] = ['total' => 0, 'active' => 0, 'resolved' => 0, 'closed' => 0, 'dnd' => 0];
+            }
+            $counts['byAccount'][$acc]['total'] += $tot;
+            $counts['byAccount'][$acc]['active'] += $act;
+            $counts['byAccount'][$acc]['resolved'] += $res;
+            $counts['byAccount'][$acc]['closed'] += $cls;
+            $counts['byAccount'][$acc]['dnd'] += $dnd;
+
+            if (strtoupper($aKey) === 'UNASSIGNED') {
+                $counts['unassigned'] += $tot;
+            } else {
+                $counts['assigned'] += $tot;
+                $counts['active_assigned'] += $act;
+                if (!isset($counts['byStaff'][$aKey])) {
+                    $counts['byStaff'][$aKey] = ['total' => 0, 'active' => 0, 'resolved' => 0, 'closed' => 0, 'dnd' => 0];
+                }
+                $counts['byStaff'][$aKey]['total'] += $tot;
+                $counts['byStaff'][$aKey]['active'] += $act;
+                $counts['byStaff'][$aKey]['resolved'] += $res;
+                $counts['byStaff'][$aKey]['closed'] += $cls;
+                $counts['byStaff'][$aKey]['dnd'] += $dnd;
+            }
+        }
+
+        echo json_encode([
+            'status' => 'success',
+            'data_version' => $dataVersion,
+            'queryCounts' => $counts
+        ]);
+        exit;
+    } catch (Exception $e) {
+        http_response_code(500);
+        echo json_encode(['status' => 'error', 'message' => $e->getMessage()]);
+        exit;
+    }
+}
+
+// =========================================================================
 // 2. STAFF MANAGEMENT CRUD (CREATE, UPDATE ROLE, DELETE)
 // =========================================================================
 if ($action === 'create_staff' && $_SERVER['REQUEST_METHOD'] === 'POST') {
