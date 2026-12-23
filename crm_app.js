@@ -15525,8 +15525,7 @@ function closeChatVideoCapture() {
 window.closeChatVideoCapture = closeChatVideoCapture;
 
 function openChatVideoCapture() {
-  const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '');
-  if (isMobile || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === 'undefined') {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === 'undefined') {
     const fileInput = document.getElementById('chat-video-file-input');
     if (fileInput) fileInput.click();
     return;
@@ -15590,7 +15589,8 @@ function openChatVideoCapture() {
   `;
   modal.classList.remove('hidden');
 
-  navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: true })
+  navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 640 }, height: { ideal: 480 } }, audio: true })
+    .catch(() => navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 640 }, height: { ideal: 480 } }, audio: false }))
     .catch(() => navigator.mediaDevices.getUserMedia({ video: true, audio: false }))
     .then(stream => {
       _chatVideoStream = stream;
@@ -15617,10 +15617,10 @@ function startChatVideoRecording() {
   _chatVideoBlob = null;
   _chatVideoSeconds = 0;
 
-  let options = {};
-  if (MediaRecorder.isTypeSupported('video/webm;codecs=vp9,opus')) options.mimeType = 'video/webm;codecs=vp9,opus';
+  let options = { videoBitsPerSecond: 600000, audioBitsPerSecond: 64000 };
+  if (MediaRecorder.isTypeSupported('video/mp4')) options.mimeType = 'video/mp4';
+  else if (MediaRecorder.isTypeSupported('video/webm;codecs=vp8,opus')) options.mimeType = 'video/webm;codecs=vp8,opus';
   else if (MediaRecorder.isTypeSupported('video/webm')) options.mimeType = 'video/webm';
-  else if (MediaRecorder.isTypeSupported('video/mp4')) options.mimeType = 'video/mp4';
 
   const rec = new MediaRecorder(_chatVideoStream, options);
   _chatVideoRecorder = rec;
