@@ -625,13 +625,12 @@ function invalidateConfigCache($cacheKey = null) {
 function getEffectiveBridgeUrl() {
     static $resolved = null;
     if ($resolved !== null) return $resolved;
-    $fp = @fsockopen('127.0.0.1', 3000, $errNo, $errStr, 0.1);
-    if ($fp) {
-        fclose($fp);
-        $resolved = 'http://127.0.0.1:3000';
+    // .env BRIDGE_URL (loaded by config/db.php) is the single source of truth
+    if (defined('BRIDGE_URL') && trim(BRIDGE_URL) !== '') {
+        $resolved = rtrim(trim(BRIDGE_URL), '/');
         return $resolved;
     }
-    // Read bridge_url from whatsapp_account_config.json if configured
+    // Fallback only if BRIDGE_URL is not defined
     $cfgPath = __DIR__ . '/whatsapp_account_config.json';
     if (file_exists($cfgPath)) {
         $cfgJson = @json_decode(file_get_contents($cfgPath), true);
@@ -640,7 +639,7 @@ function getEffectiveBridgeUrl() {
             return $resolved;
         }
     }
-    $resolved = (defined('BRIDGE_URL') && BRIDGE_URL !== 'http://localhost:3000') ? BRIDGE_URL : 'https://mediumturquoise-dugong-987946.hostingersite.com';
+    $resolved = 'http://localhost:3000';
     return $resolved;
 }
 
@@ -894,7 +893,15 @@ if (!in_array($action, $publicActions)) {
                 }
             }
         }
-        $providedSecret = (string)($_SERVER['HTTP_X_BRIDGE_SECRET'] ?? '');
+        $providedSecret = (string)($_SERVER['HTTP_X_BRIDGE_SECRET'] ?? ($_SERVER['REDIRECT_HTTP_X_BRIDGE_SECRET'] ?? ''));
+        if ($providedSecret === '' && function_exists('getallheaders')) {
+            foreach ((array)getallheaders() as $hKey => $hVal) {
+                if (strcasecmp((string)$hKey, 'X-Bridge-Secret') === 0) {
+                    $providedSecret = trim((string)$hVal);
+                    break;
+                }
+            }
+        }
         if ($configuredSecret !== '' && $providedSecret !== '' && hash_equals($configuredSecret, $providedSecret)) {
             $isAuthenticated = true;
         }
@@ -4102,12 +4109,10 @@ if ($action === 'create_bulk_price_request' && $_SERVER['REQUEST_METHOD'] === 'P
                 $cleanAdminPhone = '91' . $cleanAdminPhone;
             }
             // Determine public base URL for mobile WhatsApp links
-            $publicBaseUrl = 'https://maroon-partridge-532881.hostingersite.com';
+            $publicBaseUrl = defined('PHP_API_BASE') ? rtrim(PHP_API_BASE, '/') : (defined('APP_URL') ? rtrim(APP_URL, '/') : 'http://localhost:8000');
             if (!empty($_SERVER['HTTP_HOST']) && strpos($_SERVER['HTTP_HOST'], 'localhost') === false && strpos($_SERVER['HTTP_HOST'], '127.0.0.1') === false) {
                 $proto = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
                 $publicBaseUrl = $proto . '://' . $_SERVER['HTTP_HOST'];
-            } elseif (defined('APP_URL') && strpos(APP_URL, 'localhost') === false) {
-                $publicBaseUrl = rtrim(APP_URL, '/');
             }
 
             // Connected WhatsApp line phone number for in-chat Action links
@@ -4504,12 +4509,10 @@ if ($action === 'resend_bulk_price_request' && $_SERVER['REQUEST_METHOD'] === 'P
         $pdo->prepare("UPDATE `bulk_price_requests` SET `link_token` = ? WHERE `id` = ?")->execute([$linkToken, $req['id']]);
     }
 
-    $publicBaseUrl = 'https://mediumturquoise-dugong-987946.hostingersite.com';
+    $publicBaseUrl = defined('PHP_API_BASE') ? rtrim(PHP_API_BASE, '/') : (defined('APP_URL') ? rtrim(APP_URL, '/') : 'http://localhost:8000');
     if (!empty($_SERVER['HTTP_HOST']) && strpos($_SERVER['HTTP_HOST'], 'localhost') === false && strpos($_SERVER['HTTP_HOST'], '127.0.0.1') === false) {
         $proto = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
         $publicBaseUrl = $proto . '://' . $_SERVER['HTTP_HOST'];
-    } elseif (defined('APP_URL') && strpos(APP_URL, 'localhost') === false) {
-        $publicBaseUrl = rtrim(APP_URL, '/');
     }
 
     $approveUrl = "{$publicBaseUrl}/api.php?action=bulk_link_action&token={$linkToken}&code={$req['request_code']}&decision=approve";
@@ -5724,7 +5727,10 @@ if ($action === 'send_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
 
     // Build absolute URL(s) for the bridge if relative
     $scheme = (isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] === 'on') ? 'https' : 'http';
-    $host = $_SERVER['HTTP_HOST'] ?? 'maroon-partridge-532881.hostingersite.com';
+    $envHost = parse_url(defined('PHP_API_BASE') ? PHP_API_BASE : (defined('APP_URL') ? APP_URL : 'http://localhost:8000'), PHP_URL_HOST);
+    $envPort = parse_url(defined('PHP_API_BASE') ? PHP_API_BASE : (defined('APP_URL') ? APP_URL : 'http://localhost:8000'), PHP_URL_PORT);
+    $defaultHost = $envHost ? ($envPort ? "{$envHost}:{$envPort}" : $envHost) : 'localhost:8000';
+    $host = $_SERVER['HTTP_HOST'] ?? $defaultHost;
     $bridgeMediaUrl = $rawBase64Media ?: $mediaUrl;
     if (!empty($bridgeMediaUrl) && is_string($bridgeMediaUrl) && strpos($bridgeMediaUrl, '[') !== 0 && strpos($bridgeMediaUrl, 'http') !== 0 && strpos($bridgeMediaUrl, 'data:') !== 0) {
         $bridgeMediaUrl = $scheme . '://' . $host . '/' . ltrim($bridgeMediaUrl, '/');
@@ -7877,7 +7883,10 @@ if (($action === 'upload_product_image' || $action === 'upload_media' || $action
         if (move_uploaded_file($file['tmp_name'], $targetPath)) {
             $url = 'uploads/' . $folderName . '/' . $fileName;
             $scheme = (isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] === 'on') ? 'https' : 'http';
-            $host = $_SERVER['HTTP_HOST'] ?? 'localhost:8000';
+            $envHost = parse_url(defined('PHP_API_BASE') ? PHP_API_BASE : (defined('APP_URL') ? APP_URL : 'http://localhost:8000'), PHP_URL_HOST);
+    $envPort = parse_url(defined('PHP_API_BASE') ? PHP_API_BASE : (defined('APP_URL') ? APP_URL : 'http://localhost:8000'), PHP_URL_PORT);
+    $defaultHost = $envHost ? ($envPort ? "{$envHost}:{$envPort}" : $envHost) : 'localhost:8000';
+    $host = $_SERVER['HTTP_HOST'] ?? $defaultHost;
             $absoluteUrl = $scheme . '://' . $host . '/' . $url;
             echo json_encode([
                 "status" => "success", 
@@ -7908,7 +7917,10 @@ if (($action === 'upload_product_image' || $action === 'upload_media' || $action
                 file_put_contents($uploadDir . $fileName, $data);
                 $url = 'uploads/' . $folderName . '/' . $fileName;
                 $scheme = (isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] === 'on') ? 'https' : 'http';
-            $host = $_SERVER['HTTP_HOST'] ?? 'localhost:8000';
+            $envHost = parse_url(defined('PHP_API_BASE') ? PHP_API_BASE : (defined('APP_URL') ? APP_URL : 'http://localhost:8000'), PHP_URL_HOST);
+    $envPort = parse_url(defined('PHP_API_BASE') ? PHP_API_BASE : (defined('APP_URL') ? APP_URL : 'http://localhost:8000'), PHP_URL_PORT);
+    $defaultHost = $envHost ? ($envPort ? "{$envHost}:{$envPort}" : $envHost) : 'localhost:8000';
+    $host = $_SERVER['HTTP_HOST'] ?? $defaultHost;
             $absoluteUrl = $scheme . '://' . $host . '/' . $url;
                 echo json_encode([
                     "status" => "success", 
@@ -10872,11 +10884,9 @@ if ($action === 'request_backup_download') {
             $requestCode, $requesterId, $requesterName, $requesterRole, $ip, $adminEmail, $tokenApprove, $tokenReject, $expiresAtStr, $nowStr
         ]);
 
-        $publicBaseUrl = 'https://maroon-partridge-532881.hostingersite.com';
+        $publicBaseUrl = defined('PHP_API_BASE') ? rtrim(PHP_API_BASE, '/') : (defined('APP_URL') ? rtrim(APP_URL, '/') : 'http://localhost:8000');
         if (!empty($_SERVER['HTTP_HOST']) && strpos($_SERVER['HTTP_HOST'], 'localhost') === false && strpos($_SERVER['HTTP_HOST'], '127.0.0.1') === false) {
             $publicBaseUrl = 'https://' . $_SERVER['HTTP_HOST'];
-        } elseif (defined('APP_URL') && !empty(APP_URL) && strpos(APP_URL, 'localhost') === false && strpos(APP_URL, '127.0.0.1') === false) {
-            $publicBaseUrl = preg_replace('/^http:\/\//i', 'https://', rtrim(APP_URL, '/'));
         }
 
         $approveUrl = $publicBaseUrl . '/api.php?action=verify_backup_request&token=' . $tokenApprove;

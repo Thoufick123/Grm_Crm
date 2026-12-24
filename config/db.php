@@ -56,58 +56,69 @@ define('DB_USER', $envConfig['DB_USER']);
 define('DB_PASS', $envConfig['DB_PASS']);
 define('DB_NAME', $envConfig['DB_NAME']);
 define('DB_PORT', (int)$envConfig['DB_PORT']);
-// Extract dynamic bridge URL from whatsapp_account_config.json
+// Helper: normalize a single base URL (takes first entry if comma-separated)
+$normalizeBaseUrl = function($raw, $default = '') {
+    $raw = trim((string)$raw);
+    if ($raw === '') return $default;
+    if (strpos($raw, ',') !== false) {
+        $parts = array_filter(array_map('trim', explode(',', $raw)));
+        $raw = reset($parts) ?: $default;
+    }
+    if ($raw !== '' && !str_starts_with($raw, 'http://') && !str_starts_with($raw, 'https://')) {
+        $raw = 'https://' . $raw;
+    }
+    return rtrim($raw, '/');
+};
+
+// Optional fallback: bridge_url from whatsapp_account_config.json (used ONLY if .env has no BRIDGE_URL)
 $dynamicBridgeUrl = null;
 $cfgFileForBridge = dirname(__DIR__) . '/whatsapp_account_config.json';
 if (file_exists($cfgFileForBridge)) {
     $cfgDataForBridge = json_decode(file_get_contents($cfgFileForBridge), true);
     if (!empty($cfgDataForBridge['bridge_url'])) {
-        $dynamicBridgeUrl = rtrim($cfgDataForBridge['bridge_url'], '/');
+        $dynamicBridgeUrl = $normalizeBaseUrl($cfgDataForBridge['bridge_url']);
     }
 }
 
-$isLocalServer = empty($_SERVER['HTTP_HOST']) || in_array(strtolower(explode(':', $_SERVER['HTTP_HOST'])[0]), ['localhost', '127.0.0.1', '::1']);
-
-$isLocalhostUrl = function($url) {
-    if (empty($url)) return false;
-    $host = parse_url($url, PHP_URL_HOST) ?: '';
-    return in_array(strtolower($host), ['localhost', '127.0.0.1', '::1']);
-};
-
-// Validate bridge URL: Prevent self-referencing Apache domain loops while supporting Hostinger Node.js bridge
+// Validate bridge URL: prevent self-referencing loop on the exact same host:port
 $isWebHostUrl = function($url) {
     if (empty($url)) return true;
-    $host = parse_url($url, PHP_URL_HOST) ?: '';
-    // Only reject if it's pointing to the exact same host as the CRM web app to prevent self-loop
-    if (!empty($_SERVER['HTTP_HOST']) && strtolower($host) === strtolower(explode(':', $_SERVER['HTTP_HOST'])[0])) return true;
+    $parsed = parse_url($url);
+    $host = strtolower($parsed['host'] ?? '');
+    if ($host === '') return true;
+    $scheme = strtolower($parsed['scheme'] ?? 'http');
+    $port = isset($parsed['port']) ? (int)$parsed['port'] : ($scheme === 'https' ? 443 : 80);
+
+    if (!empty($_SERVER['HTTP_HOST'])) {
+        $reqHostRaw = $_SERVER['HTTP_HOST'];
+        $reqParts = explode(':', $reqHostRaw);
+        $reqHost = strtolower($reqParts[0]);
+        $isHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off');
+        $reqPort = isset($reqParts[1]) ? (int)$reqParts[1] : ($isHttps ? 443 : 80);
+        if ($host === $reqHost && $port === $reqPort) return true;
+    }
     return false;
 };
 
-// On a remote host, localhost bridge URLs are completely invalid!
-$isValidBridge = function($url) use ($isLocalServer, $isLocalhostUrl, $isWebHostUrl) {
-    if (empty($url)) return false;
-    if ($isWebHostUrl($url)) return false;
-    if (!$isLocalServer && $isLocalhostUrl($url)) return false;
-    return true;
-};
-
-$activeBridge = null;
-if ($dynamicBridgeUrl && $isValidBridge($dynamicBridgeUrl)) {
+// Priority: .env BRIDGE_URL (#1 single source of truth) -> whatsapp_account_config.json -> default
+$envBridgeUrl = !empty($envConfig['BRIDGE_URL']) ? $normalizeBaseUrl($envConfig['BRIDGE_URL']) : '';
+if ($envBridgeUrl !== '' && !$isWebHostUrl($envBridgeUrl)) {
+    $activeBridge = $envBridgeUrl;
+} elseif ($envBridgeUrl !== '') {
+    $activeBridge = $envBridgeUrl;
+} elseif ($dynamicBridgeUrl && !$isWebHostUrl($dynamicBridgeUrl)) {
     $activeBridge = $dynamicBridgeUrl;
-} elseif (!empty($envConfig['BRIDGE_URL']) && $isValidBridge($envConfig['BRIDGE_URL'])) {
-    $activeBridge = rtrim($envConfig['BRIDGE_URL'], '/');
 } else {
-    $activeBridge = $isLocalServer ? 'http://localhost:3000' : 'https://mediumturquoise-dugong-987946.hostingersite.com';
+    $activeBridge = 'http://localhost:3000';
 }
 
 define('BRIDGE_URL', $activeBridge);
 
-// Sanitize APP_URL (ensure https:// or http:// protocol is present)
-$appUrl = $envConfig['APP_URL'] ?? 'http://localhost:8080';
-if ($appUrl && !str_starts_with($appUrl, 'http://') && !str_starts_with($appUrl, 'https://')) {
-    $appUrl = 'https://' . $appUrl;
-}
-define('APP_URL', rtrim($appUrl, '/'));
+// Sanitize APP_URL & PHP_API_BASE (single URL, first entry if comma-separated)
+$appUrl = $normalizeBaseUrl($envConfig['APP_URL'] ?? 'http://localhost:8000', 'http://localhost:8000');
+define('APP_URL', $appUrl);
+$phpApiBase = $normalizeBaseUrl($envConfig['PHP_API_BASE'] ?? $appUrl, $appUrl);
+define('PHP_API_BASE', $phpApiBase);
 
 function getDBConnection() {
     static $pdo = null;
