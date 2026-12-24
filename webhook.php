@@ -63,7 +63,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
             }
         }
-        $providedSecret = (string)($_SERVER['HTTP_X_BRIDGE_SECRET'] ?? '');
+        $providedSecret = (string)($_SERVER['HTTP_X_BRIDGE_SECRET'] ?? ($_SERVER['REDIRECT_HTTP_X_BRIDGE_SECRET'] ?? ''));
+        if ($providedSecret === '' && function_exists('getallheaders')) {
+            foreach ((array)getallheaders() as $hKey => $hVal) {
+                if (strcasecmp((string)$hKey, 'X-Bridge-Secret') === 0) {
+                    $providedSecret = trim((string)$hVal);
+                    break;
+                }
+            }
+        }
         if ($configuredSecret === '' || $providedSecret === '' || !hash_equals($configuredSecret, $providedSecret)) {
             http_response_code(401);
             echo json_encode(["status" => "error", "message" => "Unauthorized receipt update"]);

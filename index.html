@@ -8,18 +8,7 @@
   <meta http-equiv="Pragma" content="no-cache">
   <meta http-equiv="Expires" content="0">
   <script>
-    (function() {
-      var isRemote = window.location.hostname !== 'localhost' && window.location.hostname !== '127.0.0.1';
-      if (isRemote) {
-        try {
-          var stored = localStorage.getItem('GRM_BRIDGE_URL');
-          if (stored && (stored.indexOf('localhost') !== -1 || stored.indexOf('127.0.0.1') !== -1 || stored.indexOf(window.location.hostname) !== -1 || stored.indexOf('trycloudflare.com') !== -1)) {
-            localStorage.removeItem('GRM_BRIDGE_URL');
-          }
-        } catch (e) {}
-        window.BRIDGE_URL = 'https://mediumturquoise-dugong-987946.hostingersite.com';
-      }
-    })();
+    // window.BRIDGE_URL, window.APP_URL, and window.PHP_API_BASE are injected dynamically from .env by index.php
   </script>
   <title>GRM WhatsApp CRM — Modern Customer Communication & Assignment Hub</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>💬</text></svg>">

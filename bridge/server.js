@@ -36,7 +36,18 @@ const path = require('path');
         } catch (e) {}
     }
 });
-const PHP_API_BASE = (process.env.PHP_API_BASE || process.env.APP_URL || 'http://localhost:8000').replace(/\/+$/, '');
+const normalizeEnvUrl = (raw, fallback = '') => {
+    let val = String(raw || '').trim();
+    if (!val) return fallback;
+    if (val.includes(',')) {
+        val = val.split(',').map(s => s.trim()).filter(Boolean)[0] || fallback;
+    }
+    if (val && !val.startsWith('http://') && !val.startsWith('https://')) {
+        val = 'https://' + val;
+    }
+    return val.replace(/\/+$/, '');
+};
+const PHP_API_BASE = normalizeEnvUrl(process.env.PHP_API_BASE || process.env.CRM_URL || process.env.APP_URL, 'http://localhost:8000');
 const http = require('http');
 const pino = require('pino');
 const { Server } = require('socket.io');
@@ -515,7 +526,7 @@ async function getImageBuffer(url) {
             const cleanRel = url.replace(/^[/\\]+/, '');
             const candidateUrls = [
                 `${CRM_BASE_URL}/${cleanRel}`,
-                `https://maroon-partridge-532881.hostingersite.com/${cleanRel}`,
+                `${PHP_API_BASE}/${cleanRel}`,
                 `http://localhost:8000/${cleanRel}`,
                 `http://localhost/${cleanRel}`
             ];
@@ -789,23 +800,13 @@ function broadcastAccountsUpdate() {
 
 
 function resolveCrmBaseUrl() {
-    let url = process.env.CRM_URL || process.env.APP_URL || 'https://maroon-partridge-532881.hostingersite.com';
-    if (url && !url.startsWith('http://') && !url.startsWith('https://')) {
-        url = 'https://' + url;
-    }
-    return url.replace(/\/+$/, '');
+    return normalizeEnvUrl(process.env.CRM_URL || process.env.PHP_API_BASE || process.env.APP_URL, 'http://localhost:8000');
 }
 const CRM_BASE_URL = resolveCrmBaseUrl();
 
-// Dynamic Public Base URL Resolver (Hostinger CRM Base)
+// Dynamic Public Base URL Resolver (.env single source of truth)
 function getPublicBaseUrl() {
-    if (process.env.PUBLIC_URL) return process.env.PUBLIC_URL.replace(/\/+$/, '');
-    if (process.env.APP_URL && !process.env.APP_URL.includes('localhost') && !process.env.APP_URL.includes('127.0.0.1')) {
-        let u = process.env.APP_URL;
-        if (!u.startsWith('http://') && !u.startsWith('https://')) u = 'https://' + u;
-        return u.replace(/\/+$/, '');
-    }
-    return 'https://maroon-partridge-532881.hostingersite.com';
+    return normalizeEnvUrl(process.env.PUBLIC_URL || process.env.PHP_API_BASE || process.env.APP_URL, 'http://localhost:8000');
 }
 
 // Synchronize account status directly to local whatsapp_account_config.json with strict slot isolation
@@ -851,6 +852,9 @@ function syncLocalConfigFile(accountId, status, phoneNumber, qrCode, label) {
 
 // Fast CRM API Dispatcher with instant local & remote sync priority
 const BRIDGE_RECEIPT_SECRET = process.env.BRIDGE_RECEIPT_SECRET || process.env.BRIDGE_INTERNAL_SECRET || '';
+if (!BRIDGE_RECEIPT_SECRET) {
+    console.warn('[RECEIPT CONFIG WARNING] BRIDGE_RECEIPT_SECRET is not set! Outbound blue-tick/read-receipt updates to api.php will fail with HTTP 401.');
+}
 const WA_STATUS_RANK = { SENDING: 0, SENT: 1, DELIVERED: 2, READ: 3, PLAYED: 4 };
 const PENDING_RECEIPTS = new Map(); // key: `${accountId}::${whatsappMsgId}` -> { accountId, msgId, remoteJid, status, statusCode, ts }
 const PENDING_RECEIPTS_MAX = 500;
@@ -910,7 +914,7 @@ async function processOutboundReceiptEvent({ accountId, msgId, remoteJid = null,
                 break;
             }
             if (attemptResult && attemptResult.code === 'UNAUTHORIZED') {
-                console.error(`[RECEIPT AUTH REJECTED] account=${cleanAccId} msgId=${cleanMsgId}`);
+                console.error(`[RECEIPT AUTH REJECTED] account=${cleanAccId} msgId=${cleanMsgId} secretConfigured=${Boolean(BRIDGE_RECEIPT_SECRET)} crmBase=${CRM_BASE_URL}`);
                 return;
             }
         } catch (err) {
@@ -969,12 +973,12 @@ async function callCrmApi(action, postData) {
     } catch (e) {}
 
     const candidateUrls = isRemoteEnv ? [
-        process.env.CRM_URL,
-        process.env.APP_URL,
-        'https://maroon-partridge-532881.hostingersite.com',
+        normalizeEnvUrl(process.env.CRM_URL),
+        normalizeEnvUrl(process.env.PHP_API_BASE),
+        normalizeEnvUrl(process.env.APP_URL),
         CRM_BASE_URL
     ].filter(Boolean) : [
-        process.env.PHP_API_BASE,
+        normalizeEnvUrl(process.env.PHP_API_BASE),
         localHtdocsUrl,
         'http://localhost',
         'http://127.0.0.1',
@@ -4168,6 +4172,8 @@ app.get('/api/health', (req, res) => {
         memory_usage_mb: Math.round(process.memoryUsage().rss / (1024 * 1024)),
         total_accounts: summary.length,
         connected_accounts: connectedAccounts.length,
+        receipt_secret_configured: Boolean(BRIDGE_RECEIPT_SECRET),
+        crm_api_base: CRM_BASE_URL,
         accounts: summary.map(a => ({ id: a.id, status: a.status, phone: a.connected_number })),
         timestamp: new Date().toISOString()
     });

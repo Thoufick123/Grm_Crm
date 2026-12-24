@@ -2347,44 +2347,29 @@ window.parseMessageMediaUrls = parseMessageMediaUrls;
 // Dynamic Bridge URL Resolver (supports local and Hostinger production deployment)
 function getBridgeBaseUrl() {
   const isLocal = typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
-  const defaultHostedBridge = 'https://mediumturquoise-dugong-987946.hostingersite.com';
+  const isDeadTunnel = (u) => typeof u === 'string' && u.toLowerCase().includes('trycloudflare.com');
+  const isLocalUrl = (u) => typeof u === 'string' && /^https?:\/\/(localhost|127\.0\.0\.1|::1)(:\d+)?(\/|$)/i.test(u);
+  const isValidForHost = (u) => Boolean(u) && !isDeadTunnel(u) && (isLocal || !isLocalUrl(u));
 
-  // 1. If running on remote domain, cleanse any stale localhost / local domain values from localStorage
-  if (!isLocal && typeof localStorage !== 'undefined') {
-    try {
-      const storedVal = localStorage.getItem('GRM_BRIDGE_URL');
-      if (storedVal && (storedVal.includes('localhost') || storedVal.includes('127.0.0.1') || (window.location.hostname && storedVal.includes(window.location.hostname)) || storedVal.includes('trycloudflare.com'))) {
-        localStorage.removeItem('GRM_BRIDGE_URL');
-      }
-    } catch (e) {}
+  // 1. Always trust window.BRIDGE_URL injected dynamically from .env by index.php
+  if (typeof window !== 'undefined' && isValidForHost(window.BRIDGE_URL)) {
+    return window.BRIDGE_URL.replace(/\/+$/, '');
   }
 
-  // 2. Check window.BRIDGE_URL (injected dynamically by PHP)
-  if (typeof window !== 'undefined' && window.BRIDGE_URL && !window.BRIDGE_URL.includes('trycloudflare.com')) {
-    const wUrl = window.BRIDGE_URL.replace(/\/+$/, '');
-    if (isLocal || (!wUrl.includes('localhost') && !wUrl.includes('127.0.0.1') && !wUrl.includes(window.location.hostname))) {
-      return wUrl;
-    }
-  }
-
-  // 3. Check localStorage
+  // 2. Fallback to localStorage (purge stale trycloudflare or remote-localhost URLs)
   const stored = (typeof localStorage !== 'undefined') ? localStorage.getItem('GRM_BRIDGE_URL') : null;
-  if (stored && !stored.includes('trycloudflare.com')) {
-    const sUrl = stored.replace(/\/+$/, '');
-    if (isLocal || (!sUrl.includes('localhost') && !sUrl.includes('127.0.0.1') && !sUrl.includes(window.location.hostname))) {
-      return sUrl;
-    }
+  if (stored && !isValidForHost(stored)) {
+    try { localStorage.removeItem('GRM_BRIDGE_URL'); } catch (e) {}
+  } else if (stored) {
+    return stored.replace(/\/+$/, '');
   }
 
-  // 4. Check CRM_STATE settings
-  if (typeof CRM_STATE !== 'undefined' && CRM_STATE?.settings?.bridgeUrl && !CRM_STATE.settings.bridgeUrl.includes('trycloudflare.com')) {
-    const cUrl = CRM_STATE.settings.bridgeUrl.replace(/\/+$/, '');
-    if (isLocal || (!cUrl.includes('localhost') && !cUrl.includes('127.0.0.1') && !cUrl.includes(window.location.hostname))) {
-      return cUrl;
-    }
+  // 3. Fallback to CRM_STATE settings
+  if (typeof CRM_STATE !== 'undefined' && isValidForHost(CRM_STATE?.settings?.bridgeUrl)) {
+    return CRM_STATE.settings.bridgeUrl.replace(/\/+$/, '');
   }
 
-  return isLocal ? 'http://localhost:3000' : defaultHostedBridge;
+  return isLocal ? 'http://localhost:3000' : 'https://mediumturquoise-dugong-987946.hostingersite.com';
 }
 window.getBridgeBaseUrl = getBridgeBaseUrl;
 
@@ -15178,7 +15163,7 @@ async function dispatchWhatsAppOutbound(phone, text, msgRef, jid = null, account
     : (msgRef && Array.isArray(msgRef._mediaDataList) && msgRef._mediaDataList.length > 0 ? msgRef._mediaDataList : null);
   const targetBase64 = mediaData || (targetMedia && typeof targetMedia === 'string' && targetMedia.startsWith('data:') ? targetMedia : null);
 
-  const origin = (typeof window !== 'undefined' && window.location && window.location.origin) ? window.location.origin : 'https://maroon-partridge-532881.hostingersite.com';
+  const origin = (typeof window !== 'undefined' && (window.PHP_API_BASE || window.APP_URL || (window.location && window.location.origin))) || 'http://localhost:8000';
   const toAbsUrl = (u) => {
     if (!u || typeof u !== 'string') return u;
     if (u.startsWith('http://') || u.startsWith('https://') || u.startsWith('data:')) return u;
@@ -47079,7 +47064,7 @@ window.submitBulkPriceRequest = async function (ev) {
       // Direct client bridge dispatch: guarantees WhatsApp message delivery directly from the active browser session
       if (data.whatsapp_notification !== 'SENT') {
         try {
-          const bridgeBase = typeof getBridgeBaseUrl === 'function' ? getBridgeBaseUrl() : 'https://mediumturquoise-dugong-987946.hostingersite.com';
+          const bridgeBase = typeof getBridgeBaseUrl === 'function' ? getBridgeBaseUrl() : 'http://localhost:3000';
           const alertText = data.alert_message || `🔔 *NEW BULK PRICE REQUEST*\n\nRequest Code: *${data.request?.request_code || ''}*\nStatus: *PENDING APPROVAL* by *${staffUser.name || 'Staff'}*\nCustomer: *${custName}* (${custPhone})\nProduct: *${productName}* (${size}) × *${qty} pcs*\nStandard Price: ₹${sellPrice}/pc → Requested Price: *₹${reqPrice}/pc*\nTotal Value: *₹${qty * reqPrice}*\n\n👉 *Quick Actions:*\nReply *1* or *APPROVE ${data.request?.request_code || ''}* to APPROVE\nReply *2* or *REJECT ${data.request?.request_code || ''} <reason>* to REJECT`;
           const targetPhone = data.admin_phone || adminPhone;
 
