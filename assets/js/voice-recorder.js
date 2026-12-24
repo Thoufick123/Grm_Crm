@@ -9,7 +9,7 @@ class CrmVoiceRecorder {
   constructor(options = {}) {
     this.callId = options.callId || null;
     this.roomToken = options.roomToken || null;
-    this.bridgeUrl = options.bridgeUrl || (window.BRIDGE_URL || 'http://localhost:3000');
+    this.bridgeUrl = options.bridgeUrl || (window.BRIDGE_URL || '');
     
     this.audioContext = null;
     this.mixerDestination = null;

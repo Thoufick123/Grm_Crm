@@ -234,7 +234,7 @@ class CrmStaffVoiceClient {
       this.recorder = new CrmVoiceRecorder({
         callId: this.activeCallId,
         roomToken: this.activeRoomToken,
-        bridgeUrl: window.BRIDGE_URL || 'http://localhost:3000'
+        bridgeUrl: window.BRIDGE_URL || ''
       });
       this.recorder.start(this.localStream, this.remoteStream);
       this.showRecordingIndicator(true);

@@ -639,7 +639,7 @@ function getEffectiveBridgeUrl() {
             return $resolved;
         }
     }
-    $resolved = 'http://localhost:3000';
+    $resolved = defined('BRIDGE_URL') ? rtrim(BRIDGE_URL, '/') : '';
     return $resolved;
 }
 
@@ -2679,7 +2679,7 @@ if ($action === 'get_config') {
             "status" => "CONNECTED"
         ];
     }
-    $configData['bridge_url'] = defined('BRIDGE_URL') ? BRIDGE_URL : 'http://localhost:3000';
+    $configData['bridge_url'] = defined('BRIDGE_URL') ? BRIDGE_URL : '';
     echo json_encode(["status" => "success", "data" => $configData]);
     exit;
 }
@@ -5244,7 +5244,7 @@ if ($action === 'edit_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
             ->execute([$opUid, $msgRow['id'], $waMsgId, $resolvedAccountId, $resolvedJid ?: $phone, $actor]);
 
         // Call Bridge FIRST — only update MySQL after Bridge confirms
-        $bridgeBase = function_exists('getEffectiveBridgeUrl') ? rtrim(getEffectiveBridgeUrl(), '/') : (defined('BRIDGE_URL') ? rtrim(BRIDGE_URL, '/') : 'http://localhost:3000');
+        $bridgeBase = function_exists('getEffectiveBridgeUrl') ? rtrim(getEffectiveBridgeUrl(), '/') : (defined('BRIDGE_URL') ? rtrim(BRIDGE_URL, '/') : '');
         $ch = curl_init($bridgeBase . '/api/messages/edit');
         curl_setopt_array($ch, [
             CURLOPT_POST => true,
@@ -5646,7 +5646,7 @@ if ($action === 'delete_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         @$pdo->prepare("INSERT IGNORE INTO message_operations (operation_uid, message_id, message_uid, operation_type, status, account_id, remote_jid, requested_by) VALUES (?, ?, ?, 'delete', 'pending', ?, ?, ?)")
             ->execute([$opUid, $msgRow['id'], $waMsgId, $resolvedAccountId, $resolvedJid ?: $phone, $actor]);
 
-        $bridgeBase = function_exists('getEffectiveBridgeUrl') ? rtrim(getEffectiveBridgeUrl(), '/') : (defined('BRIDGE_URL') ? rtrim(BRIDGE_URL, '/') : 'http://localhost:3000');
+        $bridgeBase = function_exists('getEffectiveBridgeUrl') ? rtrim(getEffectiveBridgeUrl(), '/') : (defined('BRIDGE_URL') ? rtrim(BRIDGE_URL, '/') : '');
         $ch = curl_init($bridgeBase . '/api/messages/delete');
         curl_setopt_array($ch, [
             CURLOPT_POST => true,
@@ -11972,7 +11972,7 @@ if ($action === 'restore_db') {
 // =========================================================================
 function notifySocketBridge($event, $data = []) {
     $configFile = __DIR__ . '/whatsapp_account_config.json';
-    $bridgeBase = 'http://localhost:3000';
+    $bridgeBase = defined('BRIDGE_URL') ? rtrim(BRIDGE_URL, '/') : '';
     if (file_exists($configFile)) {
         $cfg = json_decode(file_get_contents($configFile), true);
         if (!empty($cfg['bridge_url'])) {
@@ -11987,9 +11987,7 @@ function notifySocketBridge($event, $data = []) {
     if (!empty($bridgeBase)) {
         $endpoints[] = $bridgeBase . '/api/calls/event';
     }
-    if ($bridgeBase !== 'http://127.0.0.1:3000' && $bridgeBase !== 'http://localhost:3000') {
-        $endpoints[] = 'http://127.0.0.1:3000/api/calls/event';
-    }
+    // Bridge endpoint resolved strictly from .env BRIDGE_URL
     $payload = json_encode(['event' => $event, 'data' => $data]);
     foreach ($endpoints as $ep) {
         $ch = @curl_init($ep);

@@ -2369,7 +2369,8 @@ function getBridgeBaseUrl() {
     return CRM_STATE.settings.bridgeUrl.replace(/\/+$/, '');
   }
 
-  return isLocal ? 'http://localhost:3000' : 'https://mediumturquoise-dugong-987946.hostingersite.com';
+  console.error('[BRIDGE_URL] BRIDGE_URL is not configured in .env. Please set BRIDGE_URL in .env.');
+  return '';
 }
 window.getBridgeBaseUrl = getBridgeBaseUrl;
 
@@ -5398,7 +5399,7 @@ function initCRMState() {
             if (!CRM_STATE.settings) CRM_STATE.settings = {};
             CRM_STATE.settings.bridgeUrl = res.data.bridge_url;
           }
-          if ((!SOCKET_IO || !SOCKET_IO.connected) && res.data.bridge_url !== 'http://localhost:3000') {
+          if ((!SOCKET_IO || !SOCKET_IO.connected) && res.data.bridge_url) {
             initSocketIO();
             fetchQRBridgeStatus();
           }
@@ -15307,13 +15308,17 @@ async function dispatchWhatsAppOutbound(phone, text, msgRef, jid = null, account
   if (typeof SOCKET_IO !== 'undefined' && SOCKET_IO && SOCKET_IO.connected) {
     const socketDelivered = await new Promise((resolve) => {
       let resolved = false;
+      const hasMediaPayload = isMultiPhoto || !!(targetBase64 || absoluteMediaUrl);
+      const socketTimeoutMs = isMultiPhoto
+        ? Math.min(120000, Math.max(30000, (Array.isArray(resolvedMediaList) ? resolvedMediaList.length : 2) * 6000))
+        : (hasMediaPayload ? 25000 : 8000);
       const timer = setTimeout(() => {
         if (!resolved) {
           resolved = true;
-          console.warn('[Socket Dispatch Timeout] Falling back to direct HTTP bridge');
+          console.warn(`[Socket Dispatch Timeout after ${socketTimeoutMs}ms] Falling back to direct HTTP bridge`);
           resolve(null); // triggers HTTP fallback
         }
-      }, 4000);
+      }, socketTimeoutMs);
 
       try {
         SOCKET_IO.emit('whatsapp:send', {
@@ -43555,7 +43560,7 @@ window.dispatchTranslatedVoice = async function (sendMode = 'translated') {
 
         if (!bridgeDispatched) {
           // Fallback to HTTP Bridge only if Socket.IO was not available
-          const bridgeBaseUrl = typeof getBridgeBaseUrl === 'function' ? getBridgeBaseUrl() : 'http://localhost:3000';
+          const bridgeBaseUrl = typeof getBridgeBaseUrl === 'function' ? getBridgeBaseUrl() : '';
           if (bridgeBaseUrl) {
             try {
               fetch(`${bridgeBaseUrl}/api/send`, {
@@ -47169,19 +47174,21 @@ window.submitBulkPriceRequest = async function (ev) {
       // Direct client bridge dispatch: guarantees WhatsApp message delivery directly from the active browser session
       if (data.whatsapp_notification !== 'SENT') {
         try {
-          const bridgeBase = typeof getBridgeBaseUrl === 'function' ? getBridgeBaseUrl() : 'http://localhost:3000';
+          const bridgeBase = typeof getBridgeBaseUrl === 'function' ? getBridgeBaseUrl() : '';
           const alertText = data.alert_message || `🔔 *NEW BULK PRICE REQUEST*\n\nRequest Code: *${data.request?.request_code || ''}*\nStatus: *PENDING APPROVAL* by *${staffUser.name || 'Staff'}*\nCustomer: *${custName}* (${custPhone})\nProduct: *${productName}* (${size}) × *${qty} pcs*\nStandard Price: ₹${sellPrice}/pc → Requested Price: *₹${reqPrice}/pc*\nTotal Value: *₹${qty * reqPrice}*\n\n👉 *Quick Actions:*\nReply *1* or *APPROVE ${data.request?.request_code || ''}* to APPROVE\nReply *2* or *REJECT ${data.request?.request_code || ''} <reason>* to REJECT`;
           const targetPhone = data.admin_phone || adminPhone;
 
-          await fetch(`${bridgeBase}/api/send`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              phone: targetPhone,
-              text: alertText
-            })
-          });
-          data.whatsapp_notification = 'SENT';
+          if (bridgeBase) {
+            await fetch(`${bridgeBase}/api/send`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                phone: targetPhone,
+                text: alertText
+              })
+            });
+            data.whatsapp_notification = 'SENT';
+          }
         } catch (bridgeErr) {
           console.warn('[submitBulkPriceRequest] Client bridge fallback dispatch notice:', bridgeErr);
         }
