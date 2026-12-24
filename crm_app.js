@@ -358,22 +358,21 @@ window.DEFAULT_ACCOUNTS = DEFAULT_ACCOUNTS;
 // ROLE-BASED ACCESS CONTROL (RBAC) & PERMISSION DEFINITIONS
 // =========================================================================
 const CRM_MODULE_DEFINITIONS = [
-  { key: 'dashboard', name: 'WhatsApp Sales Dashboard', desc: 'Real-time sales KPI, pipeline metrics, and conversion tracking', icon: 'analytics' },
-  { key: 'bulk-assign', name: 'Bulk WhatsApp Inquiry Assignment', desc: 'Mass lead distribution, FIFO/LIFO queues & order conversion analytics', icon: 'assignment_turned_in' },
-  { key: 'enquiries', name: 'Customer Enquiries Hub', desc: 'Admin lead assignment control room', icon: 'assignment' },
-  { key: 'inbox', name: 'WhatsApp Inbox & Live Chat', desc: 'Realtime chats, inbound stream, templates & photo sending', icon: 'chat' },
-  { key: 'followups', name: 'Customer Follow-up Scheduler', desc: 'Callback calendar, payment promises & reminders', icon: 'schedule' },
-  { key: 'catalog', name: 'Live Stock & Garment Catalog', desc: 'Inventory stock, pricing, image library & 1-click sharing', icon: 'inventory_2' },
-  { key: 'orders', name: 'WhatsApp Sales Orders', desc: 'Order booking, stock reservations & COD / UPI billing', icon: 'shopping_bag' },
-  { key: 'customers', name: 'Customer 360 & Profiles Directory', desc: 'Customer history, WhatsApp accounts, and tag directory', icon: 'groups' },
-  { key: 'dnd', name: 'DND & Opt-Out Customer Hub', desc: 'Blacklist, opt-out compliance & marketing revocation', icon: 'block' },
-  { key: 'staff', name: 'Staff & Team Management', desc: 'Team member directory, staff onboarding & role assignment', icon: 'badge' },
-  { key: 'analytics', name: 'Staff Performance Analytics & KPIs', desc: 'Team conversions, response latency & volume reports', icon: 'monitoring' },
-  { key: 'audit', name: 'System Audit Trail & Security Logs', desc: 'Tamper-proof event logs, security & staff actions', icon: 'history', viewOnly: true },
-  { key: 'settings', name: 'WhatsApp Business Settings', desc: 'Business phone slots, Webhook routing & Softphone config', icon: 'settings' },
-  { key: 'backup', name: 'Data Backup & Recovery Hub', desc: 'Full MySQL database snapshot export and zero-loss restore', icon: 'cloud_sync' },
+  { key: 'inbox', name: 'WhatsApp Inbox', desc: 'Realtime chats, inbound stream, templates & photo sending', icon: 'chat' },
+  { key: 'bulk-assign', name: 'Bulk Assign', desc: 'Mass lead distribution, FIFO/LIFO queues & order conversion analytics', icon: 'assignment_turned_in' },
+  { key: 'followups', name: 'Follow-up Due', desc: 'Callback calendar, payment promises & reminders', icon: 'schedule' },
+  { key: 'catalog', name: 'Live Stock & Sharing', desc: 'Inventory stock, pricing, image library & 1-click sharing', icon: 'inventory_2' },
+  { key: 'dashboard', name: 'WhatsApp Dashboard', desc: 'Real-time sales KPI, pipeline metrics, and conversion tracking', icon: 'analytics' },
+  { key: 'orders', name: 'WhatsApp Orders', desc: 'Order booking, stock reservations & COD / UPI billing', icon: 'shopping_bag' },
+  { key: 'packing-slip-config', name: 'Packing Slip', desc: 'Customizable packing slip template, logo uploader & position layout', icon: 'local_shipping' },
+  { key: 'customers', name: 'Customer 360', desc: 'Customer history, WhatsApp accounts, and tag directory', icon: 'groups' },
+  { key: 'dnd', name: 'DND / Opt-Out List', desc: 'Blacklist, opt-out compliance & marketing revocation', icon: 'block' },
+  { key: 'settings', name: 'WhatsApp Settings', desc: 'Business phone slots, Webhook routing & Softphone config', icon: 'settings' },
+  { key: 'backup', name: 'Data Backup & Restore', desc: 'Full MySQL database snapshot export and zero-loss restore', icon: 'cloud_sync' },
   { key: 'masking', name: 'Call & Number Masking', desc: 'In-CRM softphone dialer, lead privacy protection & virtual DID caller ID', icon: 'phone_locked' },
-  { key: 'packing-slip-config', name: 'Packing Slip & Label Settings', desc: 'Customizable packing slip template, logo uploader & position layout', icon: 'local_shipping' }
+  { key: 'staff', name: 'Staff Management', desc: 'Team member directory, staff onboarding & role assignment', icon: 'badge' },
+  { key: 'analytics', name: 'Staff KPI & Reports', desc: 'Team conversions, response latency & volume reports', icon: 'monitoring' },
+  { key: 'audit', name: 'Audit Trail & Security', desc: 'Tamper-proof event logs, security & staff actions', icon: 'history', viewOnly: true }
 ];
 window.CRM_MODULE_DEFINITIONS = CRM_MODULE_DEFINITIONS;
 
@@ -7681,6 +7680,23 @@ function applyRoleBasedAccessControl(user) {
       });
     } else {
       staffBanner.classList.remove('hidden');
+      // Hide decorative sidebar badges on Staff module only (do not touch Admin)
+      const staffHideSelectors = [
+        '#nav-autoreply-pill',
+        '#nav-inbox-sub-broadcast > span:last-child',
+        '#badge-orders-dash-active',
+        '#nav-packing-slip-config > span:last-child',
+        '#nav-settings > span:last-child',
+        '#nav-backup > span:last-child',
+        '#badge-total-staff-count'
+      ];
+      staffHideSelectors.forEach(sel => {
+        const el = document.querySelector(sel);
+        if (el) {
+          el.classList.add('hidden');
+          el.style.setProperty('display', 'none', 'important');
+        }
+      });
       if (staffBannerName) staffBannerName.innerText = user.name;
       if (staffBannerRole) staffBannerRole.innerText = user.title || user.role;
       if (staffBannerId) staffBannerId.innerText = user.staffId || user.staff_id || user.id || user.role;
@@ -32446,35 +32462,35 @@ function renderOrdersHistoryTable() {
           <td class="py-3.5 px-3 text-right whitespace-nowrap">
             <div class="inline-flex items-center justify-end gap-1.5">
               <!-- View Full Order Details -->
-              <button type="button" onclick="openOrderFullDetailsModal('${ord.id}')" class="p-1.5 bg-indigo-50 text-indigo-700 border border-indigo-200 hover:bg-indigo-600 hover:border-indigo-600 hover:text-white rounded-lg transition inline-flex items-center justify-center cursor-pointer shadow-2xs" title="View Full Order Details">
+              <button type="button" onclick="openOrderFullDetailsModal('${ord.id}')" class="p-1.5 bg-indigo-50 text-indigo-700 border border-indigo-200 hover:bg-indigo-100 rounded-lg transition inline-flex items-center justify-center cursor-pointer shadow-2xs" title="View Full Order Details">
                 <span class="material-symbols-outlined text-[16px]">visibility</span>
               </button>
 
               ${(typeof canUserPerformAction === 'function' && canUserPerformAction('orders', 'edit')) ? `
-              <button type="button" onclick="openEditOrderModal('${ord.id}')" class="p-1.5 bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-600 hover:border-blue-600 hover:text-white rounded-lg transition inline-flex items-center justify-center cursor-pointer shadow-2xs" title="Edit Order Details">
+              <button type="button" onclick="openEditOrderModal('${ord.id}')" class="p-1.5 bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-100 rounded-lg transition inline-flex items-center justify-center cursor-pointer shadow-2xs" title="Edit Order Details">
                 <span class="material-symbols-outlined text-[16px]">edit</span>
               </button>
               ` : ''}
 
               ${(typeof canUserPerformAction === 'function' && canUserPerformAction('orders', 'delete')) ? `
-              <button type="button" onclick="confirmDeleteOrder('${ord.id}')" class="p-1.5 bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-600 hover:border-rose-600 hover:text-white rounded-lg transition inline-flex items-center justify-center cursor-pointer shadow-2xs" title="Delete Order">
+              <button type="button" onclick="confirmDeleteOrder('${ord.id}')" class="p-1.5 bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100 rounded-lg transition inline-flex items-center justify-center cursor-pointer shadow-2xs" title="Delete Order">
                 <span class="material-symbols-outlined text-[16px]">delete</span>
               </button>
               ` : ''}
 
               ${(typeof canUserPerformAction === 'function' && canUserPerformAction('orders', 'view')) ? `
               <!-- View Packing Slip -->
-              <button type="button" onclick="openOrderPackingSlipModal('${ord.id}')" class="p-1.5 bg-teal-50 text-teal-700 border border-teal-200 hover:bg-teal-600 hover:border-teal-600 hover:text-white rounded-lg transition inline-flex items-center justify-center cursor-pointer shadow-2xs" title="View &amp; Print Packing Slip">
+              <button type="button" onclick="openOrderPackingSlipModal('${ord.id}')" class="p-1.5 bg-teal-50 text-teal-700 border border-teal-200 hover:bg-teal-100 rounded-lg transition inline-flex items-center justify-center cursor-pointer shadow-2xs" title="View &amp; Print Packing Slip">
                 <span class="material-symbols-outlined text-[16px]">local_shipping</span>
               </button>
 
               <!-- View Invoice -->
-              <button type="button" onclick="openOrderInvoiceModal('${ord.id}')" class="p-1.5 bg-slate-50 text-slate-700 border border-slate-200 hover:bg-slate-600 hover:border-slate-600 hover:text-white rounded-lg transition inline-flex items-center justify-center cursor-pointer shadow-2xs" title="View Tax Invoice &amp; Packing Slip">
+              <button type="button" onclick="openOrderInvoiceModal('${ord.id}')" class="p-1.5 bg-slate-50 text-slate-700 border border-slate-200 hover:bg-slate-200 rounded-lg transition inline-flex items-center justify-center cursor-pointer shadow-2xs" title="View Tax Invoice &amp; Packing Slip">
                 <span class="material-symbols-outlined text-[16px]">receipt_long</span>
               </button>
 
               <!-- Chat -->
-              <button type="button" onclick="selectCustomerChat('${ord.customerId}'); switchView('inbox');" class="p-1.5 bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-600 hover:border-emerald-600 hover:text-white rounded-lg transition inline-flex items-center justify-center cursor-pointer shadow-2xs" title="Chat on WhatsApp">
+              <button type="button" onclick="selectCustomerChat('${ord.customerId}'); switchView('inbox');" class="p-1.5 bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 rounded-lg transition inline-flex items-center justify-center cursor-pointer shadow-2xs" title="Chat on WhatsApp">
                 <span class="material-symbols-outlined text-[16px]">chat</span>
               </button>
               ` : ''}
@@ -35602,11 +35618,7 @@ function renderAnalyticsView() {
           </div>
         </div>
 
-        <div class="pt-2 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500">
-          <span class="flex items-center gap-1 truncate">
-            <span class="material-symbols-outlined text-[14px] text-slate-400">call</span>
-            <span class="font-mono">${s.phone || '-'}</span>
-          </span>
+        <div class="pt-2 border-t border-slate-100 flex items-center justify-end text-[11px] text-slate-500">
           <span class="font-mono text-[10px] text-slate-400 shrink-0">ID: ${s.id || '-'}</span>
         </div>
       </div>
@@ -48906,10 +48918,14 @@ window.deleteBulkBatch = deleteBulkBatch;
     const fromEl = document.getElementById('sr-from-date');
     const toEl = document.getElementById('sr-to-date');
     if (!presetEl || !fromEl || !toEl) return;
-    if (presetEl.value !== 'custom') {
-      const r = getPresetRange(presetEl.value);
-      fromEl.value = r.from;
-      toEl.value = r.to;
+    if (presetEl.value === 'custom') {
+      fromEl.classList.remove('hidden');
+      toEl.classList.remove('hidden');
+    } else {
+      fromEl.classList.add('hidden');
+      toEl.classList.add('hidden');
+      fromEl.value = '';
+      toEl.value = '';
     }
     window.renderStaffPerformanceReport();
   };
@@ -48929,14 +48945,8 @@ window.deleteBulkBatch = deleteBulkBatch;
 
     const fromEl = document.getElementById('sr-from-date');
     const toEl = document.getElementById('sr-to-date');
-    if (fromEl && !fromEl.value && toEl && !toEl.value) {
-      const r = getPresetRange('last7');
-      fromEl.value = r.from;
-      toEl.value = r.to;
-    }
-
-    const fromDate = fromEl ? fromEl.value : '1970-01-01';
-    const toDate = toEl ? toEl.value : '2999-12-31';
+    const fromDate = (fromEl && fromEl.value) ? fromEl.value : '1970-01-01';
+    const toDate = (toEl && toEl.value) ? toEl.value : '2999-12-31';
     const selectedStaff = (document.getElementById('sr-staff-filter') || {}).value || 'ALL';
 
     const staffMap = {};
@@ -49283,12 +49293,28 @@ window.deleteBulkBatch = deleteBulkBatch;
   window.printStaffPerformanceReport = function () {
     const section = document.getElementById('staff-performance-report-section');
     if (!section) return;
-    const w = window.open('', '_blank', 'width=1100,height=750');
+    const clone = section.cloneNode(true);
+    // Remove controls, buttons, icons, modals, and Actions column from print output
+    clone.querySelectorAll('button, select, input, .material-symbols-outlined, #staff-report-customers-modal').forEach(el => el.remove());
+    clone.querySelectorAll('table tr').forEach(tr => {
+      if (tr.lastElementChild) tr.lastElementChild.remove();
+    });
+    const w = window.open('', '_blank', 'width=1150,height=780');
     if (!w) return;
-    w.document.write(`<html><head><title>Staff Performance Report</title><style>body{font-family:sans-serif;padding:20px;}table{width:100%;border-collapse:collapse;font-size:12px;}th,td{border:1px solid #cbd5e1;padding:6px 8px;text-align:left;}th{background:#f1f5f9;}</style></head><body>${section.innerHTML}</body></html>`);
+    w.document.write(`<!DOCTYPE html><html><head><title>Staff Performance Report</title><style>
+      @page { size: landscape; margin: 12mm; }
+      body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; padding: 16px; color: #0f172a; }
+      h3 { font-size: 18px; margin: 0 0 12px 0; color: #0f172a; }
+      #sr-kpi-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 12px 0 16px 0; }
+      #sr-kpi-grid > div { border: 1px solid #cbd5e1; border-radius: 8px; padding: 8px 10px; background: #f8fafc; }
+      table { width: 100%; border-collapse: collapse; font-size: 11px; margin-top: 8px; }
+      th, td { border: 1px solid #cbd5e1; padding: 6px 8px; text-align: left; }
+      th { background: #f1f5f9; font-weight: 700; text-transform: uppercase; font-size: 10px; }
+      tbody tr:nth-child(even) { background: #f8fafc; }
+    </style></head><body>${clone.innerHTML}</body></html>`);
     w.document.close();
     w.focus();
-    w.print();
+    setTimeout(() => { w.print(); }, 250);
   };
 
   document.addEventListener('DOMContentLoaded', () => {
@@ -50278,10 +50304,6 @@ function openOrderFullDetailsModal(orderId) {
             ${notes ? `<div>Notes: ${esc(notes)}</div>` : ''}
           </div>
         ` : ''}
-      </div>
-
-      <div class="border-t border-slate-200 px-6 py-3 flex justify-end gap-2 bg-slate-50 rounded-b-3xl">
-        <button type="button" onclick="document.getElementById('order-full-details-modal')?.remove()" class="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold rounded-xl cursor-pointer">Close</button>
       </div>
     </div>
   `;
