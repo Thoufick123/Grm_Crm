@@ -31718,7 +31718,12 @@ window.renderOrdersModule = renderOrdersModule;
 window.renderOrdersTable = renderOrdersModule;
 
 function updateOrdersPipelineUI() {
-  const orders = ((typeof getOrdersDateFilteredList === 'function') ? getOrdersDateFilteredList() : (CRM_STATE?.orders || [])).slice().sort((a, b) => {
+  const orderStaffCtx = (typeof getStaffFilterContext === 'function') ? getStaffFilterContext() : { isAdmin: false, isStaffMatch: () => false };
+  const orders = ((typeof getOrdersDateFilteredList === 'function') ? getOrdersDateFilteredList() : (CRM_STATE?.orders || [])).filter(o => {
+    if (!o) return false;
+    if (orderStaffCtx.isAdmin) return true;
+    return orderStaffCtx.isStaffMatch(o.staffId || o.staff_id);
+  }).slice().sort((a, b) => {
     const na = parseInt(String(a.id || '').replace(/\D/g, ''), 10) || 0;
     const nb = parseInt(String(b.id || '').replace(/\D/g, ''), 10) || 0;
     return nb - na;
@@ -31743,7 +31748,12 @@ function updateOrdersPipelineUI() {
 window.updateOrdersPipelineUI = updateOrdersPipelineUI;
 
 function renderOrdersDashboard() {
-  const orders = ((typeof getOrdersDateFilteredList === 'function') ? getOrdersDateFilteredList() : (CRM_STATE?.orders || [])).slice().sort((a, b) => {
+  const orderStaffCtx = (typeof getStaffFilterContext === 'function') ? getStaffFilterContext() : { isAdmin: false, isStaffMatch: () => false };
+  const orders = ((typeof getOrdersDateFilteredList === 'function') ? getOrdersDateFilteredList() : (CRM_STATE?.orders || [])).filter(o => {
+    if (!o) return false;
+    if (orderStaffCtx.isAdmin) return true;
+    return orderStaffCtx.isStaffMatch(o.staffId || o.staff_id);
+  }).slice().sort((a, b) => {
     const na = parseInt(String(a.id || '').replace(/\D/g, ''), 10) || 0;
     const nb = parseInt(String(b.id || '').replace(/\D/g, ''), 10) || 0;
     return nb - na;
@@ -31841,7 +31851,12 @@ function renderOrdersStaffBreakdown() {
   const tbody = document.getElementById('orders-staff-breakdown-body');
   if (!tbody) return;
 
-  const orders = ((typeof getOrdersDateFilteredList === 'function') ? getOrdersDateFilteredList() : (CRM_STATE?.orders || [])).slice().sort((a, b) => {
+  const orderStaffCtx = (typeof getStaffFilterContext === 'function') ? getStaffFilterContext() : { isAdmin: false, isStaffMatch: () => false };
+  const orders = ((typeof getOrdersDateFilteredList === 'function') ? getOrdersDateFilteredList() : (CRM_STATE?.orders || [])).filter(o => {
+    if (!o) return false;
+    if (orderStaffCtx.isAdmin) return true;
+    return orderStaffCtx.isStaffMatch(o.staffId || o.staff_id);
+  }).slice().sort((a, b) => {
     const na = parseInt(String(a.id || '').replace(/\D/g, ''), 10) || 0;
     const nb = parseInt(String(b.id || '').replace(/\D/g, ''), 10) || 0;
     return nb - na;
@@ -32038,7 +32053,12 @@ function renderOrdersHistoryTable() {
     return;
   }
 
-  const orders = ((typeof getOrdersDateFilteredList === 'function') ? getOrdersDateFilteredList() : (CRM_STATE?.orders || [])).slice().sort((a, b) => {
+  const orderStaffCtx = (typeof getStaffFilterContext === 'function') ? getStaffFilterContext() : { isAdmin: false, isStaffMatch: () => false };
+  const orders = ((typeof getOrdersDateFilteredList === 'function') ? getOrdersDateFilteredList() : (CRM_STATE?.orders || [])).filter(o => {
+    if (!o) return false;
+    if (orderStaffCtx.isAdmin) return true;
+    return orderStaffCtx.isStaffMatch(o.staffId || o.staff_id);
+  }).slice().sort((a, b) => {
     const na = parseInt(String(a.id || '').replace(/\D/g, ''), 10) || 0;
     const nb = parseInt(String(b.id || '').replace(/\D/g, ''), 10) || 0;
     return nb - na;
@@ -33135,7 +33155,12 @@ function downloadOrdersDashboardReport() {
 
   const fromVal = document.getElementById('orders-filter-date-from')?.value || '';
   const toVal = document.getElementById('orders-filter-date-to')?.value || '';
-  const orders = ((typeof getOrdersDateFilteredList === 'function') ? getOrdersDateFilteredList() : (CRM_STATE?.orders || [])).slice().sort((a, b) => {
+  const orderStaffCtx = (typeof getStaffFilterContext === 'function') ? getStaffFilterContext() : { isAdmin: false, isStaffMatch: () => false };
+  const orders = ((typeof getOrdersDateFilteredList === 'function') ? getOrdersDateFilteredList() : (CRM_STATE?.orders || [])).filter(o => {
+    if (!o) return false;
+    if (orderStaffCtx.isAdmin) return true;
+    return orderStaffCtx.isStaffMatch(o.staffId || o.staff_id);
+  }).slice().sort((a, b) => {
     const na = parseInt(String(a.id || '').replace(/\D/g, ''), 10) || 0;
     const nb = parseInt(String(b.id || '').replace(/\D/g, ''), 10) || 0;
     return nb - na;
@@ -33216,7 +33241,12 @@ window.downloadOrdersDashboardReport = downloadOrdersDashboardReport;
 function downloadStaffOrdersReport() {
   const fromVal = document.getElementById('orders-filter-date-from')?.value || '';
   const toVal = document.getElementById('orders-filter-date-to')?.value || '';
-  const orders = ((typeof getOrdersDateFilteredList === 'function') ? getOrdersDateFilteredList() : (CRM_STATE?.orders || [])).slice().sort((a, b) => {
+  const orderStaffCtx = (typeof getStaffFilterContext === 'function') ? getStaffFilterContext() : { isAdmin: false, isStaffMatch: () => false };
+  const orders = ((typeof getOrdersDateFilteredList === 'function') ? getOrdersDateFilteredList() : (CRM_STATE?.orders || [])).filter(o => {
+    if (!o) return false;
+    if (orderStaffCtx.isAdmin) return true;
+    return orderStaffCtx.isStaffMatch(o.staffId || o.staff_id);
+  }).slice().sort((a, b) => {
     const na = parseInt(String(a.id || '').replace(/\D/g, ''), 10) || 0;
     const nb = parseInt(String(b.id || '').replace(/\D/g, ''), 10) || 0;
     return nb - na;
@@ -34306,7 +34336,12 @@ window.openOrderPackingSlipModal = openOrderPackingSlipModal;
 
 // Opens batch packing slip modal for all currently filtered orders
 function openBatchPackingSlipsModal() {
-  const orders = ((typeof getOrdersDateFilteredList === 'function') ? getOrdersDateFilteredList() : (CRM_STATE?.orders || [])).slice().sort((a, b) => {
+  const orderStaffCtx = (typeof getStaffFilterContext === 'function') ? getStaffFilterContext() : { isAdmin: false, isStaffMatch: () => false };
+  const orders = ((typeof getOrdersDateFilteredList === 'function') ? getOrdersDateFilteredList() : (CRM_STATE?.orders || [])).filter(o => {
+    if (!o) return false;
+    if (orderStaffCtx.isAdmin) return true;
+    return orderStaffCtx.isStaffMatch(o.staffId || o.staff_id);
+  }).slice().sort((a, b) => {
     const na = parseInt(String(a.id || '').replace(/\D/g, ''), 10) || 0;
     const nb = parseInt(String(b.id || '').replace(/\D/g, ''), 10) || 0;
     return nb - na;
