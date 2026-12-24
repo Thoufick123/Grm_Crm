@@ -34728,12 +34728,16 @@ function renderCustomersGrid(searchFilter = '') {
     cleanupAndDeduplicateCRMState();
   }
 
-  // 2. Defensive deduplication of rendered list by normalized 10-digit phone / jid
+  // 2. RBAC Staff Isolation + Defensive deduplication by normalized 10-digit phone / jid
+  const staffCtx = (typeof getStaffFilterContext === 'function') ? getStaffFilterContext() : { isAdmin: false, isStaffMatch: () => false };
   const seenKeys = new Set();
   const displayCustomers = [];
   (CRM_STATE.customers || []).forEach(c => {
     if (!c) return;
     if (c.name === 'System' || c.name === 'GRM Linked WhatsApp Device' || (c.name && c.name.startsWith('WhatsApp Linked'))) return;
+
+    // Staff can only view customers assigned directly to them
+    if (!staffCtx.isAdmin && !staffCtx.isStaffMatch(c.assignedTo || c.assigned_to)) return;
 
     const digits = (c.phone || c.whatsapp || '').replace(/[^0-9]/g, '');
     const key = digits.length >= 10 ? digits.slice(-10) : (digits || (c.jid && c.jid.split('@')[0]) || c.id);
@@ -34835,9 +34839,11 @@ window.renderCustomersGrid = renderCustomersGrid;
 
 // EXPORT ALL CUSTOMER DETAILS TO SPREADSHEET (CSV)
 function exportAllCustomerDetails() {
+  const staffCtx = (typeof getStaffFilterContext === 'function') ? getStaffFilterContext() : { isAdmin: false, isStaffMatch: () => false };
   const customers = (CRM_STATE.customers || []).filter(c => {
     if (!c) return false;
     if (c.name === 'System' || c.name === 'GRM Linked WhatsApp Device' || (c.name && c.name.startsWith('WhatsApp Linked'))) return false;
+    if (!staffCtx.isAdmin && !staffCtx.isStaffMatch(c.assignedTo || c.assigned_to)) return false;
     return true;
   });
 
