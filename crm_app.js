@@ -8423,17 +8423,17 @@ function renderInboxConversationList() {
   _showEl('filter-followup', isStaffWorkstation);
   _showEl('filter-payment-pending', isStaffWorkstation);
 
-  // Dynamically update counter pills in Inbox header
+  // Dynamically update counter pills in Inbox header (single source of truth — no DOM race condition)
   const countAllEl = document.getElementById('count-all');
   const liveBannerQuota = document.getElementById('staff-banner-quota');
-  if (countAllEl) {
-    if (isStaffWorkstation && liveBannerQuota) {
-      const allocNum = parseInt(String(liveBannerQuota.innerText || '').replace(/\D/g, ''), 10);
-      countAllEl.innerText = (!isNaN(allocNum) && allocNum > 0) ? allocNum : customerCards.length;
-    } else {
-      countAllEl.innerText = customerCards.length;
-    }
+  let staffAllCount = customerCards.length;
+  if (isStaffWorkstation) {
+    const _staffCtx = (typeof getStaffFilterContext === 'function') ? getStaffFilterContext() : { isAdmin: false, isStaffMatch: () => false };
+    const _assignedQueriesCount = (CRM_STATE.queries || []).filter(q => q && _staffCtx.isStaffMatch(q.assignedTo || q.assigned_to)).length;
+    staffAllCount = _assignedQueriesCount > 0 ? _assignedQueriesCount : customerCards.length;
+    if (liveBannerQuota) liveBannerQuota.innerText = `${staffAllCount} msgs`;
   }
+  if (countAllEl) countAllEl.innerText = staffAllCount;
 
   const isUnassignedCard = (c) => !c.assignedTo || String(c.assignedTo).toUpperCase() === 'UNASSIGNED';
   const countAssignedEl = document.getElementById('count-assigned');
