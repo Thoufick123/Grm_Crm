@@ -54,8 +54,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $dbUser = $stmt->fetch();
 
                 if ($dbUser) {
-                    $isPassValid = password_verify($password, $dbUser['password']);
-                    if (!$isPassValid && $dbUser['password'] === $password) {
+                    $userStatus = strtolower(trim((string)($dbUser['status'] ?? 'active')));
+                    $isAccountActive = !in_array($userStatus, ['disabled', 'inactive', 'deleted', 'suspended', 'blocked'], true);
+                    $isPassValid = $isAccountActive && password_verify($password, $dbUser['password']);
+                    if ($isAccountActive && !$isPassValid && $dbUser['password'] === $password) {
                         $isPassValid = true;
                         // Auto-upgrade legacy plaintext password to secure Bcrypt hash
                         try {
@@ -85,11 +87,44 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
 
         if ($matchedUser) {
+            // Prevent session fixation
+            session_regenerate_id(true);
             $_SESSION['user'] = $matchedUser;
             $_SESSION['logged_in_at'] = time();
 
-            if ($remember) {
-                setcookie('GRM_REMEMBER_USER', base64_encode(json_encode($matchedUser)), time() + (86400 * 30), "/");
+            if ($remember && $pdo) {
+                try {
+                    $pdo->exec("CREATE TABLE IF NOT EXISTS `remember_tokens` (
+                        `id` INT AUTO_INCREMENT PRIMARY KEY,
+                        `user_id` VARCHAR(100) NOT NULL,
+                        `token_hash` CHAR(64) NOT NULL,
+                        `expires_at` DATETIME NOT NULL,
+                        `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                        `last_used_at` DATETIME NULL DEFAULT NULL,
+                        `revoked_at` DATETIME NULL DEFAULT NULL,
+                        INDEX `idx_remember_token_hash` (`token_hash`),
+                        INDEX `idx_remember_user_id` (`user_id`),
+                        INDEX `idx_remember_expires_at` (`expires_at`)
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+                    $rawToken = bin2hex(random_bytes(32));
+                    $tokenHash = hash('sha256', $rawToken);
+                    $expiresAtTs = time() + (86400 * 30);
+                    $expiresAt = date('Y-m-d H:i:s', $expiresAtTs);
+                    $rtStmt = $pdo->prepare("INSERT INTO `remember_tokens` (`user_id`, `token_hash`, `expires_at`) VALUES (?, ?, ?)");
+                    $rtStmt->execute([(string)$matchedUser['id'], $tokenHash, $expiresAt]);
+                    $isHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
+                        || (isset($_SERVER['SERVER_PORT']) && (int)$_SERVER['SERVER_PORT'] === 443)
+                        || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https');
+                    setcookie('GRM_REMEMBER_USER', $rawToken, [
+                        'expires' => $expiresAtTs,
+                        'path' => '/',
+                        'secure' => $isHttps,
+                        'httponly' => true,
+                        'samesite' => 'Lax'
+                    ]);
+                } catch (Exception $e) {
+                    error_log("Remember-me token issue error: " . $e->getMessage());
+                }
             }
 
             // Redirect immediately to main PHP dashboard

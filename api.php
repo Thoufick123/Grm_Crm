@@ -900,21 +900,9 @@ if (!in_array($action, $publicActions)) {
         }
     }
 
-    // 2. Resilient DB-verified Rehydration from X-User-Id header if session expired
-    if (!$isAuthenticated && $pdo) {
-        $hdrUser = $_SERVER['HTTP_X_USER_ID'] ?? ($_SERVER['HTTP_X_CRM_AUTH_USER'] ?? '');
-        if (!empty($hdrUser)) {
-            try {
-                $uStmt = $pdo->prepare("SELECT `id`, `username`, `name`, `role`, `status` FROM `users` WHERE (`id` = ? OR `username` = ?) AND `status` = 'active' LIMIT 1");
-                $uStmt->execute([$hdrUser, $hdrUser]);
-                $dbU = $uStmt->fetch(PDO::FETCH_ASSOC);
-                if ($dbU) {
-                    $_SESSION['user'] = $dbU;
-                    $isAuthenticated = true;
-                }
-            } catch (Exception $eAuthHdr) {}
-        }
-    }
+    // 2. Spoofable X-User-Id / X-CRM-Auth-User header fallback intentionally removed (RBAC security fix).
+    // Authentication must come strictly from a verified PHP session.
+    require_once __DIR__ . '/config/rbac.php';
 
     if (!$isAuthenticated) {
         http_response_code(401);
@@ -971,8 +959,12 @@ if ($action === 'get_state' || $action === 'get_all') {
         $isDashboardScope = ($scope === 'dashboard');
         $isSettingsScope = ($scope === 'settings' || $scope === 'whatsapp');
 
-        // Resolve current logged-in user ID for multi-staff unread tracking isolation
-        $currentUserId = $_SESSION['user']['id'] ?? ($_SERVER['HTTP_X_USER_ID'] ?? ($_GET['user_id'] ?? 'admin'));
+        // Resolve current logged-in user strictly from verified PHP session (never client headers/GET params)
+        require_once __DIR__ . '/config/rbac.php';
+        $rbacUser = requireAuthenticatedUser();
+        $rbacScope = getStaffScope($rbacUser);
+        $currentUserId = $rbacScope['staffId'];
+        $isRbacAdmin = $rbacScope['isAdmin'];
         $userUnreadMap = [];
         if ($pdo) {
             try {
@@ -1168,9 +1160,15 @@ if ($action === 'get_state' || $action === 'get_all') {
             }
         }
 
-        // 2. Staff List
-        $staffStmt = $pdo->query("SELECT * FROM `users` WHERE `id` != 'admin' ORDER BY `created_at` ASC");
-        $staffList = $staffStmt->fetchAll();
+        // 2. Staff List (Explicit columns only — never expose password hashes; staff see only their own profile)
+        if ($isRbacAdmin) {
+            $staffStmt = $pdo->query("SELECT `id`, `username`, `name`, `role`, `email`, `phone`, `specialization`, `avatar`, `status`, `preferred_language`, `active_queries`, `converted`, `created_at` FROM `users` WHERE `id` != 'admin' ORDER BY `created_at` ASC");
+            $staffList = $staffStmt->fetchAll();
+        } else {
+            $staffStmt = $pdo->prepare("SELECT `id`, `username`, `name`, `role`, `email`, `phone`, `specialization`, `avatar`, `status`, `preferred_language`, `active_queries`, `converted`, `created_at` FROM `users` WHERE `id` = ? LIMIT 1");
+            $staffStmt->execute([$currentUserId]);
+            $staffList = $staffStmt->fetchAll();
+        }
         foreach ($staffList as &$st) {
             if (!empty($st['permissions'])) {
                 $st['permissions'] = is_string($st['permissions']) ? json_decode($st['permissions'], true) : $st['permissions'];
@@ -1572,6 +1570,11 @@ if ($action === 'get_state' || $action === 'get_all') {
                 }
             }
 
+            // RBAC Staff Isolation: ordinary staff can only see customers assigned directly to their user ID
+            if (!$isRbacAdmin && !canViewRecord($c, $rbacUser, ['assigned_to'])) {
+                continue;
+            }
+
             // IN-MEMORY DEDUPLICATION: Exactly 1 record per unique 10-digit phone number or ID!
             $existingIndex = null;
             if (!empty($phone10) && isset($seenPhone10[$phone10])) {
@@ -1604,10 +1607,17 @@ if ($action === 'get_state' || $action === 'get_all') {
             $customers[] = $c;
         }
 
-        // 5. Queries (Load all permitted queries — no arbitrary LIMIT truncation)
-        if ($hasAccountFilter) {
+        // 5. Queries (SQL-level RBAC staff isolation — staff see only their own assigned queries)
+        if ($hasAccountFilter && $isRbacAdmin) {
             $qStmt = $pdo->prepare("SELECT * FROM `queries` WHERE `account_id` = ? ORDER BY `created_at` DESC");
             $qStmt->bindValue(1, $accountFilter, PDO::PARAM_STR);
+        } elseif ($hasAccountFilter && !$isRbacAdmin) {
+            $qStmt = $pdo->prepare("SELECT * FROM `queries` WHERE `account_id` = ? AND `assigned_to` = ? ORDER BY `created_at` DESC");
+            $qStmt->bindValue(1, $accountFilter, PDO::PARAM_STR);
+            $qStmt->bindValue(2, $currentUserId, PDO::PARAM_STR);
+        } elseif (!$isRbacAdmin) {
+            $qStmt = $pdo->prepare("SELECT * FROM `queries` WHERE `assigned_to` = ? ORDER BY `created_at` DESC");
+            $qStmt->bindValue(1, $currentUserId, PDO::PARAM_STR);
         } else {
             $qStmt = $pdo->prepare("SELECT * FROM `queries` ORDER BY `created_at` DESC");
         }
@@ -1815,10 +1825,15 @@ if ($action === 'get_state' || $action === 'get_all') {
             }
         }
 
-        // 7. Orders (Lazy loaded on-demand for Orders module / Executive Dashboard)
+        // 7. Orders (SQL-level RBAC staff isolation — staff see only their own orders)
         $orders = [];
         if (!$isInboxScope) {
-            $oStmt = $pdo->query("SELECT * FROM `orders` ORDER BY CAST(SUBSTRING(`id`, 2) AS UNSIGNED) DESC, `created_at` DESC");
+            if ($isRbacAdmin) {
+                $oStmt = $pdo->query("SELECT * FROM `orders` ORDER BY CAST(SUBSTRING(`id`, 2) AS UNSIGNED) DESC, `created_at` DESC");
+            } else {
+                $oStmt = $pdo->prepare("SELECT * FROM `orders` WHERE `staff_id` = ? ORDER BY CAST(SUBSTRING(`id`, 2) AS UNSIGNED) DESC, `created_at` DESC");
+                $oStmt->execute([$currentUserId]);
+            }
             $orders = $oStmt->fetchAll();
             foreach ($orders as &$o) {
                 if (!empty($o['items_json']) && is_string($o['items_json'])) {
@@ -1850,8 +1865,13 @@ if ($action === 'get_state' || $action === 'get_all') {
             }
         }
 
-        // 8. Followups (Normalized with lifecycle & RBAC fields)
-        $fStmt = $pdo->query("SELECT * FROM `followups` WHERE `id` NOT LIKE 'FU-2026-000%' AND `id` NOT IN ('FU-2026-00107', 'FU-2026-00108', 'FU-2026-00109', 'FU-2026-00110') AND `customer_id` NOT IN ('cust_101', 'cust_102', 'cust_103') AND (`reason` IS NULL OR `reason` NOT LIKE '%ytfdw%') ORDER BY `created_at` DESC");
+        // 8. Followups (SQL-level RBAC staff isolation — staff see only their own follow-ups)
+        if ($isRbacAdmin) {
+            $fStmt = $pdo->query("SELECT * FROM `followups` WHERE `id` NOT LIKE 'FU-2026-000%' AND `id` NOT IN ('FU-2026-00107', 'FU-2026-00108', 'FU-2026-00109', 'FU-2026-00110') AND `customer_id` NOT IN ('cust_101', 'cust_102', 'cust_103') AND (`reason` IS NULL OR `reason` NOT LIKE '%ytfdw%') ORDER BY `created_at` DESC");
+        } else {
+            $fStmt = $pdo->prepare("SELECT * FROM `followups` WHERE `assigned_to` = ? AND `id` NOT LIKE 'FU-2026-000%' AND `id` NOT IN ('FU-2026-00107', 'FU-2026-00108', 'FU-2026-00109', 'FU-2026-00110') AND `customer_id` NOT IN ('cust_101', 'cust_102', 'cust_103') AND (`reason` IS NULL OR `reason` NOT LIKE '%ytfdw%') ORDER BY `created_at` DESC");
+            $fStmt->execute([$currentUserId]);
+        }
         $rawFollowups = $fStmt->fetchAll();
         $followups = array_map(function($fu) {
             return [

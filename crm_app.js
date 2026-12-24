@@ -1544,7 +1544,19 @@ var REVEALED_CUSTOMERS = window.REVEALED_CUSTOMERS || new Set(); // Stores custo
 // Global Staff Filter Helper for RBAC Isolation across Dashboard & Follow-ups
 function getStaffFilterContext() {
   const user = getCurrentUser();
-  const isAdmin = Boolean(!user || user.role === 'admin' || user.id === 'admin' || user.staffId === 'admin' || user.role === 'Super Admin' || (user.title && user.title.includes('Admin Manager')));
+  // Deny-by-default: never grant admin privileges when user state is missing or loading
+  if (!user || !user.id) {
+    return {
+      isAdmin: false,
+      staffId: '',
+      staffName: '',
+      staffRole: 'GUEST',
+      username: '',
+      isStaffMatch: () => false
+    };
+  }
+
+  const isAdmin = Boolean(user.role === 'admin' || user.id === 'admin' || user.staffId === 'admin' || user.role === 'Super Admin' || (user.title && user.title.includes('Admin Manager')));
 
   if (isAdmin) {
     return {
@@ -1557,19 +1569,17 @@ function getStaffFilterContext() {
     };
   }
 
-  const staffId = String(user.staffId || user.id || user.role || 'staff_01');
+  const staffId = String(user.staffId || user.id || '').trim();
   const staffName = String(user.name || 'Staff').trim();
   const staffUsername = String(user.username || '').trim().toLowerCase();
-  const staffNameLower = staffName.toLowerCase();
 
+  // Exact ID/username matching only — no substring .includes() matching
   const isStaffMatch = (val) => {
-    if (!val) return false;
+    if (!val || !staffId) return false;
     const str = String(val).trim().toLowerCase();
+    if (str === '' || str === 'unassigned') return false;
     if (str === staffId.toLowerCase()) return true;
     if (staffUsername && str === staffUsername) return true;
-    if (str === staffNameLower) return true;
-    if (str.length > 2 && staffNameLower.includes(str)) return true;
-    if (staffNameLower.length > 2 && str.includes(staffNameLower)) return true;
     return false;
   };
 
