@@ -7659,6 +7659,25 @@ function applyRoleBasedAccessControl(user) {
   if (staffBanner) {
     if (isAdmin) {
       staffBanner.classList.add('hidden');
+      // Hide selected decorative sidebar badges on Admin panel only (keep untouched for Staff)
+      const adminHideSelectors = [
+        '#badge-total-unread',
+        '#nav-autoreply-pill',
+        '#nav-inbox-sub-broadcast > span:last-child',
+        '#badge-orders-dash-active',
+        '#nav-packing-slip-config > span:last-child',
+        '#nav-settings > span:last-child',
+        '#nav-backup > span:last-child',
+        '#badge-total-staff-count',
+        '#badge-nav-masking-status'
+      ];
+      adminHideSelectors.forEach(sel => {
+        const el = document.querySelector(sel);
+        if (el) {
+          el.classList.add('hidden');
+          el.style.setProperty('display', 'none', 'important');
+        }
+      });
     } else {
       staffBanner.classList.remove('hidden');
       if (staffBannerName) staffBannerName.innerText = user.name;
@@ -9356,7 +9375,6 @@ function renderChatHeader() {
       <div class="min-w-0 flex-1">
         <div class="flex items-center gap-1.5 min-w-0">
           <h3 class="font-bold text-xs sm:text-sm text-slate-900 truncate" title="${escapeHtml(customer.name)}">${escapeHtml(customer.name)}</h3>
-          <span class="text-[9px] bg-emerald-100 text-emerald-800 font-bold px-1.5 py-0.2 rounded-full shrink-0 inline-block max-w-[110px] sm:max-w-none truncate">${customer.customerType || t('common.customer', 'Customer')}</span>
         </div>
         <div class="flex items-center gap-1.5 text-[11px] text-slate-500 font-medium mt-0.5">
           <span class="font-mono text-emerald-700 font-bold text-[11px] whitespace-nowrap">${displayPhone}</span>
@@ -9707,7 +9725,12 @@ function renderChatMessages() {
     <div class="connection-banner flex justify-center my-2 px-1">
       <div class="bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-medium px-2.5 sm:px-3 py-1 rounded-lg flex flex-wrap items-center justify-center text-center gap-1.5 shadow-sm max-w-full leading-snug">
         <span class="material-symbols-outlined text-[14px]">lock</span>
-        <span>${t('inbox.connected_business', 'Connected to Business Number:')} <strong>${(CRM_STATE?.whatsappAccount?.phoneNumber && (typeof isStaffMobile !== 'function' || !isStaffMobile(CRM_STATE.whatsappAccount.phoneNumber))) ? CRM_STATE.whatsappAccount.phoneNumber : 'Business Line'}</strong> &bull; ${t('inbox.central_record', 'GRM Central Record')}</span>
+        <span>${t('inbox.connected_business', 'Connected to Business Number:')} <strong>${(() => {
+          const _custAccId = (typeof customer !== 'undefined' && customer) ? (customer.accountId || customer.account_id || '') : '';
+          const _matchedAcc = (_custAccId && Array.isArray(window.MULTI_ACCOUNTS_STATE)) ? window.MULTI_ACCOUNTS_STATE.find(a => a && (String(a.id) === String(_custAccId) || String(a.account_slot) === String(_custAccId))) : null;
+          const _num = (_matchedAcc && (_matchedAcc.phone || _matchedAcc.phoneNumber || _matchedAcc.phone_number)) || CRM_STATE?.whatsappAccount?.phoneNumber || '';
+          return (_num && (typeof isStaffMobile !== 'function' || !isStaffMobile(_num))) ? _num : 'Business Line';
+        })()}</strong> &bull; ${t('inbox.central_record', 'GRM Central Record')}</span>
       </div>
     </div>
     ${filterBannerHtml}
@@ -23407,13 +23430,16 @@ function filterFollowupsCards() {
     // Staff Reassign Control (Admin or Edit permission gets interactive select, Staff View-Only gets static tag)
     let staffPill = '';
     if ((isAdmin || canFuEdit) && !isCompleted) {
+      const dynamicStaff = (CRM_STATE?.staffList || []).filter(s => s && s.id && s.id !== 'admin');
+      const fuAssigned = String(fu.assignedTo || fu.assigned_to || '').trim();
+      const staffOptionsHtml = dynamicStaff.map(s => {
+        const isSel = (fuAssigned === s.id || (s.name && fuAssigned.toLowerCase() === String(s.name).toLowerCase()));
+        return `<option value="${escapeHtml(s.id)}" ${isSel ? 'selected' : ''}>${escapeHtml(s.name || s.username || s.id)}</option>`;
+      }).join('');
       staffPill = `
         <select onchange="handleReassignFollowup('${fu.id}', this.value)" class="text-[11px] font-bold bg-white border border-indigo-200 text-indigo-950 rounded-lg px-2.5 py-1 focus:ring-1 focus:ring-indigo-500 focus:outline-none cursor-pointer shadow-2xs">
-          <option value="staff_01" ${fu.assignedTo === 'staff_01' ? 'selected' : ''}>Priya</option>
-          <option value="staff_02" ${fu.assignedTo === 'staff_02' ? 'selected' : ''}>Rahul</option>
-          <option value="staff_03" ${fu.assignedTo === 'staff_03' ? 'selected' : ''}>Sneha</option>
-          <option value="staff_04" ${fu.assignedTo === 'staff_04' ? 'selected' : ''}>Mekha</option>
-          <option value="admin" ${fu.assignedTo === 'admin' ? 'selected' : ''}>Admin</option>
+          ${staffOptionsHtml}
+          <option value="admin" ${fuAssigned === 'admin' ? 'selected' : ''}>Admin</option>
         </select>
       `;
     } else {
@@ -32283,15 +32309,15 @@ function renderOrdersHistoryTable() {
           </td>
 
           <!-- 2. Customer Details -->
-          <td class="py-3.5 px-4">
+          <td class="py-3.5 px-3 whitespace-nowrap">
             <div class="flex items-center gap-2.5">
               <div class="w-8 h-8 rounded-full bg-slate-100 text-slate-700 font-bold text-xs flex items-center justify-center shrink-0 border border-slate-200">
                 ${(ord.customerName || 'CU').slice(0, 2).toUpperCase()}
               </div>
-              <div>
-                <div class="font-extrabold text-slate-900 text-xs">${ord.customerName || 'Customer'}</div>
-                <div class="text-[10px] font-mono text-slate-500">${ord.customerPhone || ord.customer_phone || ''}</div>
-                ${ord.shippingAddress ? `<div class="text-[10px] text-slate-400 truncate max-w-[200px]" title="${ord.shippingAddress}">📍 ${ord.shippingAddress}</div>` : ''}
+              <div class="min-w-0">
+                <div class="font-extrabold text-slate-900 text-xs whitespace-nowrap">${ord.customerName || 'Customer'}</div>
+                <div class="text-[10px] font-mono text-slate-500 whitespace-nowrap">${ord.customerPhone || ord.customer_phone || ''}</div>
+                ${ord.shippingAddress ? `<div class="text-[10px] text-slate-400 truncate max-w-[180px]" title="${ord.shippingAddress}">📍 ${ord.shippingAddress}</div>` : ''}
               </div>
             </div>
           </td>
@@ -32412,39 +32438,39 @@ function renderOrdersHistoryTable() {
           </td>
 
           <!-- 7. Actions -->
-          <td class="py-3.5 px-4 text-right whitespace-nowrap">
-            <div class="flex items-center justify-end gap-1.5">
+          <td class="py-3.5 px-3 text-right whitespace-nowrap">
+            <div class="inline-flex items-center justify-end gap-1.5">
+              <!-- View Full Order Details -->
+              <button type="button" onclick="openOrderFullDetailsModal('${ord.id}')" class="p-1.5 bg-indigo-50 text-indigo-700 border border-indigo-200 hover:bg-indigo-600 hover:border-indigo-600 hover:text-white rounded-lg transition inline-flex items-center justify-center cursor-pointer shadow-2xs" title="View Full Order Details">
+                <span class="material-symbols-outlined text-[16px]">visibility</span>
+              </button>
+
               ${(typeof canUserPerformAction === 'function' && canUserPerformAction('orders', 'edit')) ? `
-              <button type="button" onclick="openEditOrderModal('${ord.id}')" class="px-2 py-1 bg-blue-50 hover:bg-blue-100 text-blue-800 rounded-lg text-xs font-bold transition flex items-center gap-1 cursor-pointer border border-blue-300" title="Edit Order Details">
-                <span class="material-symbols-outlined text-[14px]">edit</span>
-                <span class="text-[11px]">Edit</span>
+              <button type="button" onclick="openEditOrderModal('${ord.id}')" class="p-1.5 bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-600 hover:border-blue-600 hover:text-white rounded-lg transition inline-flex items-center justify-center cursor-pointer shadow-2xs" title="Edit Order Details">
+                <span class="material-symbols-outlined text-[16px]">edit</span>
               </button>
               ` : ''}
 
               ${(typeof canUserPerformAction === 'function' && canUserPerformAction('orders', 'delete')) ? `
-              <button type="button" onclick="confirmDeleteOrder('${ord.id}')" class="px-2 py-1 bg-rose-50 hover:bg-rose-100 text-rose-800 rounded-lg text-xs font-bold transition flex items-center gap-1 cursor-pointer border border-rose-300" title="Delete Order">
-                <span class="material-symbols-outlined text-[14px]">delete</span>
-                <span class="text-[11px]">Delete</span>
+              <button type="button" onclick="confirmDeleteOrder('${ord.id}')" class="p-1.5 bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-600 hover:border-rose-600 hover:text-white rounded-lg transition inline-flex items-center justify-center cursor-pointer shadow-2xs" title="Delete Order">
+                <span class="material-symbols-outlined text-[16px]">delete</span>
               </button>
               ` : ''}
 
               ${(typeof canUserPerformAction === 'function' && canUserPerformAction('orders', 'view')) ? `
               <!-- View Packing Slip -->
-              <button type="button" onclick="openOrderPackingSlipModal('${ord.id}')" class="px-2 py-1 bg-teal-50 hover:bg-teal-100 text-teal-800 rounded-lg text-xs font-bold transition flex items-center gap-1 cursor-pointer border border-teal-300" title="View &amp; Print Packing Slip">
-                <span class="material-symbols-outlined text-[14px]">local_shipping</span>
-                <span class="text-[11px]">Slip</span>
+              <button type="button" onclick="openOrderPackingSlipModal('${ord.id}')" class="p-1.5 bg-teal-50 text-teal-700 border border-teal-200 hover:bg-teal-600 hover:border-teal-600 hover:text-white rounded-lg transition inline-flex items-center justify-center cursor-pointer shadow-2xs" title="View &amp; Print Packing Slip">
+                <span class="material-symbols-outlined text-[16px]">local_shipping</span>
               </button>
 
               <!-- View Invoice -->
-              <button type="button" onclick="openOrderInvoiceModal('${ord.id}')" class="px-2 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-bold transition flex items-center gap-1 cursor-pointer border border-slate-300" title="View Tax Invoice &amp; Packing Slip">
-                <span class="material-symbols-outlined text-[14px]">receipt_long</span>
-                <span class="text-[11px]">Invoice</span>
+              <button type="button" onclick="openOrderInvoiceModal('${ord.id}')" class="p-1.5 bg-slate-50 text-slate-700 border border-slate-200 hover:bg-slate-600 hover:border-slate-600 hover:text-white rounded-lg transition inline-flex items-center justify-center cursor-pointer shadow-2xs" title="View Tax Invoice &amp; Packing Slip">
+                <span class="material-symbols-outlined text-[16px]">receipt_long</span>
               </button>
 
               <!-- Chat -->
-              <button type="button" onclick="selectCustomerChat('${ord.customerId}'); switchView('inbox');" class="px-2 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 rounded-lg text-xs font-bold transition flex items-center gap-1 cursor-pointer border border-emerald-300" title="Chat on WhatsApp">
-                <span class="material-symbols-outlined text-[14px]">chat</span>
-                <span class="hidden sm:inline text-[11px]">Chat</span>
+              <button type="button" onclick="selectCustomerChat('${ord.customerId}'); switchView('inbox');" class="p-1.5 bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-600 hover:border-emerald-600 hover:text-white rounded-lg transition inline-flex items-center justify-center cursor-pointer shadow-2xs" title="Chat on WhatsApp">
+                <span class="material-symbols-outlined text-[16px]">chat</span>
               </button>
               ` : ''}
             </div>
@@ -48328,10 +48354,6 @@ async function renderBulkAssignList() {
             </div>
             <div>
               <p class="font-bold text-slate-900">${escapeHtml(b.staff_name)}</p>
-              <p class="text-[11px] text-emerald-700 font-mono font-bold flex items-center gap-0.5 mt-0.5">
-                <span class="material-symbols-outlined text-[12px]">phone</span>
-                ${escapeHtml(b.staff_phone || '—')}
-              </p>
             </div>
           </div>
         </td>
@@ -48385,24 +48407,21 @@ async function renderBulkAssignList() {
 
         <!-- Actions -->
         <td class="py-3 px-4 text-right whitespace-nowrap">
-          <div class="flex items-center justify-end gap-1.5">
+          <div class="inline-flex items-center justify-end gap-1.5">
             <button type="button" onclick="openBulkBatchDetailsModal('${b.id || b.batch_code}')"
               title="View Details & Inspection"
-              class="px-2.5 py-1 bg-slate-100 hover:bg-emerald-600 hover:text-white text-slate-700 rounded-lg text-xs font-bold transition inline-flex items-center gap-1 cursor-pointer shadow-2xs">
-              <span class="material-symbols-outlined text-[14px]">visibility</span>
-              <span>View Details</span>
+              class="p-1.5 bg-slate-50 border border-slate-200 hover:bg-emerald-600 hover:border-emerald-600 hover:text-white text-slate-700 rounded-lg transition inline-flex items-center justify-center cursor-pointer shadow-2xs">
+              <span class="material-symbols-outlined text-[16px]">visibility</span>
             </button>
             <button type="button" ${(typeof canUserPerformAction !== 'function' || canUserPerformAction('bulk-assign', 'edit')) ? `onclick="openEditBulkBatchModal('${b.id || b.batch_code}')"` : 'disabled'}
               title="${(typeof canUserPerformAction !== 'function' || canUserPerformAction('bulk-assign', 'edit')) ? 'Edit Batch Assignment Details' : 'View-Only: Editing is not permitted'}"
-              class="px-2.5 py-1 bg-blue-50 text-blue-700 border border-blue-200 rounded-lg text-xs font-bold transition inline-flex items-center gap-1 shadow-2xs ${(typeof canUserPerformAction !== 'function' || canUserPerformAction('bulk-assign', 'edit')) ? 'hover:bg-blue-600 hover:text-white cursor-pointer' : 'opacity-50 cursor-not-allowed'}">
-              <span class="material-symbols-outlined text-[14px]">edit</span>
-              <span>Edit</span>
+              class="p-1.5 bg-blue-50 text-blue-700 border border-blue-200 rounded-lg transition inline-flex items-center justify-center shadow-2xs ${(typeof canUserPerformAction !== 'function' || canUserPerformAction('bulk-assign', 'edit')) ? 'hover:bg-blue-600 hover:border-blue-600 hover:text-white cursor-pointer' : 'opacity-50 cursor-not-allowed'}">
+              <span class="material-symbols-outlined text-[16px]">edit</span>
             </button>
             <button type="button" ${(typeof canUserPerformAction !== 'function' || canUserPerformAction('bulk-assign', 'delete')) ? `onclick="deleteBulkBatch('${b.id || b.batch_code}', '${escapeHtml(b.batch_code || b.id)}', ${b.assigned_count || 0})"` : 'disabled'}
               title="${(typeof canUserPerformAction !== 'function' || canUserPerformAction('bulk-assign', 'delete')) ? 'Delete Batch & Unassign Inquiries' : 'View-Only: Deleting is not permitted'}"
-              class="px-2.5 py-1 bg-rose-50 text-rose-700 border border-rose-200 rounded-lg text-xs font-bold transition inline-flex items-center gap-1 shadow-2xs ${(typeof canUserPerformAction !== 'function' || canUserPerformAction('bulk-assign', 'delete')) ? 'hover:bg-rose-600 hover:text-white cursor-pointer' : 'opacity-50 cursor-not-allowed'}">
-              <span class="material-symbols-outlined text-[14px]">delete</span>
-              <span>Delete</span>
+              class="p-1.5 bg-rose-50 text-rose-700 border border-rose-200 rounded-lg transition inline-flex items-center justify-center shadow-2xs ${(typeof canUserPerformAction !== 'function' || canUserPerformAction('bulk-assign', 'delete')) ? 'hover:bg-rose-600 hover:border-rose-600 hover:text-white cursor-pointer' : 'opacity-50 cursor-not-allowed'}">
+              <span class="material-symbols-outlined text-[16px]">delete</span>
             </button>
           </div>
         </td>
@@ -50140,3 +50159,126 @@ if (!window._autoAssignTimerStarted) {
     }
   });
 })();
+
+
+// =========================================================================
+// ORDER FULL DETAILS MODAL (Customer, Items, Payment, Tracking & Notes)
+// =========================================================================
+function openOrderFullDetailsModal(orderId) {
+  const ord = (CRM_STATE?.orders || []).find(o => o && String(o.id) === String(orderId));
+  if (!ord) {
+    alert('Order details not found.');
+    return;
+  }
+
+  let modal = document.getElementById('order-full-details-modal');
+  if (modal) modal.remove();
+
+  let items = ord.items || [];
+  if (typeof items === 'string') {
+    try { items = JSON.parse(items); } catch (e) { items = []; }
+  }
+  if (!Array.isArray(items) && ord.items_json && typeof ord.items_json === 'string') {
+    try { items = JSON.parse(ord.items_json); } catch (e) { items = []; }
+  }
+  if (!Array.isArray(items)) items = [];
+
+  const grandTotal = Number(ord.grandTotal || ord.grand_total || 0);
+  const shippingAmt = Number(ord.shippingAmount || ord.shipping_amount || 0);
+  const advancePaid = Number(ord.advancePayment || ord.advance_payment || ord.codAdvance || ord.cod_advance || 0);
+  const balanceDue = Number(ord.balanceAmount || ord.balance_amount || ord.codBalanceDue || ord.cod_balance_due || 0);
+  const payMethod = ord.paymentMethod || ord.payment_method || 'COD';
+  const payStatus = ord.paymentStatus || ord.payment_status || 'PENDING';
+  const utr = ord.upiTransactionId || ord.upi_transaction_id || '';
+  const screenshot = ord.paymentScreenshot || ord.payment_screenshot || '';
+  const status = ord.orderStatus || ord.order_status || 'PLACED';
+  const staffName = ord.staffName || ord.staff_name || ord.createdBy || ord.created_by || 'Staff';
+  const courier = ord.courierName || ord.courier_name || '';
+  const tracking = ord.trackingNumber || ord.tracking_number || '';
+  const notes = ord.notes || '';
+  const esc = (typeof escapeHtml === 'function') ? escapeHtml : (s => String(s || ''));
+
+  const itemsRows = items.length ? items.map(it => {
+    const qty = parseInt(it.qty || 1, 10);
+    const price = Number(it.price || 0);
+    return `
+      <div class="flex items-center justify-between gap-3 py-2 border-b border-slate-100 last:border-0 text-xs">
+        <div class="min-w-0">
+          <div class="font-bold text-slate-900 truncate">${esc(it.name || 'Item')}</div>
+          <div class="text-[11px] text-slate-500 font-mono">
+            ${esc(it.sku || 'ORDER')}${it.size ? ` &bull; Size: ${esc(it.size)}` : ''}${it.color ? ` &bull; ${esc(it.color)}` : ''}
+          </div>
+        </div>
+        <div class="text-right shrink-0 font-mono">
+          <span class="px-1.5 py-0.5 bg-emerald-100 text-emerald-800 rounded font-bold text-[10px]">&times;${qty}</span>
+          ${price > 0 ? `<div class="font-bold text-slate-800 mt-0.5">₹${(price * qty).toLocaleString('en-IN')}</div>` : ''}
+        </div>
+      </div>
+    `;
+  }).join('') : '<p class="text-xs text-slate-400">No items recorded.</p>';
+
+  modal = document.createElement('div');
+  modal.id = 'order-full-details-modal';
+  modal.className = 'fixed inset-0 z-[9999] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4';
+  modal.innerHTML = `
+    <div class="bg-white rounded-3xl shadow-2xl border border-slate-200 w-full max-w-2xl max-h-[90vh] overflow-y-auto">
+      <div class="sticky top-0 bg-white border-b border-slate-200 px-6 py-4 flex items-center justify-between rounded-t-3xl">
+        <div>
+          <div class="flex items-center gap-2">
+            <h3 class="text-base font-black text-slate-900">Order Details &mdash; <span class="text-brand-wa font-mono">${esc(ord.id)}</span></h3>
+            <span class="px-2 py-0.5 bg-blue-100 text-blue-800 rounded-full text-[10px] font-bold uppercase">${esc(status)}</span>
+          </div>
+          <p class="text-[11px] text-slate-500 mt-0.5">Created: ${esc(ord.createdAt || ord.created_at || 'N/A')} &bull; Staff: <strong>${esc(staffName)}</strong></p>
+        </div>
+        <button type="button" onclick="document.getElementById('order-full-details-modal')?.remove()" class="p-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 cursor-pointer">
+          <span class="material-symbols-outlined text-[20px]">close</span>
+        </button>
+      </div>
+
+      <div class="p-6 space-y-5">
+        <div class="bg-slate-50 border border-slate-200/80 rounded-2xl p-4 space-y-1.5">
+          <div class="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Customer Details</div>
+          <div class="text-sm font-extrabold text-slate-900">${esc(ord.customerName || ord.customer_name || 'Customer')}</div>
+          <div class="text-xs font-mono text-slate-700">${esc(ord.customerPhone || ord.customer_phone || 'No phone')}</div>
+          ${ord.shippingAddress || ord.shipping_address ? `<div class="text-xs text-slate-600 pt-1">📍 ${esc(ord.shippingAddress || ord.shipping_address)}</div>` : ''}
+        </div>
+
+        <div class="bg-white border border-slate-200 rounded-2xl p-4">
+          <div class="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-2">Ordered Items (${items.length})</div>
+          ${itemsRows}
+        </div>
+
+        <div class="bg-emerald-50/50 border border-emerald-200 rounded-2xl p-4 space-y-2">
+          <div class="flex items-center justify-between">
+            <div class="text-[10px] font-bold text-emerald-800 uppercase tracking-wider">Payment Details</div>
+            <span class="px-2 py-0.5 bg-emerald-100 text-emerald-800 border border-emerald-300 rounded-full text-[10px] font-extrabold">${esc(payMethod)} &bull; ${esc(payStatus)}</span>
+          </div>
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs pt-1">
+            <div><span class="text-slate-500 block text-[10px]">Grand Total</span><strong class="font-mono text-slate-900 text-sm">₹${grandTotal.toLocaleString('en-IN')}</strong></div>
+            <div><span class="text-slate-500 block text-[10px]">Shipping</span><strong class="font-mono text-slate-800">₹${shippingAmt.toLocaleString('en-IN')}</strong></div>
+            <div><span class="text-slate-500 block text-[10px]">Advance Paid</span><strong class="font-mono text-emerald-700">₹${advancePaid.toLocaleString('en-IN')}</strong></div>
+            <div><span class="text-slate-500 block text-[10px]">Balance Due</span><strong class="font-mono text-amber-800">₹${balanceDue.toLocaleString('en-IN')}</strong></div>
+          </div>
+          ${utr ? `<div class="text-xs font-mono text-slate-700 pt-1">UTR / Txn ID: <strong>${esc(utr)}</strong></div>` : ''}
+          ${screenshot ? `<div class="pt-2"><img src="${screenshot}" alt="Payment Proof" class="max-h-48 rounded-xl border border-slate-200"></div>` : ''}
+        </div>
+
+        ${(courier || tracking || notes) ? `
+          <div class="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-1 text-xs text-slate-700">
+            <div class="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">Tracking &amp; Notes</div>
+            ${courier ? `<div>Courier: <strong>${esc(courier)}</strong></div>` : ''}
+            ${tracking ? `<div>Tracking No: <strong class="font-mono">${esc(tracking)}</strong></div>` : ''}
+            ${notes ? `<div>Notes: ${esc(notes)}</div>` : ''}
+          </div>
+        ` : ''}
+      </div>
+
+      <div class="border-t border-slate-200 px-6 py-3 flex justify-end gap-2 bg-slate-50 rounded-b-3xl">
+        <button type="button" onclick="document.getElementById('order-full-details-modal')?.remove()" class="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold rounded-xl cursor-pointer">Close</button>
+      </div>
+    </div>
+  `;
+  modal.addEventListener('click', (e) => { if (e.target === modal) modal.remove(); });
+  document.body.appendChild(modal);
+}
+window.openOrderFullDetailsModal = openOrderFullDetailsModal;
