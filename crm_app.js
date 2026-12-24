@@ -8440,10 +8440,16 @@ function renderInboxConversationList() {
   if (countAssignedEl) countAssignedEl.innerText = customerCards.filter(c => !isUnassignedCard(c)).length;
 
   const countUnassignedEl = document.getElementById('count-unassigned');
-  if (countUnassignedEl) countUnassignedEl.innerText = customerCards.filter(isUnassignedCard).length;
+  const _unassignedCount = customerCards.filter(isUnassignedCard).length;
+  if (countUnassignedEl) countUnassignedEl.innerText = _unassignedCount;
+  // For Admin/Super Admin, show unassigned count on the sidebar WhatsApp Inbox badge
+  const _sidebarInboxBadge = document.getElementById('badge-total-unread');
+  if (_sidebarInboxBadge && !isStaffWorkstation) {
+    _sidebarInboxBadge.innerText = _unassignedCount;
+  }
 
   const countNewLeadsEl = document.getElementById('count-new-leads');
-  if (countNewLeadsEl) countNewLeadsEl.innerText = customerCards.filter(c => isNewLeadCard(c) && Number(c.unreadCount || c.unread_count || 0) > 0).length;
+  if (countNewLeadsEl) countNewLeadsEl.innerText = customerCards.filter(isNewLeadCard).length;
 
   const countFollowupEl = document.getElementById('count-followup');
   if (countFollowupEl) countFollowupEl.innerText = customerCards.filter(isFollowupCard).length;
@@ -8464,7 +8470,7 @@ function renderInboxConversationList() {
       customerCards = customerCards.filter(c => !isUnassignedCard(c));
     }
   } else if (INBOX_FILTER === 'new_leads') {
-    customerCards = customerCards.filter(c => isNewLeadCard(c) && Number(c.unreadCount || c.unread_count || 0) > 0);
+    customerCards = customerCards.filter(isNewLeadCard);
   } else if (INBOX_FILTER === 'followup') {
     customerCards = customerCards.filter(isFollowupCard);
   } else if (INBOX_FILTER === 'payment_pending') {
