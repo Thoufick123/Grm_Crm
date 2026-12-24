@@ -76,8 +76,12 @@ AddType audio/wav .wav
 # Override for Core Application Script: Always revalidate to guarantee real-time updates across desktop and mobile
 <FilesMatch "^crm_app\.js$">
     <IfModule mod_headers.c>
-        Header set Cache-Control "no-cache, must-revalidate"
+        Header set Cache-Control "no-store, no-cache, must-revalidate, max-age=0, post-check=0, pre-check=0"
         Header set Pragma "no-cache"
+        Header set Expires "0"
+    </IfModule>
+    <IfModule mod_expires.c>
+        ExpiresActive Off
     </IfModule>
 </FilesMatch>
 
