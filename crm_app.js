@@ -8426,6 +8426,11 @@ function renderInboxConversationList() {
   // Dynamically update counter pills in Inbox header
   const countAllEl = document.getElementById('count-all');
   if (countAllEl) countAllEl.innerText = customerCards.length;
+  // Keep Staff Workstation banner quota in exact sync with Inbox All count
+  const liveBannerQuota = document.getElementById('staff-banner-quota');
+  if (liveBannerQuota && isStaffWorkstation) {
+    liveBannerQuota.innerText = `${customerCards.length} msgs`;
+  }
 
   const isUnassignedCard = (c) => !c.assignedTo || String(c.assignedTo).toUpperCase() === 'UNASSIGNED';
   const countAssignedEl = document.getElementById('count-assigned');
