@@ -33347,26 +33347,35 @@ function downloadOrdersHistoryCSV() {
   let csvContent = "";
   csvContent += "Order ID,Booking Date,Customer Name,Phone,Shipping Address,Handling Staff,Ordered Items,Total Amount (INR),Advance Paid (INR),COD Due (INR),Payment Method,Payment Status,Transaction UTR,Order Status\r\n";
 
+  const cleanCsvCell = (val) => String(val ?? '')
+    .replace(/\r?\n+/g, ', ')
+    .replace(/\s{2,}/g, ' ')
+    .replace(/,\s*,+/g, ', ')
+    .replace(/^,\s*|\s*,\s*$/g, '')
+    .trim()
+    .replace(/"/g, '""');
+
   orders.forEach(o => {
-    const itemsStr = (o.items || []).map(i => (i.name || i.title || 'Garment') + " (x" + (i.qty || 1) + ") [" + (i.sku || '') + "]").join('; ');
-    const staff = o.staffName || o.staff_name || o.createdBy || o.created_by || 'Super Admin';
+    const itemsStr = cleanCsvCell((o.items || []).map(i => (i.name || i.title || 'Garment') + " (x" + (i.qty || 1) + ") [" + (i.sku || '') + "]").join('; '));
+    const staff = cleanCsvCell(o.staffName || o.staff_name || o.createdBy || o.created_by || 'Super Admin');
     const amount = parseFloat(o.grandTotal || o.grand_total || 0);
     const isCod = o.paymentMethod === 'COD' || o.payment_method === 'COD';
     const codAdv = isCod ? (parseFloat(o.codAdvance || o.cod_advance) || 200) : amount;
     const codDue = isCod ? (o.codBalanceDue !== undefined ? parseFloat(o.codBalanceDue) : Math.max(0, amount - codAdv)) : 0;
-    const dateStr = o.createdAt || o.created_at || '';
-    const nameStr = (o.customerName || o.customer_name || '').replace(/"/g, '""');
-    const phoneStr = (o.customerPhone || o.customer_phone || '').replace(/"/g, '""');
-    const addressStr = (o.shippingAddress || o.shipping_address || '').replace(/"/g, '""');
-    const payMethod = o.paymentMethod || o.payment_method || 'COD';
-    const payStatus = o.paymentStatus || o.payment_status || 'PENDING';
-    const utr = o.upiTransactionId || o.upi_transaction_id || o.utr || '';
-    const status = normalizeOrderStatus(o.orderStatus || o.order_status || 'PLACED');
+    const rawDate = cleanCsvCell(o.createdAt || o.created_at || '');
+    const dateStr = rawDate ? ("'" + rawDate) : '';
+    const nameStr = cleanCsvCell(o.customerName || o.customer_name || '');
+    const phoneStr = cleanCsvCell(o.customerPhone || o.customer_phone || '');
+    const addressStr = cleanCsvCell(o.shippingAddress || o.shipping_address || '');
+    const payMethod = cleanCsvCell(o.paymentMethod || o.payment_method || 'COD');
+    const payStatus = cleanCsvCell(o.paymentStatus || o.payment_status || 'PENDING');
+    const utr = cleanCsvCell(o.upiTransactionId || o.upi_transaction_id || o.utr || '');
+    const status = cleanCsvCell(normalizeOrderStatus(o.orderStatus || o.order_status || 'PLACED'));
 
-    csvContent += "\"" + o.id + "\",\"" + dateStr + "\",\"" + nameStr + "\",\"" + phoneStr + "\",\"" + addressStr + "\",\"" + staff.replace(/"/g, '""') + "\",\"" + itemsStr.replace(/"/g, '""') + "\"," + amount.toFixed(2) + "," + codAdv.toFixed(2) + "," + codDue.toFixed(2) + ",\"" + payMethod + "\",\"" + payStatus + "\",\"" + utr + "\",\"" + status + "\"\r\n";
+    csvContent += "\"" + cleanCsvCell(o.id) + "\",\"" + dateStr + "\",\"" + nameStr + "\",\"" + phoneStr + "\",\"" + addressStr + "\",\"" + staff + "\",\"" + itemsStr + "\"," + amount.toFixed(2) + "," + codAdv.toFixed(2) + "," + codDue.toFixed(2) + ",\"" + payMethod + "\",\"" + payStatus + "\",\"" + utr + "\",\"" + status + "\"\r\n";
   });
 
-  const dateSuffix = (fromVal && toVal) ? ("_" + fromVal + "_to_" + toVal) : ("_" + new Date().toISOString().split('T')[0]);
+  const dateSuffix = (fromVal && toVal) ? (fromVal + "_to_" + toVal) : new Date().toISOString().split('T')[0];
   const filename = "GRM_Orders_History_" + (statusFilter !== 'ALL' ? statusFilter.toLowerCase() + "_" : '') + dateSuffix + ".csv";
   downloadOrdersCSVBlob(filename, csvContent);
   
