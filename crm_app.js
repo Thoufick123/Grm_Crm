@@ -7672,8 +7672,7 @@ function applyRoleBasedAccessControl(user) {
       );
       let handled = staffMember ? (staffMember.todayHandled || 0) : 0;
       if (handled === 0 && Array.isArray(CRM_STATE?.queries) && typeof isAssignedToCurrentStaff === 'function') {
-        const activeQs = (CRM_STATE.queries || []).filter(q => q && q.status !== 'RESOLVED' && q.status !== 'CLOSED' && q.status !== 'DND');
-        handled = activeQs.filter(q => isAssignedToCurrentStaff(q, user)).length;
+        handled = (CRM_STATE.queries || []).filter(q => q && isAssignedToCurrentStaff(q, user)).length;
         if (handled === 0 && Array.isArray(CRM_STATE.customers)) {
           handled = CRM_STATE.customers.filter(c => isAssignedToCurrentStaff(c, user)).length;
         }
@@ -39290,8 +39289,8 @@ function updateBadgeCounters() {
   const staffBannerQuota = document.getElementById('staff-banner-quota');
   if (staffBannerQuota && typeof CURRENT_USER !== 'undefined' && CURRENT_USER && CURRENT_USER.role !== 'admin' && CURRENT_USER.role !== 'Super Admin') {
     let myCount = 0;
-    if (typeof isAssignedToCurrentStaff === 'function') {
-      myCount = activeQueries.filter(q => isAssignedToCurrentStaff(q, CURRENT_USER)).length;
+    if (typeof isAssignedToCurrentStaff === 'function' && Array.isArray(CRM_STATE.queries)) {
+      myCount = CRM_STATE.queries.filter(q => q && isAssignedToCurrentStaff(q, CURRENT_USER)).length;
     }
     if (myCount === 0 && Array.isArray(CRM_STATE.customers)) {
       myCount = CRM_STATE.customers.filter(c => isAssignedToCurrentStaff(c, CURRENT_USER)).length;
