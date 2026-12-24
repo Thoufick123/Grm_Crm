@@ -100,8 +100,19 @@ $isWebHostUrl = function($url) {
     return false;
 };
 
+// Helper: reject expired/ephemeral Cloudflare Quick Tunnel URLs
+$isEphemeralTunnel = function($url) {
+    return !empty($url) && stripos($url, 'trycloudflare.com') !== false;
+};
+
 // Priority: .env BRIDGE_URL (#1 single source of truth) -> whatsapp_account_config.json -> default
 $envBridgeUrl = !empty($envConfig['BRIDGE_URL']) ? $normalizeBaseUrl($envConfig['BRIDGE_URL']) : '';
+if ($isEphemeralTunnel($envBridgeUrl)) {
+    $envBridgeUrl = '';
+}
+if ($isEphemeralTunnel($dynamicBridgeUrl)) {
+    $dynamicBridgeUrl = null;
+}
 if ($envBridgeUrl !== '' && !$isWebHostUrl($envBridgeUrl)) {
     $activeBridge = $envBridgeUrl;
 } elseif ($envBridgeUrl !== '') {

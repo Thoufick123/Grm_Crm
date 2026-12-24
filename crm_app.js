@@ -2336,19 +2336,23 @@ window.parseMessageMediaUrls = parseMessageMediaUrls;
 // Initialize Realtime WebSocket (Socket.IO) Connection
 // Dynamic Bridge URL Resolver (supports local and Hostinger production deployment)
 function getBridgeBaseUrl() {
+  const isDeadTunnel = (u) => typeof u === 'string' && u.toLowerCase().includes('trycloudflare.com');
+
   // 1. Always trust window.BRIDGE_URL injected dynamically from .env by index.php
-  if (typeof window !== 'undefined' && window.BRIDGE_URL) {
+  if (typeof window !== 'undefined' && window.BRIDGE_URL && !isDeadTunnel(window.BRIDGE_URL)) {
     return window.BRIDGE_URL.replace(/\/+$/, '');
   }
 
-  // 2. Fallback to localStorage (synced from .env by index.php)
+  // 2. Fallback to localStorage (synced from .env by index.php; purge stale trycloudflare URLs)
   const stored = (typeof localStorage !== 'undefined') ? localStorage.getItem('GRM_BRIDGE_URL') : null;
-  if (stored) {
+  if (stored && isDeadTunnel(stored)) {
+    try { localStorage.removeItem('GRM_BRIDGE_URL'); } catch (e) {}
+  } else if (stored) {
     return stored.replace(/\/+$/, '');
   }
 
   // 3. Fallback to CRM_STATE settings
-  if (typeof CRM_STATE !== 'undefined' && CRM_STATE?.settings?.bridgeUrl) {
+  if (typeof CRM_STATE !== 'undefined' && CRM_STATE?.settings?.bridgeUrl && !isDeadTunnel(CRM_STATE.settings.bridgeUrl)) {
     return CRM_STATE.settings.bridgeUrl.replace(/\/+$/, '');
   }
 
