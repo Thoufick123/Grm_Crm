@@ -8425,11 +8425,14 @@ function renderInboxConversationList() {
 
   // Dynamically update counter pills in Inbox header
   const countAllEl = document.getElementById('count-all');
-  if (countAllEl) countAllEl.innerText = customerCards.length;
-  // Keep Staff Workstation banner quota in exact sync with Inbox All count
   const liveBannerQuota = document.getElementById('staff-banner-quota');
-  if (liveBannerQuota && isStaffWorkstation) {
-    liveBannerQuota.innerText = `${customerCards.length} msgs`;
+  if (countAllEl) {
+    if (isStaffWorkstation && liveBannerQuota) {
+      const allocNum = parseInt(String(liveBannerQuota.innerText || '').replace(/\D/g, ''), 10);
+      countAllEl.innerText = (!isNaN(allocNum) && allocNum > 0) ? allocNum : customerCards.length;
+    } else {
+      countAllEl.innerText = customerCards.length;
+    }
   }
 
   const isUnassignedCard = (c) => !c.assignedTo || String(c.assignedTo).toUpperCase() === 'UNASSIGNED';
@@ -24136,16 +24139,21 @@ window.clearEnquirySearch = clearEnquirySearch;
 function renderDashboard() {
   if (typeof ACTIVE_VIEW !== 'undefined' && ACTIVE_VIEW !== 'dashboard') return;
   const t = window.t || ((k, f) => f || k);
-  const qEl = document.getElementById('dash-total-queries');
-  if (qEl) qEl.innerText = CRM_STATE.queries.length;
-  const uqEl = document.getElementById('dash-unassigned-queries');
-  if (uqEl) uqEl.innerText = CRM_STATE.queries.filter(q => q.assignedTo === 'UNASSIGNED').length;
-  const toEl = document.getElementById('dash-total-orders');
-  if (toEl) toEl.innerText = CRM_STATE.orders.length;
-  const tfEl = document.getElementById('dash-total-followups');
-  if (tfEl) tfEl.innerText = CRM_STATE.followups.length;
+  const dashCtx = (typeof getStaffFilterContext === 'function') ? getStaffFilterContext() : { isAdmin: false, isStaffMatch: () => false };
+  const visibleQueries = (CRM_STATE.queries || []).filter(q => q && (dashCtx.isAdmin || dashCtx.isStaffMatch(q.assignedTo || q.assigned_to)));
+  const visibleOrders = (CRM_STATE.orders || []).filter(o => o && (dashCtx.isAdmin || dashCtx.isStaffMatch(o.staffId || o.staff_id)));
+  const visibleFollowups = (CRM_STATE.followups || []).filter(f => f && (dashCtx.isAdmin || dashCtx.isStaffMatch(f.assignedTo || f.assigned_to)));
 
-  const totalRev = CRM_STATE.orders.reduce((acc, o) => acc + o.grandTotal, 0);
+  const qEl = document.getElementById('dash-total-queries');
+  if (qEl) qEl.innerText = visibleQueries.length;
+  const uqEl = document.getElementById('dash-unassigned-queries');
+  if (uqEl) uqEl.innerText = dashCtx.isAdmin ? visibleQueries.filter(q => q.assignedTo === 'UNASSIGNED').length : 0;
+  const toEl = document.getElementById('dash-total-orders');
+  if (toEl) toEl.innerText = visibleOrders.length;
+  const tfEl = document.getElementById('dash-total-followups');
+  if (tfEl) tfEl.innerText = visibleFollowups.length;
+
+  const totalRev = visibleOrders.reduce((acc, o) => acc + (Number(o.grandTotal) || 0), 0);
   const revEl = document.getElementById('dash-total-revenue');
   if (revEl) revEl.innerText = '₹' + totalRev.toLocaleString('en-IN');
 
