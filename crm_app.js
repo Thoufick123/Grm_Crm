@@ -39279,7 +39279,8 @@ function updateBadgeCounters() {
         staff.phone
       ].filter(Boolean).map(s => String(s).trim().toLowerCase());
 
-      const assignedToThisStaff = activeQueries.filter(q => {
+      const assignedToThisStaff = (CRM_STATE.queries || []).filter(q => {
+        if (!q) return false;
         const qAssigned = String(q.assignedTo || q.assigned_to || (q.staff && q.staff.id) || '').trim().toLowerCase();
         return qAssigned && qAssigned !== 'unassigned' && staffIdentifiers.includes(qAssigned);
       });
