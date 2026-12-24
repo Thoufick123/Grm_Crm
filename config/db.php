@@ -14,8 +14,8 @@ function loadEnvConfig() {
         'DB_PASS' => '',
         'DB_NAME' => 'grm_crm_db',
         'DB_PORT' => '3306',
-        'BRIDGE_URL' => 'http://localhost:3000',
-        'APP_URL' => 'http://localhost:8080'
+        'BRIDGE_URL' => '',
+        'APP_URL' => ''
     ];
 
     // 1. Read .env file if it exists
@@ -105,12 +105,23 @@ $isEphemeralTunnel = function($url) {
     return !empty($url) && stripos($url, 'trycloudflare.com') !== false;
 };
 
-// Priority: .env BRIDGE_URL (#1 single source of truth) -> whatsapp_account_config.json -> default
+// Detect local vs remote runtime (only used as fallback when .env doesn't specify a URL)
+$isLocalServer = empty($_SERVER['HTTP_HOST']) || in_array(strtolower(explode(':', $_SERVER['HTTP_HOST'])[0]), ['localhost', '127.0.0.1', '::1']);
+$defaultBridgeUrl = $isLocalServer ? 'http://localhost:3000' : 'https://mediumturquoise-dugong-987946.hostingersite.com';
+$defaultAppUrl = $isLocalServer ? 'http://localhost:8000' : 'https://maroon-partridge-532881.hostingersite.com';
+
+// Priority: .env BRIDGE_URL (#1 single source of truth) -> whatsapp_account_config.json -> environment-aware default
 $envBridgeUrl = !empty($envConfig['BRIDGE_URL']) ? $normalizeBaseUrl($envConfig['BRIDGE_URL']) : '';
 if ($isEphemeralTunnel($envBridgeUrl)) {
     $envBridgeUrl = '';
 }
 if ($isEphemeralTunnel($dynamicBridgeUrl)) {
+    $dynamicBridgeUrl = null;
+}
+if (!$isLocalServer && $envBridgeUrl !== '' && preg_match('#^https?://(localhost|127\.0\.0\.1|::1)(:\d+)?(/|$)#i', $envBridgeUrl)) {
+    $envBridgeUrl = '';
+}
+if (!$isLocalServer && $dynamicBridgeUrl && preg_match('#^https?://(localhost|127\.0\.0\.1|::1)(:\d+)?(/|$)#i', $dynamicBridgeUrl)) {
     $dynamicBridgeUrl = null;
 }
 if ($envBridgeUrl !== '' && !$isWebHostUrl($envBridgeUrl)) {
@@ -120,15 +131,21 @@ if ($envBridgeUrl !== '' && !$isWebHostUrl($envBridgeUrl)) {
 } elseif ($dynamicBridgeUrl && !$isWebHostUrl($dynamicBridgeUrl)) {
     $activeBridge = $dynamicBridgeUrl;
 } else {
-    $activeBridge = 'http://localhost:3000';
+    $activeBridge = $defaultBridgeUrl;
 }
 
 define('BRIDGE_URL', $activeBridge);
 
 // Sanitize APP_URL & PHP_API_BASE (single URL, first entry if comma-separated)
-$appUrl = $normalizeBaseUrl($envConfig['APP_URL'] ?? 'http://localhost:8000', 'http://localhost:8000');
+$appUrl = $normalizeBaseUrl($envConfig['APP_URL'] ?? '', $defaultAppUrl);
+if (!$isLocalServer && preg_match('#^https?://(localhost|127\.0\.0\.1|::1)(:\d+)?(/|$)#i', $appUrl)) {
+    $appUrl = $defaultAppUrl;
+}
 define('APP_URL', $appUrl);
-$phpApiBase = $normalizeBaseUrl($envConfig['PHP_API_BASE'] ?? $appUrl, $appUrl);
+$phpApiBase = $normalizeBaseUrl($envConfig['PHP_API_BASE'] ?? '', $appUrl);
+if (!$isLocalServer && preg_match('#^https?://(localhost|127\.0\.0\.1|::1)(:\d+)?(/|$)#i', $phpApiBase)) {
+    $phpApiBase = $appUrl;
+}
 define('PHP_API_BASE', $phpApiBase);
 
 function getDBConnection() {

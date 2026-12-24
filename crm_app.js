@@ -2336,27 +2336,30 @@ window.parseMessageMediaUrls = parseMessageMediaUrls;
 // Initialize Realtime WebSocket (Socket.IO) Connection
 // Dynamic Bridge URL Resolver (supports local and Hostinger production deployment)
 function getBridgeBaseUrl() {
+  const isLocal = typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
   const isDeadTunnel = (u) => typeof u === 'string' && u.toLowerCase().includes('trycloudflare.com');
+  const isLocalUrl = (u) => typeof u === 'string' && /^https?:\/\/(localhost|127\.0\.0\.1|::1)(:\d+)?(\/|$)/i.test(u);
+  const isValidForHost = (u) => Boolean(u) && !isDeadTunnel(u) && (isLocal || !isLocalUrl(u));
 
   // 1. Always trust window.BRIDGE_URL injected dynamically from .env by index.php
-  if (typeof window !== 'undefined' && window.BRIDGE_URL && !isDeadTunnel(window.BRIDGE_URL)) {
+  if (typeof window !== 'undefined' && isValidForHost(window.BRIDGE_URL)) {
     return window.BRIDGE_URL.replace(/\/+$/, '');
   }
 
-  // 2. Fallback to localStorage (synced from .env by index.php; purge stale trycloudflare URLs)
+  // 2. Fallback to localStorage (purge stale trycloudflare or remote-localhost URLs)
   const stored = (typeof localStorage !== 'undefined') ? localStorage.getItem('GRM_BRIDGE_URL') : null;
-  if (stored && isDeadTunnel(stored)) {
+  if (stored && !isValidForHost(stored)) {
     try { localStorage.removeItem('GRM_BRIDGE_URL'); } catch (e) {}
   } else if (stored) {
     return stored.replace(/\/+$/, '');
   }
 
   // 3. Fallback to CRM_STATE settings
-  if (typeof CRM_STATE !== 'undefined' && CRM_STATE?.settings?.bridgeUrl && !isDeadTunnel(CRM_STATE.settings.bridgeUrl)) {
+  if (typeof CRM_STATE !== 'undefined' && isValidForHost(CRM_STATE?.settings?.bridgeUrl)) {
     return CRM_STATE.settings.bridgeUrl.replace(/\/+$/, '');
   }
 
-  return 'http://localhost:3000';
+  return isLocal ? 'http://localhost:3000' : 'https://mediumturquoise-dugong-987946.hostingersite.com';
 }
 window.getBridgeBaseUrl = getBridgeBaseUrl;
 
