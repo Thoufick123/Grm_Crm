@@ -107,7 +107,7 @@ $isEphemeralTunnel = function($url) {
 
 // Detect local vs remote runtime (only used as fallback when .env doesn't specify a URL)
 $isLocalServer = empty($_SERVER['HTTP_HOST']) || in_array(strtolower(explode(':', $_SERVER['HTTP_HOST'])[0]), ['localhost', '127.0.0.1', '::1']);
-$defaultBridgeUrl = $isLocalServer ? 'http://localhost:3000' : 'https://mediumturquoise-dugong-987946.hostingersite.com';
+$defaultBridgeUrl = ''; // Single source of truth: set BRIDGE_URL in .env
 $defaultAppUrl = $isLocalServer ? 'http://localhost:8000' : 'https://maroon-partridge-532881.hostingersite.com';
 
 // Priority: .env BRIDGE_URL (#1 single source of truth) -> whatsapp_account_config.json -> environment-aware default

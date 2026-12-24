@@ -213,6 +213,40 @@ const LID_TO_PHONE_MAP = new Map();
 const PHONE_TO_LID_MAP = new Map();
 const CONTACTS_CACHE = new Map(); // JID or LID -> { id, name, notify, verifiedName, phone }
 const PROCESSED_MESSAGE_IDS = new Set();
+const RECENT_OUTBOUND_UIDS = new Map(); // message_uid -> { promise, result, ts }
+const OUTBOUND_DEDUP_TTL_MS = 5 * 60 * 1000;
+
+async function runWithOutboundDedup(rawUid, fn) {
+    const uid = rawUid ? String(rawUid).trim() : '';
+    if (!uid) return fn();
+    const now = Date.now();
+    // Prune expired entries opportunistically
+    if (RECENT_OUTBOUND_UIDS.size > 500) {
+        for (const [k, v] of RECENT_OUTBOUND_UIDS.entries()) {
+            if (now - v.ts > OUTBOUND_DEDUP_TTL_MS) RECENT_OUTBOUND_UIDS.delete(k);
+        }
+    }
+    const existing = RECENT_OUTBOUND_UIDS.get(uid);
+    if (existing && (now - existing.ts) < OUTBOUND_DEDUP_TTL_MS) {
+        console.log(`🛡️ [Outbound Dedup] Skipping duplicate send for message_uid=${uid}`);
+        if (existing.result) return existing.result;
+        if (existing.promise) return existing.promise;
+    }
+    const entry = { promise: null, result: null, ts: now };
+    entry.promise = (async () => {
+        try {
+            const res = await fn();
+            entry.result = res;
+            entry.ts = Date.now();
+            return res;
+        } catch (err) {
+            RECENT_OUTBOUND_UIDS.delete(uid);
+            throw err;
+        }
+    })();
+    RECENT_OUTBOUND_UIDS.set(uid, entry);
+    return entry.promise;
+}
 // Track unread incoming message keys for two-way read receipts (Scenario B: CRM -> WhatsApp)
 const UNREAD_KEYS_BY_CHAT = new Map(); // phone/jid/customer_id -> [{ key, messageTimestamp }]
 // Track live inbound Baileys WhatsApp calls for instant atomic pickup & ringing control
@@ -3425,7 +3459,9 @@ io.on('connection', (socket) => {
             const persistMediaList = normalizeMediaList(mediaUrl || media_url || mediaData || media_data || image || imageUrl, mediaUrls || media_urls || mediaDataList);
             const imageTarget = sendMediaList.length > 1 ? JSON.stringify(sendMediaList) : (sendMediaList[0] || null);
             const persistTarget = persistMediaList.length > 1 ? JSON.stringify(persistMediaList) : (persistMediaList[0] || imageTarget);
-            const result = await sendWhatsAppMessage(target, text, accountId, imageTarget, sendMediaList);
+            const result = await runWithOutboundDedup(message_uid || messageUid, () =>
+                sendWhatsAppMessage(target, text, accountId, imageTarget, sendMediaList)
+            );
             const actualAccId = result?.account_id || accountId || 'account_1';
             const actualWaMsgId = result?.whatsapp_msg_id || result?.message_id || null;
             const outboundMsgUid = String(message_uid || messageUid || result?.id || ('msg_out_' + Date.now()));
@@ -4369,7 +4405,10 @@ app.post('/api/send', async (req, res) => {
             ? `${cleanP.length === 10 ? ('91' + cleanP) : cleanP}@s.whatsapp.net`
             : null;
         const target = directPhoneJid || (jid && !jid.includes('@lid') ? jid : (directPhoneJid || jid || phone));
-        const result = await sendWhatsAppMessage(target, finalTextToSend, accountId, imageTarget, sendMediaList);
+        const reqMsgUid = req.body?.message_uid || req.body?.messageUid || null;
+        const result = await runWithOutboundDedup(reqMsgUid, () =>
+            sendWhatsAppMessage(target, finalTextToSend, accountId, imageTarget, sendMediaList)
+        );
         const actualAccId = result?.account_id || accountId || 'account_1';
         const actualWaMsgId = result?.whatsapp_msg_id || result?.message_id || null;
         if (actualWaMsgId) PROCESSED_MESSAGE_IDS.add(actualWaMsgId);

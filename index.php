@@ -72,7 +72,7 @@ $jsVer = file_exists(__DIR__ . '/crm_app.js') ? filemtime(__DIR__ . '/crm_app.js
 $html = preg_replace('/crm_app\.js(\?v=[^\"]*)?/', 'crm_app.js?v=' . $jsVer, $html);
 
 // Inject the server-side authentication session script and URLs directly from .env (single source of truth) into <head>
-$bridgeUrl = defined('BRIDGE_URL') ? rtrim(BRIDGE_URL, '/') : 'http://localhost:3000';
+$bridgeUrl = defined('BRIDGE_URL') ? rtrim(BRIDGE_URL, '/') : '';
 $appUrl = defined('APP_URL') ? rtrim(APP_URL, '/') : 'http://localhost:8000';
 $phpApiBase = defined('PHP_API_BASE') ? rtrim(PHP_API_BASE, '/') : $appUrl;
 $sessionScript = '<script>

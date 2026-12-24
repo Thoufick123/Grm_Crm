@@ -8,7 +8,7 @@ class WhatsAppMediaService {
     private $bridgeUrl;
 
     public function __construct($bridgeUrl = null) {
-        $this->bridgeUrl = $bridgeUrl ?: (defined('BRIDGE_URL') ? BRIDGE_URL : 'http://localhost:3000');
+        $this->bridgeUrl = $bridgeUrl ?: (defined('BRIDGE_URL') ? BRIDGE_URL : '');
     }
 
     /**
