@@ -5199,7 +5199,8 @@ function applyAuthoritativeDatabaseState(data) {
   const badgeTotalHeader = document.getElementById('badge-orders-total-count');
   const badgeHistoryTab = document.getElementById('orders-tab-history-badge');
   const badgeSidebarHistory = document.getElementById('nav-sub-orders-history-badge');
-  const totalCount = (CRM_STATE?.orders || []).length;
+  const orderCountCtx = (typeof getStaffFilterContext === 'function') ? getStaffFilterContext() : { isAdmin: false, isStaffMatch: () => false };
+  const totalCount = (CRM_STATE?.orders || []).filter(o => o && (orderCountCtx.isAdmin || orderCountCtx.isStaffMatch(o.staffId || o.staff_id))).length;
   if (badgeOrders) badgeOrders.innerText = totalCount;
   if (badgeTotalHeader) badgeTotalHeader.innerText = `${totalCount} Order${totalCount === 1 ? '' : 's'}`;
   if (badgeHistoryTab) badgeHistoryTab.innerText = totalCount;
@@ -31701,7 +31702,8 @@ function renderOrdersModule() {
   const badgeTotalHeader = document.getElementById('badge-orders-total-count');
   const badgeHistoryTab = document.getElementById('orders-tab-history-badge');
   const badgeSidebarHistory = document.getElementById('nav-sub-orders-history-badge');
-  const totalCount = (CRM_STATE?.orders || []).length;
+  const orderCountCtx = (typeof getStaffFilterContext === 'function') ? getStaffFilterContext() : { isAdmin: false, isStaffMatch: () => false };
+  const totalCount = (CRM_STATE?.orders || []).filter(o => o && (orderCountCtx.isAdmin || orderCountCtx.isStaffMatch(o.staffId || o.staff_id))).length;
 
   if (badgeOrders) badgeOrders.innerText = totalCount;
   if (badgeTotalHeader) badgeTotalHeader.innerText = `${totalCount} Order${totalCount === 1 ? '' : 's'}`;
