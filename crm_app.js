@@ -33357,6 +33357,14 @@ function downloadOrdersHistoryCSV() {
     orders = allOrders;
   }
 
+  // Sort exported orders by Order ID in ascending numeric order (WO00001, WO00002, ...)
+  orders = [...orders].sort((a, b) => {
+    const numA = parseInt(String(a?.id || '').replace(/\D/g, ''), 10) || 0;
+    const numB = parseInt(String(b?.id || '').replace(/\D/g, ''), 10) || 0;
+    if (numA !== numB) return numA - numB;
+    return String(a?.id || '').localeCompare(String(b?.id || ''));
+  });
+
   let csvContent = "";
   csvContent += "Order ID,Booking Date,Customer Name,Phone,Shipping Address,Handling Staff,Ordered Items,Total Amount (INR),Advance Paid (INR),COD Due (INR),Payment Method,Payment Status,Transaction UTR,Order Status\r\n";
 
