@@ -3083,7 +3083,10 @@ async function sendWhatsAppMessage(target, text, accountId = null, mediaUrl = nu
                 }
             } catch (aErr) {
                 console.warn('[Voice Send Failed]:', aErr.message);
+                throw aErr;
             }
+        } else {
+            throw new Error(`Could not buffer outbound voice audio from: ${String(primaryMedia).slice(0, 100)}`);
         }
     } else if (mediaList.length > 1) {
         console.log(`[Outbound Album Send via ${activeAcc.connectedNumber || activeAcc.id}] Dispatching ${mediaList.length} photos to ${jid}`);

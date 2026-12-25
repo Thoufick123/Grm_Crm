@@ -43532,8 +43532,13 @@ window.dispatchTranslatedVoice = async function (sendMode = 'translated') {
   const custId = (typeof ACTIVE_CUSTOMER_ID !== 'undefined' ? ACTIVE_CUSTOMER_ID : '') || '';
   const customer = (CRM_STATE?.customers || []).find(c => c && (c.id === custId || String(c.id) === String(custId)));
   const phone = customer ? (customer.whatsapp || customer.phone) : '';
-  const targetAccId = (typeof ACTIVE_SEND_ACCOUNT_ID !== 'undefined' ? ACTIVE_SEND_ACCOUNT_ID : null) || 'account_1';
+  const rawActiveAcc = (typeof ACTIVE_SEND_ACCOUNT_ID !== 'undefined' && ACTIVE_SEND_ACCOUNT_ID && ACTIVE_SEND_ACCOUNT_ID !== 'all') ? ACTIVE_SEND_ACCOUNT_ID : null;
+  const targetAccId = (customer && (customer.accountId || customer.account_id)) || rawActiveAcc || 'account_1';
   const cleanPhone = (phone || '').replace(/[^0-9]/g, '');
+
+  // Capture audio references BEFORE resetVoiceRecorder() clears module state
+  const preResetTransUrl = _voiceCurrentTransAudioUrl;
+  const preResetOrigUrl = _voiceUploadedAudioUrl;
 
   try {
     const res = await fetch('api.php?action=send_translated_voice', {
@@ -43542,9 +43547,10 @@ window.dispatchTranslatedVoice = async function (sendMode = 'translated') {
       body: JSON.stringify({
         customer_id: custId,
         phone: phone,
+        account_id: targetAccId,
         voice_message_id: _voiceUploadedMsgId,
         translation_id: _voiceCurrentTranslationId,
-        audio_url: sendMode === 'translated' ? _voiceCurrentTransAudioUrl : (_voiceUploadedAudioUrl || base64Audio),
+        audio_url: sendMode === 'translated' ? preResetTransUrl : (preResetOrigUrl || base64Audio),
         media_data: base64Audio,
         mediaData: base64Audio,
         send_mode: sendMode,
@@ -43553,25 +43559,28 @@ window.dispatchTranslatedVoice = async function (sendMode = 'translated') {
     });
     const data = await res.json();
     if (data.success) {
+      // Selected audio URL to dispatch (resolved before resetVoiceRecorder clears state)
+      const targetAudio = (sendMode === 'translated' ? (preResetTransUrl || data.audio_url) : (base64Audio || preResetOrigUrl || data.audio_url));
+
       // Immediately reset voice recorder and close panel so user cannot re-click
       window.resetVoiceRecorder();
-
-      // Selected audio URL to dispatch
-      const targetAudio = (sendMode === 'translated' ? _voiceCurrentTransAudioUrl : (_voiceUploadedAudioUrl || data.audio_url || base64Audio));
 
       // ONLY dispatch via client Bridge if backend did not already dispatch directly
       if (data.bridge_dispatched !== true && targetAudio) {
         let bridgeDispatched = false;
+        const inlineAudioData = (typeof targetAudio === 'string' && targetAudio.startsWith('data:'))
+          ? targetAudio
+          : (sendMode !== 'translated' && base64Audio ? base64Audio : null);
         if (typeof SOCKET_IO !== 'undefined' && SOCKET_IO && SOCKET_IO.connected) {
           SOCKET_IO.emit('whatsapp:send', {
             phone: cleanPhone,
             text: '🎤 WhatsApp Voice Note',
             jid: customer?.jid || null,
             accountId: targetAccId,
-            mediaUrl: targetAudio,
-            media_url: targetAudio,
-            mediaData: targetAudio.startsWith('data:') ? targetAudio : null,
-            media_data: targetAudio.startsWith('data:') ? targetAudio : null,
+            mediaUrl: data.audio_url || targetAudio,
+            media_url: data.audio_url || targetAudio,
+            mediaData: inlineAudioData,
+            media_data: inlineAudioData,
             media_type: 'audio',
             type: 'audio',
             isVoiceNote: true,
@@ -43595,10 +43604,10 @@ window.dispatchTranslatedVoice = async function (sendMode = 'translated') {
                   text: '🎤 WhatsApp Voice Note',
                   jid: customer?.jid || null,
                   accountId: targetAccId,
-                  mediaUrl: targetAudio,
-                  media_url: targetAudio,
-                  mediaData: targetAudio.startsWith('data:') ? targetAudio : null,
-                  media_data: targetAudio.startsWith('data:') ? targetAudio : null,
+                  mediaUrl: data.audio_url || targetAudio,
+                  media_url: data.audio_url || targetAudio,
+                  mediaData: inlineAudioData,
+                  media_data: inlineAudioData,
                   media_type: 'audio',
                   type: 'audio',
                   isVoiceNote: true,

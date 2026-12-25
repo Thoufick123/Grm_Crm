@@ -148,9 +148,13 @@ try {
     $waMsgId = 'wamid_' . uniqid();
     $deliveryStatus = 'DELIVERED';
     $bridgeDispatched = false;
+    $accountId = trim((string)($input['account_id'] ?? ''));
+    if ($accountId === '' || strtolower($accountId) === 'all') {
+        $accountId = 'account_1';
+    }
     try {
         $waService = new WhatsAppMediaService();
-        $sendResult = $waService->sendVoiceMessage($phone, $audioUrl, $customerId);
+        $sendResult = $waService->sendVoiceMessage($phone, $audioUrl, $customerId, $accountId);
         if (!empty($sendResult['message_id'])) {
             $waMsgId = $sendResult['message_id'];
         }
