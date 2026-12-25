@@ -24347,10 +24347,10 @@ function renderDashboard() {
   const visibleOrders = (CRM_STATE.orders || []).filter(o => o && (dashCtx.isAdmin || dashCtx.isStaffMatch(o.staffId || o.staff_id)));
   const visibleFollowups = (CRM_STATE.followups || []).filter(f => f && (dashCtx.isAdmin || dashCtx.isStaffMatch(f.assignedTo || f.assigned_to)));
 
-  if (!window._LAST_INBOX_ALIGNED_COUNTS && typeof renderInboxConversationList === 'function') {
+  if (typeof renderInboxConversationList === 'function' && ((CRM_STATE.customers && CRM_STATE.customers.length > 0) || (CRM_STATE.queries && CRM_STATE.queries.length > 0))) {
     try { renderInboxConversationList(); } catch (e) {}
   }
-  const alignedCounts = window._LAST_INBOX_ALIGNED_COUNTS
+  const alignedCounts = (window._LAST_INBOX_ALIGNED_COUNTS && (window._LAST_INBOX_ALIGNED_COUNTS.total > 0 || (CRM_STATE.customers || []).length === 0))
     ? { totalUniqueChats: window._LAST_INBOX_ALIGNED_COUNTS.total, unassignedCount: window._LAST_INBOX_ALIGNED_COUNTS.unassigned }
     : ((typeof window.computeAlignedInboxCounts === 'function') ? window.computeAlignedInboxCounts() : null);
   const qEl = document.getElementById('dash-total-queries');
