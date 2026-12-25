@@ -5801,14 +5801,14 @@ if ($action === 'auto_assign_settings') {
     $existing = getAutoAssignSettings($pdo);
     if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $reqData = json_decode(file_get_contents('php://input'), true) ?: $_POST;
-        $enabled = array_key_exists('enabled', $reqData) ? (bool)$reqData['enabled'] : (bool)$existing['enabled'];
+        $enabled = false; // Auto-Assign completely disabled
         $lowThreshold = array_key_exists('low_threshold', $reqData) ? max(0, (int)$reqData['low_threshold']) : (int)$existing['low_threshold'];
         $updatedBy = $_SESSION['user']['id'] ?? ($_SESSION['user']['username'] ?? 'admin');
         $saved = saveAutoAssignSettings($pdo, $enabled, $lowThreshold, $updatedBy);
-        echo json_encode(['status' => 'success', 'enabled' => $saved['enabled'], 'low_threshold' => $saved['low_threshold']]);
+        echo json_encode(['status' => 'success', 'enabled' => false, 'low_threshold' => $saved['low_threshold']]);
         exit;
     }
-    echo json_encode(['status' => 'success', 'enabled' => (bool)$existing['enabled'], 'low_threshold' => (int)$existing['low_threshold']]);
+    echo json_encode(['status' => 'success', 'enabled' => false, 'low_threshold' => (int)$existing['low_threshold']]);
     exit;
 }
 
@@ -5868,6 +5868,8 @@ if ($action === 'auto_assign_least_loaded' && $_SERVER['REQUEST_METHOD'] === 'PO
         echo json_encode(['status' => 'error', 'message' => 'Authentication required']);
         exit;
     }
+    echo json_encode(['status' => 'success', 'auto_enabled' => false, 'disabled' => true, 'low_threshold' => 0, 'assigned_count' => 0, 'message' => 'Auto-assign is disabled.']);
+    exit;
     try {
         ensureAutoAssignSchema($pdo);
         $reqData = json_decode(file_get_contents('php://input'), true) ?: $_POST;
@@ -7113,9 +7115,8 @@ if ($action === 'receive_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
             }
 
-            // Server-Side Auto-Assign on genuine new inbound message when customer is UNASSIGNED
-            // Works even when all admin browsers are closed; never touches already-assigned customers
-            if ($isBrandNewMessage && !$isBot && $direction === 'inbound' && isUnassignedValue($existingStaff)) {
+            // Server-Side Auto-Assign on genuine new inbound message (DISABLED)
+            if (false && $isBrandNewMessage && !$isBot && $direction === 'inbound' && isUnassignedValue($existingStaff)) {
                 $aaCfg = getAutoAssignSettings($pdo);
                 if (!empty($aaCfg['enabled'])) {
                     $gotLock = (int)$pdo->query("SELECT COALESCE(GET_LOCK('grm_auto_assign_lock', 2), 0)")->fetchColumn();

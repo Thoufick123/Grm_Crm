@@ -50071,6 +50071,7 @@ window.closeAutoAssignModal = function () {
 };
 
 window.saveAutoAssignThreshold = async function () {
+  return; // Auto-Assign disabled
   const inp = document.getElementById('auto-assign-threshold-input');
   const btn = document.getElementById('btn-save-aa-threshold');
   const val = Math.max(0, parseInt(inp?.value, 10) || 0);
@@ -50095,6 +50096,7 @@ window.saveAutoAssignThreshold = async function () {
 };
 
 window.toggleAutoAssignSetting = async function (nextEnabled) {
+  return; // Auto-Assign disabled
   try {
     const res = await fetch('api.php?action=auto_assign_settings', {
       method: 'POST',
@@ -50115,6 +50117,7 @@ window.toggleAutoAssignSetting = async function (nextEnabled) {
 };
 
 window.runBackgroundAutoAssign = async function () {
+  return; // Auto-Assign disabled
   try {
     // Server (MySQL with GET_LOCK + atomic UNASSIGNED guard) is the single source of truth
     const res = await fetch('api.php?action=auto_assign_least_loaded', {
@@ -50213,6 +50216,7 @@ window.renderAutoAssignModalContent = function () {
 };
 
 window.autoAssignLeastLoaded = async function (btnEl) {
+  return; // Auto-Assign disabled
   const origHtml = btnEl ? btnEl.innerHTML : '';
   if (btnEl) {
     btnEl.disabled = true;
@@ -50279,8 +50283,8 @@ window.autoAssignLeastLoaded = async function (btnEl) {
   }
 };
 
-// Automatically check & assign unassigned messages every 15 seconds to the lowest-load staff
-if (!window._autoAssignTimerStarted) {
+// Automatically check & assign unassigned messages every 15 seconds (DISABLED)
+if (false && !window._autoAssignTimerStarted) {
   window._autoAssignTimerStarted = true;
   setInterval(() => {
     if (typeof CURRENT_USER !== 'undefined' && CURRENT_USER && (CURRENT_USER.role === 'admin' || CURRENT_USER.role === 'Super Admin')) {
