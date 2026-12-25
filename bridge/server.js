@@ -1414,7 +1414,7 @@ setInterval(() => {
 }, 30 * 1000);
 
 // Initialize a specific WhatsApp Account session
-async function initAccountSession(accountId, label = 'WhatsApp Account') {
+async function initAccountSession(accountId, label = 'WhatsApp Account', options = {}) {
     if (isShuttingDown) return accounts.get(accountId);
     clearReconnectTimer(accountId);
     const lock = accountLocks.get(accountId) || { isConnecting: false, attempts: 0 };
@@ -1425,18 +1425,23 @@ async function initAccountSession(accountId, label = 'WhatsApp Account') {
     lock.isConnecting = true;
     accountLocks.set(accountId, lock);
 
-    // Distributed account-level lock: prevent simultaneous old + new bridge processes from connecting to the same account
-    const distLock = await acquireAccountLock(accountId, 90);
-    if (!distLock.acquired) {
-        console.warn(`[Distributed Lock - ${accountId}] Held by another live bridge (${distLock.holder || 'unknown'}). Waiting 12s before retry...`);
-        lock.isConnecting = false;
-        accountLocks.set(accountId, lock);
-        const retryTimer = setTimeout(() => {
-            reconnectTimers.delete(accountId);
-            initAccountSession(accountId, label);
-        }, 12000);
-        reconnectTimers.set(accountId, retryTimer);
-        return accounts.get(accountId);
+    // Distributed account-level lock: only block when another LIVE bridge holds the lock in MySQL (never block QR generation or when API/secret is unavailable)
+    if (!options.forceQr) {
+        const distLock = await acquireAccountLock(accountId, 90);
+        if (!distLock.acquired && !distLock.dbUnavailable) {
+            console.warn(`[Distributed Lock - ${accountId}] Held by another live bridge (${distLock.holder || 'unknown'}). Waiting 12s before retry...`);
+            lock.isConnecting = false;
+            accountLocks.set(accountId, lock);
+            const retryTimer = setTimeout(() => {
+                reconnectTimers.delete(accountId);
+                initAccountSession(accountId, label, options);
+            }, 12000);
+            reconnectTimers.set(accountId, retryTimer);
+            return accounts.get(accountId);
+        }
+        if (!distLock.acquired && distLock.dbUnavailable) {
+            console.warn(`[Distributed Lock - ${accountId}] Lock check skipped (${distLock.holder || 'API unreachable'}); continuing initialization.`);
+        }
     }
 
     const sessionDir = path.join(SESSIONS_BASE_DIR, accountId);
@@ -4057,7 +4062,7 @@ function triggerAccountRefreshQr(accountId, forceReset = true) {
         }
     }
 
-    initAccountSession(targetId, label);
+    initAccountSession(targetId, label, { forceQr: true });
     return { alreadyConnected: false, message: `Refreshing connection for ${targetId}` };
 }
 
