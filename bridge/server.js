@@ -833,10 +833,81 @@ function broadcastAccountsUpdate() {
 
 
 
+const IS_REMOTE_ENV = Boolean(process.env.REMOTE_BRIDGE || process.env.RENDER || process.env.HOSTINGER || __dirname.includes('hostingersite'));
 function resolveCrmBaseUrl() {
-    return normalizeEnvUrl(process.env.CRM_URL || process.env.PHP_API_BASE || process.env.APP_URL, 'http://localhost:8000');
+    const fallback = IS_REMOTE_ENV ? '' : 'http://localhost:8000';
+    return normalizeEnvUrl(process.env.CRM_URL || process.env.PHP_API_BASE || process.env.APP_URL, fallback);
 }
 const CRM_BASE_URL = resolveCrmBaseUrl();
+
+let BRIDGE_CONFIG_STATUS = { valid: true, error: null, code: null, checkedAt: null };
+
+function logBridgeEvent(level, event, details = {}) {
+    const safeDetails = {};
+    for (const [k, v] of Object.entries(details || {})) {
+        if (/secret|token|key|password|creds|auth/i.test(k)) {
+            safeDetails[k] = '[REDACTED]';
+        } else {
+            safeDetails[k] = v;
+        }
+    }
+    const entry = {
+        timestamp: new Date().toISOString(),
+        level: level || 'INFO',
+        event,
+        instance_id: typeof BRIDGE_INSTANCE_ID !== 'undefined' ? BRIDGE_INSTANCE_ID : 'boot',
+        ...safeDetails
+    };
+    const line = `[${entry.timestamp}] [${entry.level}] [${entry.event}] ${JSON.stringify(entry)}`;
+    if (level === 'ERROR') console.error(line);
+    else if (level === 'WARN') console.warn(line);
+    else console.log(line);
+}
+
+async function validateBridgeEnvironment() {
+    const hasPhpBase = Boolean(CRM_BASE_URL);
+    const hasSecret = Boolean(BRIDGE_RECEIPT_SECRET);
+    if (IS_REMOTE_ENV && (!hasPhpBase || !hasSecret)) {
+        const missing = [];
+        if (!hasPhpBase) missing.push('PHP_API_BASE');
+        if (!hasSecret) missing.push('BRIDGE_RECEIPT_SECRET');
+        BRIDGE_CONFIG_STATUS = {
+            valid: false,
+            code: 'CONFIGURATION_ERROR',
+            error: `Missing required production environment variable(s): ${missing.join(', ')}`,
+            checkedAt: new Date().toISOString()
+        };
+        logBridgeEvent('ERROR', 'ENV_VALIDATION_FAILED', { code: 'CONFIGURATION_ERROR', missing });
+        return BRIDGE_CONFIG_STATUS;
+    }
+
+    if (hasPhpBase) {
+        try {
+            const res = await callCrmApi('verify_bridge_auth', null);
+            if (!res) {
+                BRIDGE_CONFIG_STATUS = { valid: false, code: 'SESSION_STORAGE_UNAVAILABLE', error: 'PHP CRM API unreachable during startup check', checkedAt: new Date().toISOString() };
+                logBridgeEvent('WARN', 'PHP_API_UNREACHABLE', { code: 'SESSION_STORAGE_UNAVAILABLE' });
+                return BRIDGE_CONFIG_STATUS;
+            }
+            if (res.httpStatus === 401 || res.code === 'UNAUTHORIZED') {
+                BRIDGE_CONFIG_STATUS = { valid: false, code: 'CONFIGURATION_ERROR', error: 'BRIDGE_RECEIPT_SECRET mismatch between Node.js and PHP', checkedAt: new Date().toISOString() };
+                logBridgeEvent('ERROR', 'BRIDGE_SECRET_MISMATCH', { code: 'CONFIGURATION_ERROR' });
+                return BRIDGE_CONFIG_STATUS;
+            }
+            if (res.status === 'success' && res.db_ok === false) {
+                BRIDGE_CONFIG_STATUS = { valid: false, code: 'SESSION_STORAGE_UNAVAILABLE', error: 'MySQL database unavailable on PHP backend', checkedAt: new Date().toISOString() };
+                logBridgeEvent('WARN', 'DB_UNAVAILABLE', { code: 'SESSION_STORAGE_UNAVAILABLE' });
+                return BRIDGE_CONFIG_STATUS;
+            }
+        } catch (e) {
+            BRIDGE_CONFIG_STATUS = { valid: false, code: 'SESSION_STORAGE_UNAVAILABLE', error: e.message, checkedAt: new Date().toISOString() };
+            return BRIDGE_CONFIG_STATUS;
+        }
+    }
+    BRIDGE_CONFIG_STATUS = { valid: true, code: 'OK', error: null, checkedAt: new Date().toISOString() };
+    logBridgeEvent('INFO', 'ENV_VALIDATION_OK', { result: 'authenticated' });
+    return BRIDGE_CONFIG_STATUS;
+}
 
 // Dynamic Public Base URL Resolver (.env single source of truth)
 function getPublicBaseUrl() {
@@ -1386,11 +1457,23 @@ function scheduleDebouncedSessionBackup(accountId, sessionDir, delayMs = 1500) {
 
 async function renewAccountLock(accountId, ttlSeconds = 90) {
     try {
-        await callCrmApi('renew_account_lock', {
+        const res = await callCrmApi('renew_account_lock', {
             account_slot: accountId,
             owner_id: BRIDGE_INSTANCE_ID,
             ttl_seconds: ttlSeconds
         });
+        if (res && res.status === 'success' && res.renewed === false) {
+            const accObj = accounts.get(accountId);
+            if (accObj && accObj.status === 'CONNECTED') {
+                logBridgeEvent('WARN', 'DISTRIBUTED_LOCK_LOST', { account_id: accountId, error_code: 'CONNECTION_CONFLICT' });
+                accObj.status = 'CONNECTION_CONFLICT';
+                if (accObj.sock) {
+                    try { accObj.sock.ev.removeAllListeners(); accObj.sock.end(undefined); } catch (e) {}
+                    accObj.sock = null;
+                }
+                broadcastAccountsUpdate();
+            }
+        }
     } catch (e) {}
 }
 
@@ -1429,7 +1512,12 @@ async function initAccountSession(accountId, label = 'WhatsApp Account', options
     if (!options.forceQr) {
         const distLock = await acquireAccountLock(accountId, 90);
         if (!distLock.acquired && !distLock.dbUnavailable) {
-            console.warn(`[Distributed Lock - ${accountId}] Held by another live bridge (${distLock.holder || 'unknown'}). Waiting 12s before retry...`);
+            logBridgeEvent('WARN', 'LOCK_HELD_BY_OTHER', { account_id: accountId, holder: distLock.holder || 'unknown', error_code: 'CONNECTION_CONFLICT' });
+            const existingAccObj = accounts.get(accountId);
+            if (existingAccObj) {
+                existingAccObj.status = 'CONNECTION_CONFLICT';
+                broadcastAccountsUpdate();
+            }
             lock.isConnecting = false;
             accountLocks.set(accountId, lock);
             const retryTimer = setTimeout(() => {
@@ -1575,19 +1663,28 @@ async function initAccountSession(accountId, label = 'WhatsApp Account', options
                 if (isLoggedOut) {
                     clearReconnectTimer(accountId);
                     accountLocks.set(accountId, { isConnecting: false, attempts: 0 });
-                    console.log(`[QR Bridge - ${accountId}] Session unlinked / logged out on mobile phone. Cleaning session credentials...`);
-
-                    accountObj.status = 'LOGGED_OUT';
-                    accountObj.qrImage = null;
-                    accountObj.connectedNumber = null;
-                    accountObj.connectedName = null;
-                    accountObj.isStarting = false;
+                    logBridgeEvent('WARN', 'WA_LOGGED_OUT_401', { account_id: accountId, error_code: statusCode || 401 });
 
                     try {
                         sock.ev.removeAllListeners();
                         sock.end();
                     } catch (e) {}
                     accountObj.sock = null;
+
+                    const clearedDb = await clearSessionFromDb(accountId, `baileys_${statusCode || 401}_logged_out`);
+                    if (!clearedDb) {
+                        // Lock was held by a newer instance; do NOT wipe credentials or demote DB
+                        accountObj.status = 'CONNECTION_CONFLICT';
+                        accountObj.isStarting = false;
+                        broadcastAccountsUpdate();
+                        return;
+                    }
+
+                    accountObj.status = 'LOGGED_OUT';
+                    accountObj.qrImage = null;
+                    accountObj.connectedNumber = null;
+                    accountObj.connectedName = null;
+                    accountObj.isStarting = false;
 
                     try {
                         if (fs.existsSync(sessionDir)) {
@@ -1602,9 +1699,6 @@ async function initAccountSession(accountId, label = 'WhatsApp Account', options
                     } catch (e) {
                         console.warn(`[Session Clean Error for ${accountId}]:`, e.message);
                     }
-
-                    // Purge session from MySQL database permanently on explicit mobile logout
-                    clearSessionFromDb(accountId);
 
                     syncLocalConfigFile(accountId, 'DISCONNECTED', null, null, label);
                     broadcastAccountsUpdate();
@@ -1621,7 +1715,7 @@ async function initAccountSession(accountId, label = 'WhatsApp Account', options
                         label: label
                     }).catch(() => {});
 
-                    return; // Crucial: ZERO auto-reconnection on logged out!
+                    return; // Crucial: ZERO auto-reconnection on genuine mobile logout
                 }
 
                 // If credentials don't exist on disk, try restoring from MySQL first; otherwise allow transient QR handshake retries
@@ -1648,9 +1742,10 @@ async function initAccountSession(accountId, label = 'WhatsApp Account', options
                         dbLock.isConnecting = false;
                         accountLocks.set(accountId, dbLock);
                         const backoffMs = Math.min(30000, 5000 * Math.pow(1.5, Math.min(dbLock.attempts, 5)));
-                        accountObj.status = 'RECONNECTING';
+                        accountObj.status = restored.errorCode || 'SESSION_STORAGE_UNAVAILABLE';
                         accountObj.isStarting = false;
-                        console.warn(`[QR Bridge - ${accountId}] DB unavailable during session restore; retrying in ${Math.round(backoffMs / 1000)}s without generating QR.`);
+                        broadcastAccountsUpdate();
+                        logBridgeEvent('WARN', 'SESSION_RESTORE_RETRY_SCHEDULED', { account_id: accountId, error_code: accountObj.status, retry_in_sec: Math.round(backoffMs / 1000) });
                         clearReconnectTimer(accountId);
                         const timer = setTimeout(() => {
                             reconnectTimers.delete(accountId);
@@ -1694,7 +1789,7 @@ async function initAccountSession(accountId, label = 'WhatsApp Account', options
                 currentLock.isConnecting = false;
                 accountLocks.set(accountId, currentLock);
 
-                accountObj.status = 'RECONNECTING';
+                accountObj.status = isReplaced ? 'CONNECTION_CONFLICT' : 'RECONNECTING';
                 accountObj.qrImage = null;
                 accountObj.isStarting = false;
                 // Preserve accountObj.connectedNumber so CRM doesn't reset to "Device not linked"
@@ -1704,9 +1799,16 @@ async function initAccountSession(accountId, label = 'WhatsApp Account', options
                     ? 'Baileys protocol restart (515)'
                     : (isReplaced ? 'Connection replaced / conflict (440)' : `Temporary network drop (${statusCode || 'network'})`);
 
+                logBridgeEvent(isReplaced ? 'WARN' : 'INFO', 'WA_CONNECTION_CLOSED', {
+                    account_id: accountId,
+                    error_code: statusCode || 'network',
+                    status: accountObj.status,
+                    attempt: currentLock.attempts
+                });
+
                 callCrmApi('sync_account_status', {
                     account_slot: accountId,
-                    status: 'RECONNECTING',
+                    status: accountObj.status,
                     disconnect_reason: reasonStr,
                     reconnect_attempts: currentLock.attempts,
                     label: label
@@ -3384,12 +3486,19 @@ async function sendWhatsAppMessage(target, text, accountId = null, mediaUrl = nu
 async function backupSessionFilesToDb(accountId, fileMap) {
     if (!fileMap || Object.keys(fileMap).length === 0) return;
     try {
-        await callCrmApi('save_auth_session', {
+        const res = await callCrmApi('save_auth_session', {
             account_slot: accountId,
+            owner_id: BRIDGE_INSTANCE_ID,
             files: fileMap
         });
+        if (res && res.httpStatus === 401) {
+            BRIDGE_CONFIG_STATUS = { valid: false, code: 'CONFIGURATION_ERROR', error: '401 on save_auth_session', checkedAt: new Date().toISOString() };
+            logBridgeEvent('ERROR', 'SESSION_BACKUP_UNAUTHORIZED', { account_id: accountId, error_code: 'CONFIGURATION_ERROR' });
+        } else if (res && res.code === 'LOCK_LOST') {
+            logBridgeEvent('WARN', 'SESSION_BACKUP_REJECTED_LOCK_LOST', { account_id: accountId, holder: res.holder || 'unknown' });
+        }
     } catch (e) {
-        console.warn(`[Session Backup Notice for ${accountId}]:`, e.message);
+        logBridgeEvent('WARN', 'SESSION_BACKUP_NOTICE', { account_id: accountId, error: e.message });
     }
 }
 
@@ -3418,12 +3527,31 @@ async function backupAllSessionFiles(accountId, sessionDir) {
 async function restoreSessionFromDb(accountId, targetDir) {
     try {
         const res = await callCrmApi('get_auth_session', { account_slot: accountId });
-        if (!res || res.status !== 'success') {
-            return { ok: false, restored: false, dbUnavailable: true };
+        if (!res) {
+            return { ok: false, restored: false, dbUnavailable: true, errorCode: 'SESSION_STORAGE_UNAVAILABLE' };
+        }
+        if (res.httpStatus === 401 || res.code === 'UNAUTHORIZED') {
+            BRIDGE_CONFIG_STATUS = { valid: false, code: 'CONFIGURATION_ERROR', error: '401 on get_auth_session', checkedAt: new Date().toISOString() };
+            logBridgeEvent('ERROR', 'SESSION_RESTORE_UNAUTHORIZED', { account_id: accountId, error_code: 'CONFIGURATION_ERROR' });
+            return { ok: false, restored: false, dbUnavailable: true, errorCode: 'CONFIGURATION_ERROR' };
+        }
+        if (res.status !== 'success') {
+            return { ok: false, restored: false, dbUnavailable: true, errorCode: res.code || 'SESSION_STORAGE_UNAVAILABLE' };
         }
         if (res.files && typeof res.files === 'object') {
             const fileKeys = Object.keys(res.files);
             if (fileKeys.length > 0 && res.files['creds.json']) {
+                // Validate creds.json before writing to disk so corrupted data never breaks Baileys
+                try {
+                    const parsedCreds = JSON.parse(res.files['creds.json']);
+                    if (!parsedCreds || (!parsedCreds.me?.id && !parsedCreds.registered && !parsedCreds.noiseKey)) {
+                        logBridgeEvent('WARN', 'SESSION_RESTORE_INVALID_CREDS', { account_id: accountId, error_code: 'CORRUPTED_CREDS' });
+                        return { ok: true, restored: false, dbUnavailable: false };
+                    }
+                } catch (parseErr) {
+                    logBridgeEvent('WARN', 'SESSION_RESTORE_CORRUPT_JSON', { account_id: accountId, error_code: 'CORRUPTED_CREDS' });
+                    return { ok: true, restored: false, dbUnavailable: false };
+                }
                 if (!fs.existsSync(targetDir)) {
                     fs.mkdirSync(targetDir, { recursive: true });
                 }
@@ -3431,23 +3559,33 @@ async function restoreSessionFromDb(accountId, targetDir) {
                     const filePath = path.join(targetDir, fileName);
                     fs.writeFileSync(filePath, res.files[fileName], 'utf8');
                 }
-                console.log(`✅ [Session Restore] Restored ${fileKeys.length} encrypted session files for ${accountId} from MySQL database.`);
-                return { ok: true, restored: true, dbUnavailable: false };
+                logBridgeEvent('INFO', 'SESSION_RESTORE_SUCCESS', { account_id: accountId, file_count: fileKeys.length, session_version: res.session_version || 1 });
+                return { ok: true, restored: true, dbUnavailable: false, sessionVersion: res.session_version || 1 };
             }
         }
         return { ok: true, restored: false, dbUnavailable: false };
     } catch (e) {
-        console.warn(`[Session Restore Notice for ${accountId}]:`, e.message);
-        return { ok: false, restored: false, dbUnavailable: true };
+        logBridgeEvent('WARN', 'SESSION_RESTORE_ERROR', { account_id: accountId, error: e.message });
+        return { ok: false, restored: false, dbUnavailable: true, errorCode: 'SESSION_STORAGE_UNAVAILABLE' };
     }
 }
 
-async function clearSessionFromDb(accountId) {
+async function clearSessionFromDb(accountId, reason = 'explicit') {
     try {
-        await callCrmApi('clear_auth_session', { account_slot: accountId });
-        console.log(`🗑️ [Session DB Purge] Cleared persistent database session for ${accountId}`);
+        const res = await callCrmApi('clear_auth_session', {
+            account_slot: accountId,
+            owner_id: BRIDGE_INSTANCE_ID,
+            reason
+        });
+        if (res && res.code === 'LOCK_LOST') {
+            logBridgeEvent('WARN', 'SESSION_CLEAR_BLOCKED_LOCK_LOST', { account_id: accountId, reason });
+            return false;
+        }
+        logBridgeEvent('INFO', 'SESSION_DB_CLEARED', { account_id: accountId, reason });
+        return true;
     } catch (e) {
-        console.warn(`[Session Clear Notice for ${accountId}]:`, e.message);
+        logBridgeEvent('WARN', 'SESSION_CLEAR_NOTICE', { account_id: accountId, error: e.message });
+        return false;
     }
 }
 
@@ -3480,6 +3618,9 @@ async function syncAutoReplyFromCrm() {
 
 async function initializeAllSessions(retryAttempt = 0) {
     if (isShuttingDown) return;
+    if (retryAttempt === 0) {
+        await validateBridgeEnvironment();
+    }
     syncAutoReplyFromCrm();
     try {
         // Discover all configured account slots (supports 10+ WhatsApp accounts)

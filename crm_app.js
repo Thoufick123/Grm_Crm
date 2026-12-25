@@ -2242,7 +2242,8 @@ function updateSocketConnectionStatusUI(status) {
 
   const accounts = (typeof getAvailableWhatsAppAccounts === 'function') ? getAvailableWhatsAppAccounts() : [];
   const connectedCount = accounts.filter(a => a.status === 'CONNECTED').length;
-  const isAnyReconnecting = accounts.some(a => a.status === 'RECONNECTING');
+  const isAnyReconnecting = accounts.some(a => ['RECONNECTING', 'RESTORING_SESSION', 'CONNECTION_CONFLICT', 'SESSION_STORAGE_UNAVAILABLE'].includes(a.status));
+const isAnyConfigError = accounts.some(a => a.status === 'CONFIGURATION_ERROR');
 
   const bUrl = (typeof getBridgeBaseUrl === 'function') ? getBridgeBaseUrl() : '';
   const isLocal = bUrl.includes('localhost') || bUrl.includes('127.0.0.1');
@@ -3661,8 +3662,8 @@ function applyUpdatedAccountsDelta(accounts, shouldBroadcast = true, isExplicitL
         existing.status = 'DISCONNECTED';
         existing.qr_image = null;
         existing.connected_number = 'Awaiting Link';
-      } else if (acc.status === 'RECONNECTING') {
-        existing.status = 'RECONNECTING';
+      } else if (['RECONNECTING', 'RESTORING_SESSION', 'CONNECTION_CONFLICT', 'SESSION_STORAGE_UNAVAILABLE', 'CONFIGURATION_ERROR'].includes(acc.status)) {
+        existing.status = acc.status;
         existing.qr_image = null;
         if (hasIncomingRealPhone) existing.connected_number = incomingRawPhone;
       } else if (acc.status === 'CONNECTED') {
@@ -3701,8 +3702,8 @@ function applyUpdatedAccountsDelta(accounts, shouldBroadcast = true, isExplicitL
       CRM_STATE.whatsappAccount.status = (primary?.status || 'DISCONNECTED').toUpperCase();
       CRM_STATE.whatsappAccount.phoneNumber = 'Awaiting Link';
       CRM_STATE.whatsappAccount.connected_number = 'Awaiting Link';
-    } else if (primary && primary.status === 'RECONNECTING') {
-      CRM_STATE.whatsappAccount.status = 'RECONNECTING';
+    } else if (primary && ['RECONNECTING', 'RESTORING_SESSION', 'CONNECTION_CONFLICT', 'SESSION_STORAGE_UNAVAILABLE', 'CONFIGURATION_ERROR'].includes(primary.status)) {
+      CRM_STATE.whatsappAccount.status = primary.status;
       if (primaryPhone && primaryPhone !== 'Awaiting Link') {
         CRM_STATE.whatsappAccount.phoneNumber = primaryPhone;
         CRM_STATE.whatsappAccount.connected_number = primaryPhone;
@@ -9465,9 +9466,9 @@ function renderChatHeader() {
       ` : ''}
 
       <!-- Slide Hide / Show Toggle Button for Customer Profile Panel -->
-      <button id="btn-toggle-right-panel" type="button" onclick="toggleRightPanel(null, true)" class="px-2 sm:px-2.5 py-1.5 rounded-lg border ${IS_RIGHT_PANEL_OPEN ? 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100' : 'border-slate-300 bg-slate-100 text-slate-700 hover:bg-slate-200'} font-bold text-xs flex items-center gap-1 shadow-sm transition shrink-0 cursor-pointer" title="${IS_RIGHT_PANEL_OPEN ? t('customer.hide_profile', 'Hide Profile') : t('customer.profile', 'Profile')}">
+      <button id="btn-toggle-right-panel" type="button" onclick="toggleRightPanel(null, true)" class="px-2 sm:px-2.5 py-1.5 rounded-lg border ${IS_RIGHT_PANEL_OPEN ? 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100' : 'border-slate-300 bg-slate-100 text-slate-700 hover:bg-slate-200'} font-bold text-xs flex items-center gap-1 shadow-sm transition shrink-0 cursor-pointer touch-manipulation" title="${IS_RIGHT_PANEL_OPEN ? t('customer.hide_profile', 'Hide Profile') : t('customer.profile', 'Profile')}">
         <span class="material-symbols-outlined text-[16px]">${IS_RIGHT_PANEL_OPEN ? 'dock_to_right' : 'dock_to_left'}</span>
-        <span class="hidden sm:inline">${IS_RIGHT_PANEL_OPEN ? t('customer.hide_profile', 'Hide Profile') : t('customer.profile', 'Profile')}</span>
+        <span>${IS_RIGHT_PANEL_OPEN ? t('customer.hide_profile', 'Hide') : t('customer.profile', 'Profile')}</span>
       </button>
     </div>
   `;
@@ -35801,7 +35802,8 @@ function updateQRBridgeUI(res) {
 
   const accounts = (typeof getAvailableWhatsAppAccounts === 'function') ? getAvailableWhatsAppAccounts() : [];
   const connectedCount = accounts.filter(a => a.status === 'CONNECTED').length;
-  const isAnyReconnecting = accounts.some(a => a.status === 'RECONNECTING');
+  const isAnyReconnecting = accounts.some(a => ['RECONNECTING', 'RESTORING_SESSION', 'CONNECTION_CONFLICT', 'SESSION_STORAGE_UNAVAILABLE'].includes(a.status));
+const isAnyConfigError = accounts.some(a => a.status === 'CONFIGURATION_ERROR');
 
   const isSocketAlive = Boolean(typeof SOCKET_IO !== 'undefined' && SOCKET_IO && SOCKET_IO.connected);
 
