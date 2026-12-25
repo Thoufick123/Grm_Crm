@@ -3939,7 +3939,14 @@ function initSSEStream() {
                   String(currentUser.username || '').toLowerCase() === String(staffId).toLowerCase()
                 )) {
                   if (typeof syncCustomerMessagesFromDB === 'function') {
-                    try { syncCustomerMessagesFromDB(targetCustId); } catch (eSync) {}
+                    try {
+                      Promise.resolve(syncCustomerMessagesFromDB(targetCustId)).then(() => {
+                        window._FORCE_CONV_LIST_RENDER = true;
+                        if (typeof renderInboxConversationList === 'function') renderInboxConversationList();
+                        if (typeof ACTIVE_VIEW !== 'undefined' && ACTIVE_VIEW === 'inbox' && typeof renderInbox === 'function') renderInbox();
+                        if (typeof updateBadgeCounters === 'function') updateBadgeCounters();
+                      }).catch(() => {});
+                    } catch (eSync) {}
                   }
                 }
               }
@@ -21667,13 +21674,6 @@ function handleCreateOrder(event) {
   };
 
   CRM_STATE.orders.unshift(newOrder);
-
-  // Sync newly booked order to MySQL backend
-  fetch('api.php?action=save_order', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(newOrder)
-  }).catch(() => { });
 
   // Update customer spend & total orders
   if (customer) {
@@ -42319,7 +42319,16 @@ function openEditOrderModal(orderId) {
     if (!staffList.some(s => s.id === 'admin')) {
       staffList.push({ id: 'admin', name: 'Super Admin', role: 'Admin Manager' });
     }
-    const currentStaffId = ord.staffId || ord.staff_id || 'admin';
+    const rawStaffRef = String(ord.staffId || ord.staff_id || (typeof CURRENT_USER !== 'undefined' && CURRENT_USER?.id ? CURRENT_USER.id : 'admin')).trim();
+    const matchedStaff = staffList.find(s =>
+      String(s.id || '').toLowerCase() === rawStaffRef.toLowerCase() ||
+      String(s.username || '').toLowerCase() === rawStaffRef.toLowerCase() ||
+      String(s.name || '').toLowerCase() === rawStaffRef.toLowerCase()
+    );
+    const currentStaffId = matchedStaff ? matchedStaff.id : rawStaffRef;
+    if (!matchedStaff && rawStaffRef) {
+      staffList.unshift({ id: rawStaffRef, name: ord.staffName || ord.staff_name || rawStaffRef, role: 'Assigned Staff' });
+    }
     staffSelect.innerHTML = staffList.map(s => `
       <option value="${s.id}" ${s.id === currentStaffId ? 'selected' : ''}>
         ${s.name} (${s.role || s.specialization || 'Sales Specialist'})
@@ -43001,6 +43010,8 @@ function saveEditedOrder() {
       codBalanceDue: CURRENT_EDIT_ORDER.codBalanceDue,
       balanceAmount: CURRENT_EDIT_ORDER.balanceAmount,
       paymentNote: CURRENT_EDIT_ORDER.paymentNote,
+      is_edit: true,
+      isEdit: true,
       isEditUpdate: true
     })
   }).catch(() => { });

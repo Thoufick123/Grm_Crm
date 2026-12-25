@@ -1466,25 +1466,60 @@ if ($action === 'get_state' || $action === 'get_all') {
         $accountFilter = isset($_GET['account_id']) ? trim($_GET['account_id']) : 'all';
         $hasAccountFilter = ($accountFilter !== '' && strtolower($accountFilter) !== 'all');
 
-        try {
-            if ($hasAccountFilter) {
-                $cStmt = $pdo->prepare("SELECT * FROM `customers` WHERE `account_id` = ? ORDER BY COALESCE(`last_message_at`, `created_at`) DESC, `id` DESC LIMIT ?");
-                $cStmt->bindValue(1, $accountFilter, PDO::PARAM_STR);
-                $cStmt->bindValue(2, $queryLimit, PDO::PARAM_INT);
+        $staffMatchUsername = trim((string)($rbacScope['username'] ?? ''));
+        $staffWhereClause = '';
+        $staffWhereParams = [];
+        if (!$isRbacAdmin) {
+            if ($staffMatchUsername !== '' && strtolower($staffMatchUsername) !== strtolower($currentUserId)) {
+                $staffWhereClause = "(LOWER(TRIM(`assigned_to`)) = LOWER(?) OR LOWER(TRIM(`assigned_to`)) = LOWER(?))";
+                $staffWhereParams = [$currentUserId, $staffMatchUsername];
             } else {
-                $cStmt = $pdo->prepare("SELECT * FROM `customers` ORDER BY COALESCE(`last_message_at`, `created_at`) DESC, `id` DESC LIMIT ?");
-                $cStmt->bindValue(1, $queryLimit, PDO::PARAM_INT);
+                $staffWhereClause = "LOWER(TRIM(`assigned_to`)) = LOWER(?)";
+                $staffWhereParams = [$currentUserId];
             }
+        }
+
+        try {
+            $sqlConditions = [];
+            $sqlParams = [];
+            if ($hasAccountFilter) {
+                $sqlConditions[] = "`account_id` = ?";
+                $sqlParams[] = $accountFilter;
+            }
+            if ($staffWhereClause !== '') {
+                $sqlConditions[] = $staffWhereClause;
+                foreach ($staffWhereParams as $sp) {
+                    $sqlParams[] = $sp;
+                }
+            }
+            $whereSql = !empty($sqlConditions) ? (" WHERE " . implode(" AND ", $sqlConditions)) : "";
+            $cStmt = $pdo->prepare("SELECT * FROM `customers`{$whereSql} ORDER BY COALESCE(`last_message_at`, `created_at`) DESC, `id` DESC LIMIT ?");
+            $pIdx = 1;
+            foreach ($sqlParams as $sp) {
+                $cStmt->bindValue($pIdx++, $sp, PDO::PARAM_STR);
+            }
+            $cStmt->bindValue($pIdx, $queryLimit, PDO::PARAM_INT);
             $cStmt->execute();
         } catch (Exception $eOrder) {
+            $sqlConditions = [];
+            $sqlParams = [];
             if ($hasAccountFilter) {
-                $cStmt = $pdo->prepare("SELECT * FROM `customers` WHERE `account_id` = ? ORDER BY `created_at` DESC LIMIT ?");
-                $cStmt->bindValue(1, $accountFilter, PDO::PARAM_STR);
-                $cStmt->bindValue(2, $queryLimit, PDO::PARAM_INT);
-            } else {
-                $cStmt = $pdo->prepare("SELECT * FROM `customers` ORDER BY `created_at` DESC LIMIT ?");
-                $cStmt->bindValue(1, $queryLimit, PDO::PARAM_INT);
+                $sqlConditions[] = "`account_id` = ?";
+                $sqlParams[] = $accountFilter;
             }
+            if ($staffWhereClause !== '') {
+                $sqlConditions[] = $staffWhereClause;
+                foreach ($staffWhereParams as $sp) {
+                    $sqlParams[] = $sp;
+                }
+            }
+            $whereSql = !empty($sqlConditions) ? (" WHERE " . implode(" AND ", $sqlConditions)) : "";
+            $cStmt = $pdo->prepare("SELECT * FROM `customers`{$whereSql} ORDER BY `created_at` DESC LIMIT ?");
+            $pIdx = 1;
+            foreach ($sqlParams as $sp) {
+                $cStmt->bindValue($pIdx++, $sp, PDO::PARAM_STR);
+            }
+            $cStmt->bindValue($pIdx, $queryLimit, PDO::PARAM_INT);
             $cStmt->execute();
         }
         $rawCustomers = $cStmt->fetchAll();
@@ -1619,12 +1654,25 @@ if ($action === 'get_state' || $action === 'get_all') {
             $qStmt = $pdo->prepare("SELECT * FROM `queries` WHERE `account_id` = ? ORDER BY `created_at` DESC");
             $qStmt->bindValue(1, $accountFilter, PDO::PARAM_STR);
         } elseif ($hasAccountFilter && !$isRbacAdmin) {
-            $qStmt = $pdo->prepare("SELECT * FROM `queries` WHERE `account_id` = ? AND `assigned_to` = ? ORDER BY `created_at` DESC");
-            $qStmt->bindValue(1, $accountFilter, PDO::PARAM_STR);
-            $qStmt->bindValue(2, $currentUserId, PDO::PARAM_STR);
+            if ($staffMatchUsername !== '' && strtolower($staffMatchUsername) !== strtolower($currentUserId)) {
+                $qStmt = $pdo->prepare("SELECT * FROM `queries` WHERE `account_id` = ? AND (LOWER(TRIM(`assigned_to`)) = LOWER(?) OR LOWER(TRIM(`assigned_to`)) = LOWER(?)) ORDER BY `created_at` DESC");
+                $qStmt->bindValue(1, $accountFilter, PDO::PARAM_STR);
+                $qStmt->bindValue(2, $currentUserId, PDO::PARAM_STR);
+                $qStmt->bindValue(3, $staffMatchUsername, PDO::PARAM_STR);
+            } else {
+                $qStmt = $pdo->prepare("SELECT * FROM `queries` WHERE `account_id` = ? AND LOWER(TRIM(`assigned_to`)) = LOWER(?) ORDER BY `created_at` DESC");
+                $qStmt->bindValue(1, $accountFilter, PDO::PARAM_STR);
+                $qStmt->bindValue(2, $currentUserId, PDO::PARAM_STR);
+            }
         } elseif (!$isRbacAdmin) {
-            $qStmt = $pdo->prepare("SELECT * FROM `queries` WHERE `assigned_to` = ? ORDER BY `created_at` DESC");
-            $qStmt->bindValue(1, $currentUserId, PDO::PARAM_STR);
+            if ($staffMatchUsername !== '' && strtolower($staffMatchUsername) !== strtolower($currentUserId)) {
+                $qStmt = $pdo->prepare("SELECT * FROM `queries` WHERE (LOWER(TRIM(`assigned_to`)) = LOWER(?) OR LOWER(TRIM(`assigned_to`)) = LOWER(?)) ORDER BY `created_at` DESC");
+                $qStmt->bindValue(1, $currentUserId, PDO::PARAM_STR);
+                $qStmt->bindValue(2, $staffMatchUsername, PDO::PARAM_STR);
+            } else {
+                $qStmt = $pdo->prepare("SELECT * FROM `queries` WHERE LOWER(TRIM(`assigned_to`)) = LOWER(?) ORDER BY `created_at` DESC");
+                $qStmt->bindValue(1, $currentUserId, PDO::PARAM_STR);
+            }
         } else {
             $qStmt = $pdo->prepare("SELECT * FROM `queries` ORDER BY `created_at` DESC");
         }
@@ -8032,7 +8080,7 @@ if ($action === 'save_order' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         $orderId = trim((string)($order['id'] ?? ''));
         $queryId = $order['queryId'] ?? ($order['query_id'] ?? null);
         $customerId = $order['customerId'] ?? ($order['customer_id'] ?? '');
-        $isExplicitEdit = !empty($order['is_edit']) || !empty($order['isEdit']);
+        $isExplicitEdit = !empty($order['is_edit']) || !empty($order['isEdit']) || !empty($order['isEditUpdate']);
 
         // Guarantee unique sequential WO##### Order ID from MySQL MAX ID (prevents duplicate WO00001 across staff/browsers)
         $needsNewId = ($orderId === '' || !preg_match('/^WO\d+$/i', $orderId));
@@ -8811,7 +8859,19 @@ if ($action === 'assign_query' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     $input = file_get_contents('php://input');
     $q = json_decode($input, true);
     $queryId = $q['id'] ?? ($q['query_id'] ?? null);
-    $assignedTo = $q['assigned_to'] ?? ($q['staff_id'] ?? 'UNASSIGNED');
+    $assignedTo = trim((string)($q['assigned_to'] ?? ($q['staff_id'] ?? 'UNASSIGNED')));
+    if ($assignedTo === '') {
+        $assignedTo = 'UNASSIGNED';
+    } elseif (strtoupper($assignedTo) !== 'UNASSIGNED' && $pdo) {
+        try {
+            $uNormStmt = $pdo->prepare("SELECT `id` FROM `users` WHERE `id` = ? OR LOWER(`username`) = LOWER(?) OR LOWER(`name`) = LOWER(?) LIMIT 1");
+            $uNormStmt->execute([$assignedTo, $assignedTo, $assignedTo]);
+            $canonicalStaffId = $uNormStmt->fetchColumn();
+            if ($canonicalStaffId) {
+                $assignedTo = $canonicalStaffId;
+            }
+        } catch (Exception $eNormStaff) {}
+    }
     $status = $q['status'] ?? ($assignedTo === 'UNASSIGNED' ? 'NEW' : 'ASSIGNED');
     $notes = trim($q['notes'] ?? '');
     $user = $q['user'] ?? 'Admin';
@@ -9834,8 +9894,8 @@ if ($action === 'execute_bulk_assign' && $_SERVER['REQUEST_METHOD'] === 'POST') 
                 ];
             }
             $mergedQueue = array_slice(array_merge($newQueueItems, $existingAsgns), 0, 100);
-            @file_put_contents($assignsQueueFile, json_encode($mergedQueue, JSON_UNESCAPED_UNICODE));
-            @file_put_contents(__DIR__ . '/live_account_updates.json', json_encode(['last_update' => time()]));
+            atomicWriteJson($assignsQueueFile, $mergedQueue);
+            atomicWriteJson(__DIR__ . '/live_account_updates.json', ['last_update' => time()]);
         } catch (Exception $eQueue) {}
 
         echo json_encode([
