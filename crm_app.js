@@ -4543,6 +4543,21 @@ function applyAuthoritativeDatabaseState(data) {
           existing.lastMessage = cust.lastMessage;
           existing.lastMessageAt = cust.lastMessageAt;
         }
+        if (!existing.altPhone && (cust.altPhone || cust.alt_phone)) {
+          existing.altPhone = cust.altPhone || cust.alt_phone;
+          existing.alt_phone = existing.altPhone;
+        }
+        if (!existing.gender && cust.gender) existing.gender = cust.gender;
+        if (!existing.email && cust.email) existing.email = cust.email;
+        if (!existing.age && cust.age) existing.age = cust.age;
+        if ((!existing.address || existing.address === 'Online WhatsApp Customer') && cust.address && cust.address !== 'Online WhatsApp Customer') {
+          existing.address = cust.address;
+        }
+        if (!existing.altAddress && (cust.altAddress || cust.alt_address)) {
+          existing.altAddress = cust.altAddress || cust.alt_address;
+          existing.alt_address = existing.altAddress;
+        }
+        if (!existing.notes && cust.notes) existing.notes = cust.notes;
         existing.unreadCount = Math.max(existing.unreadCount || 0, cust.unreadCount || 0);
         return;
       }
@@ -8755,12 +8770,17 @@ function mobileOpenCustomerProfile() {
   const rightPanel = document.getElementById('chat-right-panel');
   const centerPanel = document.getElementById('chat-center-panel');
   if (rightPanel) {
+    rightPanel.style.display = '';
     rightPanel.classList.remove('hidden');
     rightPanel.classList.add('flex');
     rightPanel.style.position = 'fixed';
     rightPanel.style.inset = '0';
+    rightPanel.style.bottom = '0';
+    rightPanel.style.height = '100dvh';
+    rightPanel.style.maxHeight = '100dvh';
     rightPanel.style.zIndex = '65';
     rightPanel.style.width = '100%';
+    rightPanel.style.minWidth = '100%';
     rightPanel.style.maxWidth = '100vw';
     rightPanel.style.backgroundColor = '#ffffff';
     rightPanel.style.overflowY = 'auto';
@@ -8777,12 +8797,17 @@ function mobileCloseCustomerProfile() {
   const rightPanel = document.getElementById('chat-right-panel');
   const centerPanel = document.getElementById('chat-center-panel');
   if (rightPanel) {
+    rightPanel.style.display = 'none';
     rightPanel.classList.add('hidden');
     rightPanel.classList.remove('flex');
     rightPanel.style.position = '';
     rightPanel.style.inset = '';
+    rightPanel.style.bottom = '';
+    rightPanel.style.height = '';
+    rightPanel.style.maxHeight = '';
     rightPanel.style.zIndex = '';
     rightPanel.style.width = '';
+    rightPanel.style.minWidth = '';
     rightPanel.style.maxWidth = '';
     rightPanel.style.backgroundColor = '';
   }
@@ -8994,23 +9019,30 @@ function toggleRightPanel(forceState = null, isUserAction = false) {
   const resizerIcon = document.getElementById('resizer-right-icon');
 
   if (panel) {
+    const isMobileViewport = (typeof window !== 'undefined' && window.innerWidth < 768);
     if (IS_RIGHT_PANEL_OPEN) {
-      panel.style.display = '';
-      panel.classList.remove('hidden');
-      panel.classList.add('flex');
-      if (typeof window !== 'undefined' && window.innerWidth < 768) {
-        panel.style.width = '100%';
-        panel.style.minWidth = '100%';
+      if (typeof renderCustomer360Panel === 'function' && ACTIVE_CUSTOMER_ID) {
+        renderCustomer360Panel();
+      }
+      if (isMobileViewport) {
+        mobileOpenCustomerProfile();
       } else {
+        panel.style.display = '';
+        panel.classList.remove('hidden');
+        panel.classList.add('flex');
         const savedWidth = localStorage.getItem('GRM_INBOX_RIGHT_WIDTH') || '320';
         panel.style.width = Math.min(340, parseInt(savedWidth)) + 'px';
         panel.style.minWidth = Math.min(340, parseInt(savedWidth)) + 'px';
       }
       if (resizer) resizer.style.display = '';
     } else {
-      panel.style.display = 'none';
-      panel.classList.add('hidden');
-      panel.classList.remove('flex');
+      if (isMobileViewport) {
+        mobileCloseCustomerProfile();
+      } else {
+        panel.style.display = 'none';
+        panel.classList.add('hidden');
+        panel.classList.remove('flex');
+      }
       if (resizer) resizer.style.display = 'none';
     }
   }
@@ -11353,8 +11385,24 @@ function reactivateCustomerFromDND(customerId) {
       return;
     }
   }
-  const customer = CRM_STATE.customers.find(c => c.id === customerId);
-  if (!customer) return;
+  let customer = CRM_STATE.customers.find(c => c && String(c.id) === String(customerId));
+  if (!customer) {
+    const qMatch = (CRM_STATE.queries || []).find(q => q && (String(q.customerId) === String(customerId) || String(q.customer_id) === String(customerId)));
+    customer = {
+      id: customerId,
+      name: qMatch ? (qMatch.customerName || qMatch.customer_name || 'Customer') : 'Customer',
+      phone: qMatch ? (qMatch.customerPhone || qMatch.customer_phone || '') : '',
+      whatsapp: qMatch ? (qMatch.customerPhone || qMatch.customer_phone || '') : '',
+      altPhone: '',
+      alt_phone: '',
+      gender: '',
+      address: '',
+      altAddress: '',
+      alt_address: '',
+      notes: ''
+    };
+    CRM_STATE.customers.unshift(customer);
+  }
 
   customer.isDND = false;
   if (Array.isArray(customer.tags)) {
@@ -12445,8 +12493,24 @@ function handleQuickCustomerSave(event, customerId) {
     return;
   }
 
-  const customer = CRM_STATE.customers.find(c => c.id === customerId);
-  if (!customer) return;
+  let customer = CRM_STATE.customers.find(c => c && String(c.id) === String(customerId));
+  if (!customer) {
+    const qMatch = (CRM_STATE.queries || []).find(q => q && (String(q.customerId) === String(customerId) || String(q.customer_id) === String(customerId)));
+    customer = {
+      id: customerId,
+      name: qMatch ? (qMatch.customerName || qMatch.customer_name || 'Customer') : 'Customer',
+      phone: qMatch ? (qMatch.customerPhone || qMatch.customer_phone || '') : '',
+      whatsapp: qMatch ? (qMatch.customerPhone || qMatch.customer_phone || '') : '',
+      altPhone: '',
+      alt_phone: '',
+      gender: '',
+      address: '',
+      altAddress: '',
+      alt_address: '',
+      notes: ''
+    };
+    CRM_STATE.customers.unshift(customer);
+  }
 
   const nameInput = document.getElementById('cust-edit-name');
   const phoneInput = document.getElementById('cust-edit-phone');
@@ -12541,7 +12605,18 @@ function handleQuickCustomerSave(event, customerId) {
       altAddress: customer.alt_address,
       notes: customer.notes
     })
-  }).catch(() => { });
+  })
+    .then(r => r.json().catch(() => null).then(d => ({ ok: r.ok, data: d })))
+    .then(res => {
+      if (!res.ok || !res.data || res.data.status !== 'success') {
+        const errMsg = res.data?.message || 'Failed to save customer details to database.';
+        console.error('[save_customer error]:', errMsg);
+        alert(errMsg);
+      }
+    })
+    .catch(err => {
+      console.error('[save_customer network error]:', err);
+    });
 
   logAudit('CUSTOMER_UPDATED', 'CUSTOMER_360', `Updated profile details and notes for customer ${customer.name} (${customer.id})`);
 
@@ -12562,8 +12637,24 @@ function openCustomerQuickNotesModal(customerId) {
     if (typeof CRMNotification !== 'undefined') 
     return;
   }
-  const customer = CRM_STATE.customers.find(c => c.id === customerId);
-  if (!customer) return;
+  let customer = CRM_STATE.customers.find(c => c && String(c.id) === String(customerId));
+  if (!customer) {
+    const qMatch = (CRM_STATE.queries || []).find(q => q && (String(q.customerId) === String(customerId) || String(q.customer_id) === String(customerId)));
+    customer = {
+      id: customerId,
+      name: qMatch ? (qMatch.customerName || qMatch.customer_name || 'Customer') : 'Customer',
+      phone: qMatch ? (qMatch.customerPhone || qMatch.customer_phone || '') : '',
+      whatsapp: qMatch ? (qMatch.customerPhone || qMatch.customer_phone || '') : '',
+      altPhone: '',
+      alt_phone: '',
+      gender: '',
+      address: '',
+      altAddress: '',
+      alt_address: '',
+      notes: ''
+    };
+    CRM_STATE.customers.unshift(customer);
+  }
 
   const currentNotes = customer.notes || '';
   const updatedNotes = prompt(`📝 Update Customer Mindset, Behavioral Records & Notes for "${customer.name}":`, currentNotes);
@@ -12597,8 +12688,24 @@ function appendCustomerMindsetTag(customerId, tagText) {
     if (typeof CRMNotification !== 'undefined') 
     return;
   }
-  const customer = CRM_STATE.customers.find(c => c.id === customerId);
-  if (!customer) return;
+  let customer = CRM_STATE.customers.find(c => c && String(c.id) === String(customerId));
+  if (!customer) {
+    const qMatch = (CRM_STATE.queries || []).find(q => q && (String(q.customerId) === String(customerId) || String(q.customer_id) === String(customerId)));
+    customer = {
+      id: customerId,
+      name: qMatch ? (qMatch.customerName || qMatch.customer_name || 'Customer') : 'Customer',
+      phone: qMatch ? (qMatch.customerPhone || qMatch.customer_phone || '') : '',
+      whatsapp: qMatch ? (qMatch.customerPhone || qMatch.customer_phone || '') : '',
+      altPhone: '',
+      alt_phone: '',
+      gender: '',
+      address: '',
+      altAddress: '',
+      alt_address: '',
+      notes: ''
+    };
+    CRM_STATE.customers.unshift(customer);
+  }
 
   const existing = customer.notes ? customer.notes.trim() : '';
   if (existing.includes(tagText)) {
@@ -13683,9 +13790,15 @@ function renderCustomer360Panel() {
     panel.classList.add('hidden');
     return;
   }
-  panel.style.bottom = '76px';
-  panel.style.height = 'calc(100% - 76px)';
-  panel.style.maxHeight = 'calc(100% - 76px)';
+  if (typeof window !== 'undefined' && window.innerWidth < 768) {
+    panel.style.bottom = '0';
+    panel.style.height = '100dvh';
+    panel.style.maxHeight = '100dvh';
+  } else {
+    panel.style.bottom = '76px';
+    panel.style.height = 'calc(100% - 76px)';
+    panel.style.maxHeight = 'calc(100% - 76px)';
+  }
   panel.style.overflowY = 'auto';
   const assignedStaffId = query?.assignedTo || query?.assigned_to || customer?.assignedTo || customer?.assigned_to || 'UNASSIGNED';
   const staff = (assignedStaffId && assignedStaffId !== 'UNASSIGNED')
@@ -13942,10 +14055,10 @@ function renderCustomer360Panel() {
         <div>
           <label class="block font-bold text-slate-700 text-[10px] mb-1 uppercase tracking-wide">${t('customer.gender', 'Gender:')}</label>
           <select id="cust-edit-gender" ${isEditing ? '' : 'disabled'} class="w-full ${isEditing ? 'bg-slate-50 border-slate-300 text-slate-900 focus:bg-white focus:ring-1 focus:ring-brand-wa' : 'bg-slate-100/90 border-slate-200 text-slate-700 cursor-not-allowed select-none font-semibold'} border rounded-xl p-2 text-xs">
-            <option value="" ${!customer.gender ? 'selected' : ''}>${t('customer.select', '-- Select --')}</option>
-            <option value="Female" ${customer.gender === 'Female' ? 'selected' : ''}>${t('customer.female', 'Female')}</option>
-            <option value="Male" ${customer.gender === 'Male' ? 'selected' : ''}>${t('customer.male', 'Male')}</option>
-            <option value="Other" ${customer.gender === 'Other' ? 'selected' : ''}>${t('customer.other', 'Other')}</option>
+            <option value="" ${!valGender ? 'selected' : ''}>${t('customer.select', '-- Select --')}</option>
+            <option value="Female" ${String(valGender).toLowerCase() === 'female' ? 'selected' : ''}>${t('customer.female', 'Female')}</option>
+            <option value="Male" ${String(valGender).toLowerCase() === 'male' ? 'selected' : ''}>${t('customer.male', 'Male')}</option>
+            <option value="Other" ${String(valGender).toLowerCase() === 'other' ? 'selected' : ''}>${t('customer.other', 'Other')}</option>
           </select>
         </div>
 

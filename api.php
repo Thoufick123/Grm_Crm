@@ -1639,6 +1639,11 @@ if ($action === 'get_state' || $action === 'get_all') {
                     $ex['lastMessage'] = $c['lastMessage'];
                     $ex['lastMessageAt'] = $c['lastMessageAt'];
                 }
+                foreach (['alt_phone', 'gender', 'email', 'age', 'address', 'alt_address', 'notes'] as $mergeField) {
+                    if (empty($ex[$mergeField]) && !empty($c[$mergeField])) {
+                        $ex[$mergeField] = $c[$mergeField];
+                    }
+                }
                 $ex['unreadCount'] = max((int)$ex['unreadCount'], (int)$c['unreadCount']);
                 continue;
             }
@@ -3670,6 +3675,27 @@ if ($action === 'save_customer' && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
             }
 
+            // Sync profile fields across any duplicate customer rows sharing the same 10-digit phone
+            if (strlen($rawPhone) === 10) {
+                $stmtSyncPhone = $pdo->prepare("
+                    UPDATE `customers` 
+                    SET `name` = ?, `alt_phone` = ?, `email` = ?, `gender` = ?, `age` = ?, `address` = ?, `alt_address` = ?, `notes` = COALESCE(?, `notes`), `updated_at` = NOW()
+                    WHERE `id` != ? AND RIGHT(REPLACE(REPLACE(REPLACE(`phone`, ' ', ''), '+', ''), '-', ''), 10) = ?
+                ");
+                $stmtSyncPhone->execute([
+                    $data['name'] ?? '',
+                    $altPhoneToSave,
+                    $data['email'] ?? null,
+                    $data['gender'] ?? null,
+                    $data['age'] ?? null,
+                    $data['address'] ?? '',
+                    $data['alt_address'] ?? ($data['altAddress'] ?? ''),
+                    $data['notes'] ?? null,
+                    $data['id'],
+                    $rawPhone
+                ]);
+            }
+
             // Phase 3: Synchronize customer name and phone into queries table
             if (!empty($data['name'])) {
                 $pdo->prepare("
@@ -3683,7 +3709,11 @@ if ($action === 'save_customer' && $_SERVER['REQUEST_METHOD'] === 'POST') {
                     $rawPhone
                 ]);
             }
-        } catch (Exception $e) {}
+        } catch (Exception $e) {
+            http_response_code(500);
+            echo json_encode(["status" => "error", "message" => "Failed to save customer details: " . $e->getMessage()]);
+            exit;
+        }
     }
 
     // Atomic write to customer updates queue for instantaneous multi-user SSE broadcast (<50ms)
