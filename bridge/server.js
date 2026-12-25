@@ -1102,7 +1102,8 @@ async function syncAccountStatusToCrm() {
 setTimeout(syncAccountStatusToCrm, 3000);
 setInterval(syncAccountStatusToCrm, 5 * 60 * 1000);
 
-// Active Live Connection Keeper: Periodically ensure Hostinger reflects all active WhatsApp sessions (gentle 60s interval to prevent firewall rate-limiting)
+// Active Live Connection Keeper + Auto-Reconnect Watchdog:
+// Ensures devices NEVER stay disconnected unless Admin/Staff explicitly clicked Disconnect in CRM or unlinked on phone
 setInterval(async () => {
     for (const [accId, accObj] of accounts.entries()) {
         if (accObj.status === 'CONNECTED' && accObj.connectedNumber) {
@@ -1117,6 +1118,11 @@ setInterval(async () => {
             if (process.env.DEBUG) console.log(`[Status Keeper] ${accId} (${accObj.connectedNumber}) -> synced:`, res?.message || res?.status);
             const sDir = path.join(SESSIONS_BASE_DIR, accId);
             backupAllSessionFiles(accId, sDir);
+        } else if (!accObj.intentionalLogout && accObj.status !== 'LOGGED_OUT' && accObj.status !== 'SCAN_QR' && !accObj.isStarting && !reconnectTimers.has(accId)) {
+            if (hasRegisteredSession(accId)) {
+                console.log(`[Session Watchdog] ${accId} is ${accObj.status} with saved credentials; auto-reconnecting...`);
+                initAccountSession(accId, accObj.label || 'WhatsApp Account');
+            }
         }
     }
 }, 60 * 1000);
@@ -1136,13 +1142,27 @@ setInterval(async () => {
     } catch (e) {}
 }, 5000);
 
-// Keep-Alive Self Ping: Prevents Hostinger Passenger / CloudLinux Node.js process from sleeping / idle spin-down
+// Track public origin from incoming requests or env for Hostinger Passenger external keep-alive
+let PUBLIC_BRIDGE_ORIGIN = (process.env.BRIDGE_URL || process.env.PUBLIC_BRIDGE_URL || '').replace(/\/+$/, '');
+app.use((req, res, next) => {
+    if (!PUBLIC_BRIDGE_ORIGIN && req.headers && req.headers.host && !req.headers.host.startsWith('127.0.0.1') && !req.headers.host.startsWith('localhost')) {
+        const proto = (req.headers['x-forwarded-proto'] || req.protocol || 'https').split(',')[0].trim();
+        PUBLIC_BRIDGE_ORIGIN = `${proto}://${req.headers.host}`;
+    }
+    next();
+});
+
+// Keep-Alive Ping: Pings public Hostinger URL (when known) + loopback every 90s to prevent Passenger/CloudLinux 5-minute idle spin-down
 setInterval(() => {
     try {
         const port = process.env.PORT || 3000;
         http.get(`http://127.0.0.1:${port}/api/health`, () => {}).on('error', () => {});
+        if (PUBLIC_BRIDGE_ORIGIN && /^https?:\/\//i.test(PUBLIC_BRIDGE_ORIGIN)) {
+            const mod = PUBLIC_BRIDGE_ORIGIN.startsWith('https://') ? require('https') : http;
+            mod.get(`${PUBLIC_BRIDGE_ORIGIN}/api/health`, () => {}).on('error', () => {});
+        }
     } catch (e) {}
-}, 2 * 60 * 1000);
+}, 90 * 1000);
 
 console.log(`🚀 [Hostinger Mode]: WhatsApp Bridge connected to CRM at ${CRM_BASE_URL}`);
 
@@ -1516,9 +1536,24 @@ async function initAccountSession(accountId, label = 'WhatsApp Account') {
                     return; // Crucial: ZERO auto-reconnection on logged out!
                 }
 
-                // If credentials don't exist on disk, allow up to 2 quick retries for transient handshake drops (428/515/408)
+                // If credentials don't exist on disk, try restoring from MySQL first; otherwise allow transient QR handshake retries
                 const credsFile = path.join(sessionDir, 'creds.json');
                 if (!fs.existsSync(credsFile)) {
+                    const restored = await restoreSessionFromDb(accountId, sessionDir);
+                    if (restored && fs.existsSync(credsFile)) {
+                        console.log(`[QR Bridge - ${accountId}] Restored session from MySQL on close; scheduling reconnect...`);
+                        accountLocks.set(accountId, { isConnecting: false, attempts: 0 });
+                        accountObj.status = 'RECONNECTING';
+                        accountObj.isStarting = false;
+                        broadcastAccountsUpdate();
+                        clearReconnectTimer(accountId);
+                        const timer = setTimeout(() => {
+                            reconnectTimers.delete(accountId);
+                            initAccountSession(accountId, label);
+                        }, 3000);
+                        reconnectTimers.set(accountId, timer);
+                        return;
+                    }
                     const qrLock = accountLocks.get(accountId) || { isConnecting: false, attempts: 0 };
                     const isTransient = (statusCode === 428 || statusCode === 515 || statusCode === 408 || !statusCode);
                     if (isTransient && (qrLock.attempts || 0) < 2) {

@@ -2404,6 +2404,18 @@ function initSocketIO() {
     });
     SOCKET_IO_BRIDGE_URL = bridgeUrl;
 
+    // External HTTP keep-alive every 2m so Hostinger Passenger doesn't spin down idle Node bridge
+    if (!window._bridgeHttpKeepAliveTimer) {
+      window._bridgeHttpKeepAliveTimer = setInterval(() => {
+        try {
+          const bUrl = getBridgeBaseUrl();
+          if (bUrl && /^https?:\/\//i.test(bUrl)) {
+            fetch(`${bUrl}/api/health`, { cache: 'no-store' }).catch(() => {});
+          }
+        } catch (e) {}
+      }, 2 * 60 * 1000);
+    }
+
     // Shared monotonic outbound status applier (Socket.IO, SSE, state sync, reconciliation)
     if (typeof window.applyWhatsAppMessageStatus !== 'function') {
       window.WA_MSG_STATUS_RANK = { SENDING: 0, PENDING: 0, SENT: 1, DELIVERED: 2, READ: 3, PLAYED: 4 };
