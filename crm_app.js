@@ -39417,15 +39417,9 @@ function updateBadgeCounters() {
   if (!CRM_STATE) return;
   const { totalUniqueChats, unreadUniqueCustomers, newLeadsCount, followupCount, unassignedCount } = window.computeAlignedInboxCounts();
 
-  const countAssignedElRef = document.getElementById('count-assigned');
   const countAll = document.getElementById('count-all');
   if (countAll) {
-    if (countAssignedElRef && !document.getElementById('filter-assigned')?.classList.contains('hidden')) {
-      const aNum = parseInt(countAssignedElRef.innerText, 10) || 0;
-      countAll.innerText = aNum + unassignedCount;
-    } else {
-      countAll.innerText = totalUniqueChats;
-    }
+    countAll.innerText = window._LAST_INBOX_ALIGNED_COUNTS ? window._LAST_INBOX_ALIGNED_COUNTS.total : totalUniqueChats;
   }
 
   // Leave #count-new-leads and #count-followup to renderInboxQueue() (single source of truth)
