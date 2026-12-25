@@ -36,6 +36,8 @@ auth_session/
 *.session-journal
 creds.json
 bridge/creds.json
+whatsapp_account_config.json
+whatsapp_account_config.json.bak
 
 # -------------------------------------------------------------------------
 # 4. Logs, Runtime Diagnostics & Process Tracking

@@ -1027,17 +1027,20 @@ async function callCrmApi(action, postData) {
         try {
             const isGet = !postData || Object.keys(postData).length === 0;
             const headers = { 'Content-Type': 'application/json' };
-            if ((action === 'update_message_status' || action === 'update_outbound_whatsapp_id') && BRIDGE_RECEIPT_SECRET) {
+            if (BRIDGE_RECEIPT_SECRET) {
                 headers['X-Bridge-Secret'] = BRIDGE_RECEIPT_SECRET;
             }
             const resp = await fetch(`${base}/api.php?action=${action}`, {
                 method: isGet ? 'GET' : 'POST',
                 headers,
                 body: isGet ? undefined : JSON.stringify(postData),
-                signal: AbortSignal.timeout(3000)
+                signal: AbortSignal.timeout(4000)
             });
-            if (resp.status === 401 && (action === 'update_message_status' || action === 'update_outbound_whatsapp_id')) {
-                return { status: 'error', code: 'UNAUTHORIZED', httpStatus: 401 };
+            if (resp.status === 401) {
+                if (action === 'update_message_status' || action === 'update_outbound_whatsapp_id') {
+                    return { status: 'error', code: 'UNAUTHORIZED', httpStatus: 401 };
+                }
+                continue;
             }
             if (resp.ok) {
                 const data = await resp.json().catch(() => null);
@@ -1345,8 +1348,58 @@ function resolveDestinationJid(phoneOrJid) {
     return `${clean}@s.whatsapp.net`;
 }
 
+const BRIDGE_INSTANCE_ID = `${require('os').hostname()}_${process.pid}_${require('crypto').randomBytes(4).toString('hex')}`;
+let isShuttingDown = false;
+
+async function acquireAccountLock(accountId, ttlSeconds = 90) {
+    try {
+        const res = await callCrmApi('acquire_account_lock', {
+            account_slot: accountId,
+            owner_id: BRIDGE_INSTANCE_ID,
+            ttl_seconds: ttlSeconds
+        });
+        if (!res) return { acquired: true, dbUnavailable: true }; // Single-node fallback if CRM API is temporarily unreachable
+        if (res.status === 'success') {
+            return { acquired: Boolean(res.acquired), holder: res.holder || null, dbUnavailable: false };
+        }
+        return { acquired: false, dbUnavailable: true };
+    } catch (e) {
+        return { acquired: true, dbUnavailable: true };
+    }
+}
+
+async function renewAccountLock(accountId, ttlSeconds = 90) {
+    try {
+        await callCrmApi('renew_account_lock', {
+            account_slot: accountId,
+            owner_id: BRIDGE_INSTANCE_ID,
+            ttl_seconds: ttlSeconds
+        });
+    } catch (e) {}
+}
+
+async function releaseAccountLock(accountId) {
+    try {
+        await callCrmApi('release_account_lock', {
+            account_slot: accountId,
+            owner_id: BRIDGE_INSTANCE_ID
+        });
+    } catch (e) {}
+}
+
+// Renew distributed account locks every 30s for all active/connecting accounts
+setInterval(() => {
+    if (isShuttingDown) return;
+    for (const [accId, accObj] of accounts.entries()) {
+        if (accObj && (accObj.status === 'CONNECTED' || accObj.status === 'CONNECTING' || accObj.status === 'RECONNECTING')) {
+            renewAccountLock(accId, 90);
+        }
+    }
+}, 30 * 1000);
+
 // Initialize a specific WhatsApp Account session
 async function initAccountSession(accountId, label = 'WhatsApp Account') {
+    if (isShuttingDown) return accounts.get(accountId);
     clearReconnectTimer(accountId);
     const lock = accountLocks.get(accountId) || { isConnecting: false, attempts: 0 };
     if (lock.isConnecting) {
@@ -1355,6 +1408,20 @@ async function initAccountSession(accountId, label = 'WhatsApp Account') {
     }
     lock.isConnecting = true;
     accountLocks.set(accountId, lock);
+
+    // Distributed account-level lock: prevent simultaneous old + new bridge processes from connecting to the same account
+    const distLock = await acquireAccountLock(accountId, 90);
+    if (!distLock.acquired) {
+        console.warn(`[Distributed Lock - ${accountId}] Held by another live bridge (${distLock.holder || 'unknown'}). Waiting 12s before retry...`);
+        lock.isConnecting = false;
+        accountLocks.set(accountId, lock);
+        const retryTimer = setTimeout(() => {
+            reconnectTimers.delete(accountId);
+            initAccountSession(accountId, label);
+        }, 12000);
+        reconnectTimers.set(accountId, retryTimer);
+        return accounts.get(accountId);
+    }
 
     const sessionDir = path.join(SESSIONS_BASE_DIR, accountId);
     if (!fs.existsSync(sessionDir)) {
@@ -1540,7 +1607,7 @@ async function initAccountSession(accountId, label = 'WhatsApp Account') {
                 const credsFile = path.join(sessionDir, 'creds.json');
                 if (!fs.existsSync(credsFile)) {
                     const restored = await restoreSessionFromDb(accountId, sessionDir);
-                    if (restored && fs.existsSync(credsFile)) {
+                    if (restored && restored.restored && fs.existsSync(credsFile)) {
                         console.log(`[QR Bridge - ${accountId}] Restored session from MySQL on close; scheduling reconnect...`);
                         accountLocks.set(accountId, { isConnecting: false, attempts: 0 });
                         accountObj.status = 'RECONNECTING';
@@ -1551,6 +1618,23 @@ async function initAccountSession(accountId, label = 'WhatsApp Account') {
                             reconnectTimers.delete(accountId);
                             initAccountSession(accountId, label);
                         }, 3000);
+                        reconnectTimers.set(accountId, timer);
+                        return;
+                    }
+                    if (restored && restored.dbUnavailable) {
+                        const dbLock = accountLocks.get(accountId) || { isConnecting: false, attempts: 0 };
+                        dbLock.attempts = (dbLock.attempts || 0) + 1;
+                        dbLock.isConnecting = false;
+                        accountLocks.set(accountId, dbLock);
+                        const backoffMs = Math.min(30000, 5000 * Math.pow(1.5, Math.min(dbLock.attempts, 5)));
+                        accountObj.status = 'RECONNECTING';
+                        accountObj.isStarting = false;
+                        console.warn(`[QR Bridge - ${accountId}] DB unavailable during session restore; retrying in ${Math.round(backoffMs / 1000)}s without generating QR.`);
+                        clearReconnectTimer(accountId);
+                        const timer = setTimeout(() => {
+                            reconnectTimers.delete(accountId);
+                            initAccountSession(accountId, label);
+                        }, backoffMs);
                         reconnectTimers.set(accountId, timer);
                         return;
                     }
@@ -3313,7 +3397,10 @@ async function backupAllSessionFiles(accountId, sessionDir) {
 async function restoreSessionFromDb(accountId, targetDir) {
     try {
         const res = await callCrmApi('get_auth_session', { account_slot: accountId });
-        if (res && res.status === 'success' && res.files && typeof res.files === 'object') {
+        if (!res || res.status !== 'success') {
+            return { ok: false, restored: false, dbUnavailable: true };
+        }
+        if (res.files && typeof res.files === 'object') {
             const fileKeys = Object.keys(res.files);
             if (fileKeys.length > 0 && res.files['creds.json']) {
                 if (!fs.existsSync(targetDir)) {
@@ -3323,14 +3410,15 @@ async function restoreSessionFromDb(accountId, targetDir) {
                     const filePath = path.join(targetDir, fileName);
                     fs.writeFileSync(filePath, res.files[fileName], 'utf8');
                 }
-                console.log(`✅ [Session Restore] Restored ${fileKeys.length} session credential files for ${accountId} from MySQL database.`);
-                return true;
+                console.log(`✅ [Session Restore] Restored ${fileKeys.length} encrypted session files for ${accountId} from MySQL database.`);
+                return { ok: true, restored: true, dbUnavailable: false };
             }
         }
+        return { ok: true, restored: false, dbUnavailable: false };
     } catch (e) {
         console.warn(`[Session Restore Notice for ${accountId}]:`, e.message);
+        return { ok: false, restored: false, dbUnavailable: true };
     }
-    return false;
 }
 
 async function clearSessionFromDb(accountId) {
@@ -3369,11 +3457,27 @@ async function syncAutoReplyFromCrm() {
     } catch (e) {}
 }
 
-async function initializeAllSessions() {
+async function initializeAllSessions(retryAttempt = 0) {
+    if (isShuttingDown) return;
     syncAutoReplyFromCrm();
     try {
-        // Pre-seed default accounts into memory if not present
-        for (const def of DEFAULT_ACCOUNT_DEFINITIONS) {
+        // Discover all configured account slots (supports 10+ WhatsApp accounts)
+        let slotsToCheck = [...DEFAULT_ACCOUNT_DEFINITIONS];
+        try {
+            const accRes = await callCrmApi('get_whatsapp_accounts', null);
+            if (accRes && accRes.status === 'success' && Array.isArray(accRes.accounts)) {
+                for (const a of accRes.accounts) {
+                    const slotId = a.account_slot || a.id;
+                    if (slotId && !slotsToCheck.some(s => s.id === slotId)) {
+                        slotsToCheck.push({ id: slotId, label: a.display_name || a.label || slotId });
+                    }
+                }
+            }
+        } catch (eAcc) {}
+
+        let hadRestoreFailure = false;
+        // Pre-seed accounts into memory and restore missing credentials from MySQL
+        for (const def of slotsToCheck) {
             if (!accounts.has(def.id)) {
                 accounts.set(def.id, {
                     id: def.id,
@@ -3389,13 +3493,21 @@ async function initializeAllSessions() {
                 });
             }
 
-            // Restore from MySQL database if disk files are missing
             const sessionDir = path.join(SESSIONS_BASE_DIR, def.id);
             const credsFile = path.join(sessionDir, 'creds.json');
             if (!fs.existsSync(credsFile)) {
                 console.log(`[Bridge Boot] Checking MySQL database for persistent session: ${def.id}...`);
-                await restoreSessionFromDb(def.id, sessionDir);
+                const rRes = await restoreSessionFromDb(def.id, sessionDir);
+                if (!rRes.ok) {
+                    hadRestoreFailure = true;
+                }
             }
+        }
+
+        if (hadRestoreFailure && retryAttempt < 6) {
+            const delayMs = Math.min(30000, 5000 * Math.pow(1.5, retryAttempt));
+            console.warn(`[Bridge Boot] DB/API unavailable during session restore (attempt #${retryAttempt + 1}). Retrying in ${Math.round(delayMs / 1000)}s without generating QR...`);
+            setTimeout(() => initializeAllSessions(retryAttempt + 1), delayMs);
         }
 
         const dirs = fs.readdirSync(SESSIONS_BASE_DIR, { withFileTypes: true })
@@ -4489,3 +4601,58 @@ server.listen(PORT, () => {
     console.log(`=======================================================`);
     initializeAllSessions();
 });
+
+// Graceful Shutdown (SIGTERM / SIGINT): Flush pending auth state, release locks, and close sockets without logging out
+async function handleGracefulShutdown(signal) {
+    if (isShuttingDown) return;
+    isShuttingDown = true;
+    console.log(`\n🛑 [Graceful Shutdown] Received ${signal}. Saving auth sessions and releasing locks...`);
+
+    const forceExitTimer = setTimeout(() => {
+        console.warn('[Graceful Shutdown] Timeout reached, forcing exit.');
+        process.exit(0);
+    }, 8000);
+
+    try {
+        for (const [accId, timer] of reconnectTimers.entries()) {
+            clearTimeout(timer);
+            reconnectTimers.delete(accId);
+        }
+
+        const tasks = [];
+        for (const [accId, accObj] of accounts.entries()) {
+            tasks.push((async () => {
+                const sDir = path.join(SESSIONS_BASE_DIR, accId);
+                if (fs.existsSync(path.join(sDir, 'creds.json'))) {
+                    await backupAllSessionFiles(accId, sDir);
+                }
+                if (accObj && accObj.sock) {
+                    try {
+                        accObj.sock.ev.removeAllListeners();
+                        accObj.sock.end(undefined); // Close socket cleanly without sock.logout()
+                    } catch (e) {}
+                    accObj.sock = null;
+                }
+                await releaseAccountLock(accId);
+            })());
+        }
+        await Promise.allSettled(tasks);
+    } catch (e) {
+        console.warn('[Graceful Shutdown Notice]:', e.message);
+    }
+
+    try {
+        io.close();
+        server.close(() => {
+            clearTimeout(forceExitTimer);
+            console.log('✅ [Graceful Shutdown] Bridge stopped cleanly.');
+            process.exit(0);
+        });
+    } catch (e) {
+        clearTimeout(forceExitTimer);
+        process.exit(0);
+    }
+}
+
+process.on('SIGTERM', () => handleGracefulShutdown('SIGTERM'));
+process.on('SIGINT', () => handleGracefulShutdown('SIGINT'));

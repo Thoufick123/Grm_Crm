@@ -842,18 +842,12 @@ $publicActions = [
     'webhook',
     'receive_message',
     'record_outbound_message',
-    'sync_account_status',
-    'get_bridge_commands',
-    'save_auth_session',
-    'get_auth_session',
-    'clear_auth_session',
-    'disconnect_account',
-    'add_account_slot',
     'mark_customer_read',
     'get_unread_counts',
     'get_customer_messages',
     'get_whatsapp_accounts',
     'get_config',
+    'get_autoreply',
     'approve_bulk_price_request',
     'reject_bulk_price_request',
     'get_bulk_price_requests',
@@ -874,8 +868,22 @@ if (!in_array($action, $publicActions)) {
     // 1. Verify active PHP Session
     $isAuthenticated = !empty($_SESSION['user']) && !empty($_SESSION['user']['id']);
 
-    // 1b. Narrowly scoped server-to-server secret auth ONLY for bridge receipt/identity actions
-    if (!$isAuthenticated && in_array($action, ['update_message_status', 'update_outbound_whatsapp_id'], true)) {
+    // 1b. Server-to-server secret auth for authorized Bridge session, lock, status, and receipt actions
+    $bridgeAuthorizedActions = [
+        'update_message_status',
+        'update_outbound_whatsapp_id',
+        'save_auth_session',
+        'get_auth_session',
+        'clear_auth_session',
+        'acquire_account_lock',
+        'renew_account_lock',
+        'release_account_lock',
+        'sync_account_status',
+        'get_bridge_commands',
+        'disconnect_account',
+        'add_account_slot'
+    ];
+    if (!$isAuthenticated && in_array($action, $bridgeAuthorizedActions, true)) {
         $configuredSecret = (string)(getenv('BRIDGE_RECEIPT_SECRET') ?: (getenv('BRIDGE_INTERNAL_SECRET') ?: ($_ENV['BRIDGE_RECEIPT_SECRET'] ?? ($_ENV['BRIDGE_INTERNAL_SECRET'] ?? ''))));
         if ($configuredSecret === '' && is_readable(__DIR__ . '/.env')) {
             $envLines = @file(__DIR__ . '/.env', FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
@@ -3130,8 +3138,169 @@ if ($action === 'get_bridge_commands') {
 }
 
 // =========================================================================
-// WHATSAPP BAILEYS PERMANENT SESSION PERSISTENCE (Survives Reboots & Git Deploys)
+// WHATSAPP BAILEYS PERMANENT SESSION PERSISTENCE & DISTRIBUTED LOCKING
 // =========================================================================
+function getSessionEncryptionKey(): string {
+    $rawKey = (string)(getenv('SESSION_ENCRYPTION_KEY') ?: (getenv('BRIDGE_RECEIPT_SECRET') ?: (getenv('BRIDGE_INTERNAL_SECRET') ?: ($_ENV['SESSION_ENCRYPTION_KEY'] ?? ($_ENV['BRIDGE_RECEIPT_SECRET'] ?? '')))));
+    if ($rawKey === '' && is_readable(__DIR__ . '/.env')) {
+        $envLines = @file(__DIR__ . '/.env', FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+        if (is_array($envLines)) {
+            foreach ($envLines as $envLine) {
+                $envLine = trim($envLine);
+                if ($envLine === '' || $envLine[0] === '#') continue;
+                if (preg_match('/^(SESSION_ENCRYPTION_KEY|BRIDGE_RECEIPT_SECRET|BRIDGE_INTERNAL_SECRET)\s*=\s*(.*)$/', $envLine, $m)) {
+                    $val = trim($m[2], " \t\n\r\0\x0B\"'");
+                    if ($val !== '') {
+                        $rawKey = $val;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    if ($rawKey === '') {
+        $rawKey = (defined('DB_NAME') ? DB_NAME : 'grm_crm_db') . '|' . (defined('DB_USER') ? DB_USER : 'root') . '|' . (defined('DB_PASS') ? DB_PASS : '');
+    }
+    return hash('sha256', $rawKey, true);
+}
+
+function encryptAuthSessionData(string $plaintext): string {
+    if (!function_exists('openssl_encrypt')) {
+        return $plaintext;
+    }
+    $key = getSessionEncryptionKey();
+    $iv = random_bytes(12);
+    $tag = '';
+    $cipher = openssl_encrypt($plaintext, 'aes-256-gcm', $key, OPENSSL_RAW_DATA, $iv, $tag, '', 16);
+    if ($cipher === false) {
+        return $plaintext;
+    }
+    return 'ENC:v1:' . base64_encode($iv . $tag . $cipher);
+}
+
+function decryptAuthSessionData(string $stored): string {
+    if (!str_starts_with($stored, 'ENC:v1:')) {
+        // Legacy plaintext row: preserve seamlessly without deleting production sessions
+        return $stored;
+    }
+    if (!function_exists('openssl_decrypt')) {
+        return '';
+    }
+    $raw = base64_decode(substr($stored, 7), true);
+    if ($raw === false || strlen($raw) < 28) {
+        return '';
+    }
+    $iv = substr($raw, 0, 12);
+    $tag = substr($raw, 12, 16);
+    $cipher = substr($raw, 28);
+    $plain = openssl_decrypt($cipher, 'aes-256-gcm', getSessionEncryptionKey(), OPENSSL_RAW_DATA, $iv, $tag, '');
+    return ($plain === false) ? '' : $plain;
+}
+
+function ensureAccountLocksTable(PDO $pdo): void {
+    static $done = false;
+    if ($done) return;
+    $done = true;
+    $pdo->exec("CREATE TABLE IF NOT EXISTS `whatsapp_account_locks` (
+        `account_slot` VARCHAR(50) PRIMARY KEY,
+        `owner_id` VARCHAR(120) NOT NULL,
+        `acquired_at` DATETIME NOT NULL,
+        `expires_at` DATETIME NOT NULL,
+        `updated_at` DATETIME NOT NULL,
+        INDEX `idx_wa_lock_expires` (`expires_at`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+}
+
+if ($action === 'acquire_account_lock' && $_SERVER['REQUEST_METHOD'] === 'POST') {
+    if (!$pdo) {
+        http_response_code(503);
+        echo json_encode(["status" => "error", "code" => "DB_UNAVAILABLE", "message" => "Database unavailable"]);
+        exit;
+    }
+    $data = json_decode(file_get_contents('php://input'), true) ?: $_POST;
+    $slotId = trim((string)($data['account_slot'] ?? ($data['account_id'] ?? 'account_1')));
+    $ownerId = trim((string)($data['owner_id'] ?? ''));
+    $ttlSec = max(30, min(300, (int)($data['ttl_seconds'] ?? 90)));
+    if ($slotId === '' || $ownerId === '') {
+        http_response_code(400);
+        echo json_encode(["status" => "error", "message" => "account_slot and owner_id are required"]);
+        exit;
+    }
+    try {
+        ensureAccountLocksTable($pdo);
+        $stmt = $pdo->prepare("
+            INSERT INTO `whatsapp_account_locks` (`account_slot`, `owner_id`, `acquired_at`, `expires_at`, `updated_at`)
+            VALUES (?, ?, NOW(), DATE_ADD(NOW(), INTERVAL ? SECOND), NOW())
+            ON DUPLICATE KEY UPDATE
+                `acquired_at` = IF(`owner_id` = VALUES(`owner_id`) OR `expires_at` < NOW(), NOW(), `acquired_at`),
+                `owner_id` = IF(`owner_id` = VALUES(`owner_id`) OR `expires_at` < NOW(), VALUES(`owner_id`), `owner_id`),
+                `expires_at` = IF(`owner_id` = VALUES(`owner_id`) OR `expires_at` < NOW(), DATE_ADD(NOW(), INTERVAL ? SECOND), `expires_at`),
+                `updated_at` = NOW()
+        ");
+        $stmt->execute([$slotId, $ownerId, $ttlSec, $ttlSec]);
+
+        $chk = $pdo->prepare("SELECT `owner_id`, `expires_at` FROM `whatsapp_account_locks` WHERE `account_slot` = ? LIMIT 1");
+        $chk->execute([$slotId]);
+        $row = $chk->fetch(PDO::FETCH_ASSOC);
+        $acquired = ($row && $row['owner_id'] === $ownerId);
+        echo json_encode([
+            "status" => "success",
+            "acquired" => $acquired,
+            "account_slot" => $slotId,
+            "holder" => $row['owner_id'] ?? null,
+            "expires_at" => $row['expires_at'] ?? null
+        ]);
+        exit;
+    } catch (Exception $e) {
+        http_response_code(500);
+        echo json_encode(["status" => "error", "message" => $e->getMessage()]);
+        exit;
+    }
+}
+
+if ($action === 'renew_account_lock' && $_SERVER['REQUEST_METHOD'] === 'POST') {
+    if (!$pdo) {
+        http_response_code(503);
+        echo json_encode(["status" => "error", "code" => "DB_UNAVAILABLE", "message" => "Database unavailable"]);
+        exit;
+    }
+    $data = json_decode(file_get_contents('php://input'), true) ?: $_POST;
+    $slotId = trim((string)($data['account_slot'] ?? ($data['account_id'] ?? 'account_1')));
+    $ownerId = trim((string)($data['owner_id'] ?? ''));
+    $ttlSec = max(30, min(300, (int)($data['ttl_seconds'] ?? 90)));
+    try {
+        ensureAccountLocksTable($pdo);
+        $stmt = $pdo->prepare("UPDATE `whatsapp_account_locks` SET `expires_at` = DATE_ADD(NOW(), INTERVAL ? SECOND), `updated_at` = NOW() WHERE `account_slot` = ? AND `owner_id` = ?");
+        $stmt->execute([$ttlSec, $slotId, $ownerId]);
+        echo json_encode(["status" => "success", "renewed" => ($stmt->rowCount() > 0)]);
+        exit;
+    } catch (Exception $e) {
+        http_response_code(500);
+        echo json_encode(["status" => "error", "message" => $e->getMessage()]);
+        exit;
+    }
+}
+
+if ($action === 'release_account_lock' && $_SERVER['REQUEST_METHOD'] === 'POST') {
+    if (!$pdo) {
+        echo json_encode(["status" => "success", "released" => false]);
+        exit;
+    }
+    $data = json_decode(file_get_contents('php://input'), true) ?: $_POST;
+    $slotId = trim((string)($data['account_slot'] ?? ($data['account_id'] ?? 'account_1')));
+    $ownerId = trim((string)($data['owner_id'] ?? ''));
+    try {
+        ensureAccountLocksTable($pdo);
+        $stmt = $pdo->prepare("DELETE FROM `whatsapp_account_locks` WHERE `account_slot` = ? AND `owner_id` = ?");
+        $stmt->execute([$slotId, $ownerId]);
+        echo json_encode(["status" => "success", "released" => ($stmt->rowCount() > 0)]);
+        exit;
+    } catch (Exception $e) {
+        echo json_encode(["status" => "error", "message" => $e->getMessage()]);
+        exit;
+    }
+}
+
 if ($action === 'save_auth_session' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     $rawInput = file_get_contents('php://input');
     $data = json_decode($rawInput, true) ?: $_POST;
@@ -3141,7 +3310,13 @@ if ($action === 'save_auth_session' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         $files[$data['file_id']] = $data['data'];
     }
 
-    if ($pdo && !empty($files) && is_array($files)) {
+    if (!$pdo) {
+        http_response_code(503);
+        echo json_encode(["status" => "error", "code" => "DB_UNAVAILABLE", "message" => "Database unavailable"]);
+        exit;
+    }
+
+    if (!empty($files) && is_array($files)) {
         try {
             $stmt = $pdo->prepare("
                 INSERT INTO `whatsapp_auth_sessions` (`account_slot`, `file_id`, `data`, `updated_at`)
@@ -3150,12 +3325,14 @@ if ($action === 'save_auth_session' && $_SERVER['REQUEST_METHOD'] === 'POST') {
             ");
             foreach ($files as $fileId => $content) {
                 if (is_string($fileId) && strlen($fileId) > 0 && is_string($content)) {
-                    $stmt->execute([$slotId, $fileId, $content]);
+                    $encryptedContent = encryptAuthSessionData($content);
+                    $stmt->execute([$slotId, $fileId, $encryptedContent]);
                 }
             }
-            echo json_encode(["status" => "success", "message" => "Saved " . count($files) . " session files for $slotId"]);
+            echo json_encode(["status" => "success", "encrypted" => true, "message" => "Saved " . count($files) . " encrypted session files for $slotId"]);
             exit;
         } catch (Exception $e) {
+            http_response_code(500);
             echo json_encode(["status" => "error", "message" => $e->getMessage()]);
             exit;
         }
@@ -3165,17 +3342,27 @@ if ($action === 'save_auth_session' && $_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 
 if ($action === 'get_auth_session') {
+    if (!$pdo) {
+        http_response_code(503);
+        echo json_encode(["status" => "error", "code" => "DB_UNAVAILABLE", "message" => "Database unavailable"]);
+        exit;
+    }
     $slotId = $_GET['account_slot'] ?? $_GET['account_id'] ?? ($_POST['account_slot'] ?? 'account_1');
     $filesMap = [];
-    if ($pdo) {
-        try {
-            $stmt = $pdo->prepare("SELECT `file_id`, `data` FROM `whatsapp_auth_sessions` WHERE `account_slot` = ?");
-            $stmt->execute([$slotId]);
-            $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
-            foreach ($rows as $r) {
-                $filesMap[$r['file_id']] = $r['data'];
+    try {
+        $stmt = $pdo->prepare("SELECT `file_id`, `data` FROM `whatsapp_auth_sessions` WHERE `account_slot` = ?");
+        $stmt->execute([$slotId]);
+        $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        foreach ($rows as $r) {
+            $decrypted = decryptAuthSessionData((string)$r['data']);
+            if ($decrypted !== '') {
+                $filesMap[$r['file_id']] = $decrypted;
             }
-        } catch (Exception $e) {}
+        }
+    } catch (Exception $e) {
+        http_response_code(500);
+        echo json_encode(["status" => "error", "code" => "DB_ERROR", "message" => $e->getMessage()]);
+        exit;
     }
     echo json_encode([
         "status" => "success",
@@ -3190,11 +3377,18 @@ if ($action === 'clear_auth_session' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     $rawInput = file_get_contents('php://input');
     $data = json_decode($rawInput, true) ?: $_POST;
     $slotId = $data['account_slot'] ?? $data['account_id'] ?? 'account_1';
-    if ($pdo) {
-        try {
-            $stmt = $pdo->prepare("DELETE FROM `whatsapp_auth_sessions` WHERE `account_slot` = ?");
-            $stmt->execute([$slotId]);
-        } catch (Exception $e) {}
+    if (!$pdo) {
+        http_response_code(503);
+        echo json_encode(["status" => "error", "code" => "DB_UNAVAILABLE", "message" => "Database unavailable"]);
+        exit;
+    }
+    try {
+        $stmt = $pdo->prepare("DELETE FROM `whatsapp_auth_sessions` WHERE `account_slot` = ?");
+        $stmt->execute([$slotId]);
+    } catch (Exception $e) {
+        http_response_code(500);
+        echo json_encode(["status" => "error", "message" => $e->getMessage()]);
+        exit;
     }
     echo json_encode(["status" => "success", "message" => "Auth session for $slotId cleared from database"]);
     exit;
