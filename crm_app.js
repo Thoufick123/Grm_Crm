@@ -2395,7 +2395,9 @@ function initSocketIO() {
     updateSocketConnectionStatusUI('connecting');
 
     SOCKET_IO = io(bridgeUrl, {
-      transports: ['websocket', 'polling'],
+      transports: ['polling', 'websocket'],
+      upgrade: true,
+      rememberUpgrade: false,
       reconnection: true,
       reconnectionAttempts: Infinity,
       reconnectionDelay: 1000,

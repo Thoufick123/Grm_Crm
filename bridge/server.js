@@ -106,15 +106,19 @@ app.get('/voice-call.html', (req, res) => {
 });
 
 const server = http.createServer(app);
+// Keep HTTP keep-alive slightly above typical 60s reverse-proxy idle timeout on Hostinger
+server.keepAliveTimeout = 65000;
+server.headersTimeout = 66000;
+
 const io = new Server(server, {
     cors: {
         origin: "*",
         methods: ["GET", "POST"]
     },
-    transports: ['websocket', 'polling'],
+    transports: ['polling', 'websocket'],
     allowEIO3: true,
-    pingTimeout: 60000,
-    pingInterval: 25000
+    pingTimeout: 25000,
+    pingInterval: 10000
 });
 
 // --- Server-Sent Events (SSE) Client Registry & Broadcaster ---
@@ -4799,6 +4803,26 @@ server.listen(PORT, () => {
     console.log(`=======================================================`);
     initializeAllSessions();
 });
+
+// Periodic memory hygiene (every 15m) to keep RSS well below PM2 memory limits
+setInterval(() => {
+    try {
+        if (typeof processedMessageIds !== 'undefined' && processedMessageIds instanceof Set && processedMessageIds.size > 5000) {
+            const excess = processedMessageIds.size - 2000;
+            let removed = 0;
+            for (const k of processedMessageIds) {
+                processedMessageIds.delete(k);
+                if (++removed >= excess) break;
+            }
+        }
+        if (typeof recentSendFailures !== 'undefined' && recentSendFailures instanceof Map && recentSendFailures.size > 500) {
+            recentSendFailures.clear();
+        }
+        if (typeof global.gc === 'function') {
+            global.gc();
+        }
+    } catch (e) {}
+}, 15 * 60 * 1000).unref();
 
 // Graceful Shutdown (SIGTERM / SIGINT): Flush pending auth state, release locks, and close sockets without logging out
 async function handleGracefulShutdown(signal) {

@@ -16,7 +16,9 @@ module.exports = {
       instances: 1,
       autorestart: true,
       watch: false,
-      max_memory_restart: '600M',
+      max_memory_restart: '1G',
+      node_args: '--max-old-space-size=1024',
+      exp_backoff_restart_delay: 500,
       env: {
         NODE_ENV: 'production',
         PORT: 3000
@@ -26,7 +28,7 @@ module.exports = {
       log_date_format: 'YYYY-MM-DD HH:mm:ss Z',
       restart_delay: 4000,
       min_uptime: 5000,
-      kill_timeout: 3000
+      kill_timeout: 10000
     }
   ]
 };
