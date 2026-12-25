@@ -1864,7 +1864,7 @@ async function initAccountSession(accountId, label = 'WhatsApp Account', options
                 console.log(`[QR Bridge - ${accountId}] Scheduling reconnection attempt #${currentLock.attempts} in ${reconnectDelay}ms (${reasonStr})`);
                 const timer = setTimeout(() => {
                     reconnectTimers.delete(accountId);
-                    initAccountSession(accountId, label);
+                    initAccountSession(accountId, label, statusCode === 515 ? { forceQr: true } : {});
                 }, reconnectDelay);
                 reconnectTimers.set(accountId, timer);
             } else if (connection === 'open') {
