@@ -5385,13 +5385,13 @@ if ($action === 'auto_assign_settings') {
     if (!is_array($existing)) $existing = [];
     if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $reqData = json_decode(file_get_contents('php://input'), true) ?: $_POST;
-        $enabled = array_key_exists('enabled', $reqData) ? (bool)$reqData['enabled'] : (array_key_exists('enabled', $existing) ? (bool)$existing['enabled'] : true);
+        $enabled = array_key_exists('enabled', $reqData) ? (bool)$reqData['enabled'] : (array_key_exists('enabled', $existing) ? (bool)$existing['enabled'] : false);
         $lowThreshold = array_key_exists('low_threshold', $reqData) ? max(0, (int)$reqData['low_threshold']) : (isset($existing['low_threshold']) ? max(0, (int)$existing['low_threshold']) : 0);
         @file_put_contents($cfgFile, json_encode(['enabled' => $enabled, 'low_threshold' => $lowThreshold], JSON_PRETTY_PRINT), LOCK_EX);
         echo json_encode(['status' => 'success', 'enabled' => $enabled, 'low_threshold' => $lowThreshold]);
         exit;
     }
-    $enabled = array_key_exists('enabled', $existing) ? (bool)$existing['enabled'] : true;
+    $enabled = array_key_exists('enabled', $existing) ? (bool)$existing['enabled'] : false;
     $lowThreshold = isset($existing['low_threshold']) ? max(0, (int)$existing['low_threshold']) : 0;
     echo json_encode(['status' => 'success', 'enabled' => $enabled, 'low_threshold' => $lowThreshold]);
     exit;
@@ -5411,7 +5411,7 @@ if ($action === 'auto_assign_least_loaded' && $_SERVER['REQUEST_METHOD'] === 'PO
 
         $cfgFile = __DIR__ . '/config/auto_assign_settings.json';
         $cfg = file_exists($cfgFile) ? json_decode(@file_get_contents($cfgFile), true) : null;
-        $autoEnabled = is_array($cfg) && array_key_exists('enabled', $cfg) ? (bool)$cfg['enabled'] : true;
+        $autoEnabled = is_array($cfg) && array_key_exists('enabled', $cfg) ? (bool)$cfg['enabled'] : false;
         $lowThreshold = is_array($cfg) && isset($cfg['low_threshold']) ? max(0, (int)$cfg['low_threshold']) : 0;
 
         if ($isAutoCheck && !$autoEnabled) {

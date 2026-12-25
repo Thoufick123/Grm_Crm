@@ -49908,7 +49908,7 @@ window.deleteSelectedBulkMessages = async function () {
 };
 
 // Dynamic Least-Loaded Auto-Assignment (Automatic background routing + dynamic Low Threshold + live details popup)
-let _AUTO_ASSIGN_STATE = { enabled: true, lowThreshold: 0, unassignedCount: 0, staff: [] };
+let _AUTO_ASSIGN_STATE = { enabled: false, lowThreshold: 0, unassignedCount: 0, staff: [] };
 
 window.closeAutoAssignModal = function () {
   const m = document.getElementById('modal-auto-assign-lowest');
@@ -50072,7 +50072,7 @@ window.autoAssignLeastLoaded = async function (btnEl) {
         body: JSON.stringify({ preview: true })
       })
     ]);
-    const setData = await setRes.json().catch(() => ({ enabled: true, low_threshold: 0 }));
+    const setData = await setRes.json().catch(() => ({ enabled: false, low_threshold: 0 }));
     const prevData = await prevRes.json();
     if (!prevData || prevData.status !== 'success') {
       alert((prevData && prevData.message) ? prevData.message : 'Failed to load staff workload.');
@@ -50080,7 +50080,7 @@ window.autoAssignLeastLoaded = async function (btnEl) {
     }
 
     _AUTO_ASSIGN_STATE = {
-      enabled: setData.enabled !== false,
+      enabled: setData.enabled === true,
       lowThreshold: parseInt(setData.low_threshold, 10) || 0,
       unassignedCount: prevData.unassigned_count || 0,
       staff: prevData.staff || []

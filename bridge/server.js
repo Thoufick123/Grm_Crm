@@ -1420,11 +1420,7 @@ async function initAccountSession(accountId, label = 'WhatsApp Account') {
         sock.ev.on('creds.update', async () => {
             try {
                 await saveCreds();
-                const credsFile = path.join(sessionDir, 'creds.json');
-                if (fs.existsSync(credsFile)) {
-                    const rawCreds = fs.readFileSync(credsFile, 'utf8');
-                    backupSessionFilesToDb(accountId, { 'creds.json': rawCreds });
-                }
+                backupAllSessionFiles(accountId, sessionDir);
             } catch (e) {
                 console.warn(`[Creds Save Notice for ${accountId}]:`, e.message);
             }
@@ -1459,7 +1455,7 @@ async function initAccountSession(accountId, label = 'WhatsApp Account') {
 
             if (connection === 'close') {
                 const statusCode = lastDisconnect?.error?.output?.statusCode;
-                const isLoggedOut = (statusCode === DisconnectReason.loggedOut || statusCode === 401 || statusCode === 403);
+                const isLoggedOut = (statusCode === DisconnectReason.loggedOut || statusCode === 401);
                 const isReplaced = (statusCode === DisconnectReason.connectionReplaced || statusCode === 440);
                 console.log(`[QR Bridge - ${accountId}] Connection closed (status: ${statusCode}). Logged out: ${isLoggedOut}`);
 
