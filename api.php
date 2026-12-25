@@ -3871,9 +3871,22 @@ if ($action === 'save_customer' && $_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if ($pdo) {
         try {
+            // Ensure `updated_at` exists on `customers` (live DBs migrated before it was added may lack it)
+            $hasCUpdatedAt = false;
+            try {
+                $hasCUpdatedAt = (bool)$pdo->query("SHOW COLUMNS FROM `customers` LIKE 'updated_at'")->fetch();
+                if (!$hasCUpdatedAt) {
+                    $pdo->exec("ALTER TABLE `customers` ADD COLUMN `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP");
+                    $hasCUpdatedAt = true;
+                }
+            } catch (Exception $eCol) {
+                $hasCUpdatedAt = false;
+            }
+            $updatedAtSet = $hasCUpdatedAt ? ", `updated_at` = NOW()" : "";
+
             $stmt = $pdo->prepare("
                 UPDATE `customers` 
-                SET `name` = ?, `phone` = ?, `whatsapp` = ?, `alt_phone` = ?, `email` = ?, `gender` = ?, `age` = ?, `address` = ?, `alt_address` = ?, `notes` = COALESCE(?, `notes`), `updated_at` = NOW()
+                SET `name` = ?, `phone` = ?, `whatsapp` = ?, `alt_phone` = ?, `email` = ?, `gender` = ?, `age` = ?, `address` = ?, `alt_address` = ?, `notes` = COALESCE(?, `notes`){$updatedAtSet}
                 WHERE `id` = ?
             ");
             $stmt->execute([
@@ -3894,7 +3907,7 @@ if ($action === 'save_customer' && $_SERVER['REQUEST_METHOD'] === 'POST') {
             if ($stmt->rowCount() === 0 && strlen($rawPhone) === 10) {
                 $stmtPhone = $pdo->prepare("
                     UPDATE `customers` 
-                    SET `name` = ?, `phone` = ?, `whatsapp` = ?, `alt_phone` = ?, `email` = ?, `gender` = ?, `age` = ?, `address` = ?, `alt_address` = ?, `notes` = COALESCE(?, `notes`), `updated_at` = NOW()
+                    SET `name` = ?, `phone` = ?, `whatsapp` = ?, `alt_phone` = ?, `email` = ?, `gender` = ?, `age` = ?, `address` = ?, `alt_address` = ?, `notes` = COALESCE(?, `notes`){$updatedAtSet}
                     WHERE RIGHT(REPLACE(REPLACE(REPLACE(`phone`, ' ', ''), '+', ''), '-', ''), 10) = ?
                 ");
                 $stmtPhone->execute([
@@ -3915,9 +3928,11 @@ if ($action === 'save_customer' && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 if ($stmtPhone->rowCount() === 0) {
                     $cNameVal = !empty($data['name']) ? $data['name'] : 'Customer';
                     $avatarVal = strtoupper(substr($cNameVal, 0, 2));
+                    $insUpdatedCol = $hasCUpdatedAt ? ", `updated_at`" : "";
+                    $insUpdatedVal = $hasCUpdatedAt ? ", NOW()" : "";
                     $insCustStmt = $pdo->prepare("
-                        INSERT INTO `customers` (`id`, `code`, `name`, `phone`, `whatsapp`, `alt_phone`, `email`, `gender`, `age`, `address`, `alt_address`, `notes`, `created_at`, `updated_at`, `avatar`)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW(), ?)
+                        INSERT INTO `customers` (`id`, `code`, `name`, `phone`, `whatsapp`, `alt_phone`, `email`, `gender`, `age`, `address`, `alt_address`, `notes`, `created_at`{$insUpdatedCol}, `avatar`)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(){$insUpdatedVal}, ?)
                         ON DUPLICATE KEY UPDATE 
                             `name` = VALUES(`name`),
                             `phone` = VALUES(`phone`),
@@ -3928,8 +3943,7 @@ if ($action === 'save_customer' && $_SERVER['REQUEST_METHOD'] === 'POST') {
                             `age` = VALUES(`age`),
                             `address` = VALUES(`address`),
                             `alt_address` = VALUES(`alt_address`),
-                            `notes` = VALUES(`notes`),
-                            `updated_at` = NOW()
+                            `notes` = VALUES(`notes`){$updatedAtSet}
                     ");
                     $insCustStmt->execute([
                         $data['id'],
@@ -3953,7 +3967,7 @@ if ($action === 'save_customer' && $_SERVER['REQUEST_METHOD'] === 'POST') {
             if (strlen($rawPhone) === 10) {
                 $stmtSyncPhone = $pdo->prepare("
                     UPDATE `customers` 
-                    SET `name` = ?, `alt_phone` = ?, `email` = ?, `gender` = ?, `age` = ?, `address` = ?, `alt_address` = ?, `notes` = COALESCE(?, `notes`), `updated_at` = NOW()
+                    SET `name` = ?, `alt_phone` = ?, `email` = ?, `gender` = ?, `age` = ?, `address` = ?, `alt_address` = ?, `notes` = COALESCE(?, `notes`){$updatedAtSet}
                     WHERE `id` != ? AND RIGHT(REPLACE(REPLACE(REPLACE(`phone`, ' ', ''), '+', ''), '-', ''), 10) = ?
                 ");
                 $stmtSyncPhone->execute([
