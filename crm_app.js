@@ -24345,10 +24345,11 @@ function renderDashboard() {
   const visibleOrders = (CRM_STATE.orders || []).filter(o => o && (dashCtx.isAdmin || dashCtx.isStaffMatch(o.staffId || o.staff_id)));
   const visibleFollowups = (CRM_STATE.followups || []).filter(f => f && (dashCtx.isAdmin || dashCtx.isStaffMatch(f.assignedTo || f.assigned_to)));
 
+  const alignedCounts = (typeof window.computeAlignedInboxCounts === 'function') ? window.computeAlignedInboxCounts() : null;
   const qEl = document.getElementById('dash-total-queries');
-  if (qEl) qEl.innerText = visibleQueries.length;
+  if (qEl) qEl.innerText = alignedCounts ? alignedCounts.totalUniqueChats : visibleQueries.length;
   const uqEl = document.getElementById('dash-unassigned-queries');
-  if (uqEl) uqEl.innerText = dashCtx.isAdmin ? visibleQueries.filter(q => q.assignedTo === 'UNASSIGNED').length : 0;
+  if (uqEl) uqEl.innerText = dashCtx.isAdmin ? (alignedCounts ? alignedCounts.unassignedCount : visibleQueries.filter(q => q.assignedTo === 'UNASSIGNED').length) : 0;
   const toEl = document.getElementById('dash-total-orders');
   if (toEl) toEl.innerText = visibleOrders.length;
   const tfEl = document.getElementById('dash-total-followups');
@@ -39228,10 +39229,10 @@ function logAudit(action, module, details) {
   }
 }
 
-function updateBadgeCounters() {
-  if (!CRM_STATE) return;
-
-  const availableAccountIds = getAvailableWhatsAppAccounts().map(a => a.id);
+window.computeAlignedInboxCounts = function () {
+  if (!CRM_STATE) {
+    return { totalUniqueChats: 0, unreadUniqueCustomers: 0, newLeadsCount: 0, followupCount: 0, unassignedCount: 0 };
+  }
   const uCurr = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER) ? CURRENT_USER : (typeof CRM_AUTH_SESSION !== 'undefined' ? CRM_AUTH_SESSION : null);
   const myQueueIds = [
     ACTIVE_ROLE,
@@ -39246,7 +39247,6 @@ function updateBadgeCounters() {
     ? (uCurr.role === 'admin' || uCurr.id === 'admin' || uCurr.role === 'Super Admin' || (uCurr.title && uCurr.title.includes('Admin Manager')))
     : (ACTIVE_ROLE === 'admin');
 
-  // DND set
   const dndSet = new Set();
   (CRM_STATE.customers || []).forEach(c => {
     if (c.isDND === true || (Array.isArray(c.tags) && c.tags.includes('DND / Opt-Out'))) {
@@ -39288,10 +39288,7 @@ function updateBadgeCounters() {
     return false;
   };
 
-  // STRICT UNIQUE PERSON DEDUPLICATION MAP
-  // Exactly 1 entry per unique customer/phone number (1 PERSON = 1 COUNT!)
   const uniquePersonMap = new Map();
-
   (CRM_STATE.customers || []).forEach(cust => {
     if (!cust || cust.name === 'System' || cust.name === 'GRM Linked WhatsApp Device' || cust.name.startsWith('WhatsApp Linked')) return;
     if (dndSet.has(String(cust.id))) return;
@@ -39305,12 +39302,9 @@ function updateBadgeCounters() {
 
     const conv = (CRM_STATE.conversations && CRM_STATE.conversations[cust.id]) || (phone10 ? convPhoneMap.get(phone10) : null) || [];
     const custLastMsg = cust.lastMessage || cust.last_message || '';
-
-    // If contact has messages, last message, active query, or is currently selected
     const isActiveCard = (conv.length > 0) || Boolean(custLastMsg) || Boolean(query) || (window.ACTIVE_CUSTOMER_ID && String(cust.id) === String(window.ACTIVE_CUSTOMER_ID));
     if (!isActiveCard) return;
 
-    // Strict Staff Workstation Isolation: When a staff member is logged in, count ONLY chats assigned to them
     if (!isSuperAdmin) {
       const assignedVal = String(query?.assignedTo || query?.assigned_to || cust.assignedTo || cust.assigned_to || '').trim().toLowerCase();
       const s = (CRM_STATE.staffList || []).find(st => st && (st.id === (query?.assignedTo || cust.assignedTo) || st.name === (query?.assignedTo || cust.assignedTo)));
@@ -39344,7 +39338,6 @@ function updateBadgeCounters() {
     });
   });
 
-  // Safety Fallback: Query leads not yet covered by customers
   (CRM_STATE.queries || []).forEach(q => {
     if (!q || q.status === 'DND') return;
     const qCid = String(q.customerId || q.customer_id || '');
@@ -39378,19 +39371,29 @@ function updateBadgeCounters() {
     });
   });
 
-  // Unique person aggregations: ONE PERSON SENDING MULTIPLE MESSAGES = 1 COUNT!
-  const totalUniqueChats = uniquePersonMap.size;
   let unreadUniqueCustomers = 0;
   let newLeadsCount = 0;
   let followupCount = 0;
   let unassignedCount = 0;
-
   uniquePersonMap.forEach(p => {
     if (p.hasUnread) unreadUniqueCustomers++;
     if (p.isFollowup) followupCount++;
     else if (p.isNewLead) newLeadsCount++;
     if (p.isUnassigned) unassignedCount++;
   });
+
+  return {
+    totalUniqueChats: uniquePersonMap.size,
+    unreadUniqueCustomers,
+    newLeadsCount,
+    followupCount,
+    unassignedCount
+  };
+};
+
+function updateBadgeCounters() {
+  if (!CRM_STATE) return;
+  const { totalUniqueChats, unreadUniqueCustomers, newLeadsCount, followupCount, unassignedCount } = window.computeAlignedInboxCounts();
 
   const countAssignedElRef = document.getElementById('count-assigned');
   const countAll = document.getElementById('count-all');
@@ -50480,3 +50483,64 @@ function openOrderFullDetailsModal(orderId) {
   document.body.appendChild(modal);
 }
 window.openOrderFullDetailsModal = openOrderFullDetailsModal;
+
+// =========================================================================
+// GLOBAL BROWSER CACHE CLEAR (Admin & Staff)
+// =========================================================================
+window.clearAllBrowserCache = async function (btnEl) {
+  if (btnEl) {
+    btnEl.disabled = true;
+    btnEl.innerHTML = '<span class="material-symbols-outlined text-[15px] animate-spin">sync</span><span>Clearing...</span>';
+  }
+  try {
+    // 1. Preserve active login session key so PHP/CRM session stays intact across reload
+    const savedSession = localStorage.getItem('GRM_CRM_SESSION');
+    const savedView = localStorage.getItem('GRM_CRM_ACTIVE_VIEW');
+
+    // 2. Clear localStorage and sessionStorage
+    try { localStorage.clear(); } catch (e) {}
+    try { sessionStorage.clear(); } catch (e) {}
+    if (savedSession) {
+      try { localStorage.setItem('GRM_CRM_SESSION', savedSession); } catch (e) {}
+    }
+    if (savedView) {
+      try { localStorage.setItem('GRM_CRM_ACTIVE_VIEW', savedView); } catch (e) {}
+    }
+
+    // 3. Delete all Cache Storage (Service Worker / Fetch caches)
+    if (typeof caches !== 'undefined' && caches && typeof caches.keys === 'function') {
+      const keys = await caches.keys();
+      await Promise.all(keys.map(k => caches.delete(k).catch(() => {})));
+    }
+
+    // 4. Unregister any Service Workers
+    if (typeof navigator !== 'undefined' && navigator.serviceWorker && typeof navigator.serviceWorker.getRegistrations === 'function') {
+      const regs = await navigator.serviceWorker.getRegistrations();
+      await Promise.all(regs.map(r => r.unregister().catch(() => {})));
+    }
+
+    // 5. Clear IndexedDB databases if supported
+    if (typeof indexedDB !== 'undefined' && indexedDB && typeof indexedDB.databases === 'function') {
+      const dbs = await indexedDB.databases().catch(() => []);
+      if (Array.isArray(dbs)) {
+        await Promise.all(dbs.map(db => db && db.name ? new Promise(res => {
+          try {
+            const req = indexedDB.deleteDatabase(db.name);
+            req.onsuccess = req.onerror = req.onblocked = () => res();
+          } catch (e) { res(); }
+        }) : Promise.resolve()));
+      }
+    }
+  } catch (err) {
+    console.warn('[clearAllBrowserCache]', err);
+  }
+
+  // 6. Force HTTP cache bypass (Chrome & Edge) and hard reload from server
+  const hash = window.location.hash || '';
+  const basePath = window.location.pathname || '/index.php';
+  const cbUrl = `${basePath}?_cb=${Date.now()}`;
+  try {
+    await fetch(cbUrl, { cache: 'reload', credentials: 'same-origin' });
+  } catch (e) {}
+  window.location.replace(`${cbUrl}${hash}`);
+};

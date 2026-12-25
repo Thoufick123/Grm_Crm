@@ -2299,11 +2299,11 @@ if ($action === 'get_counts' || $action === 'get_sync_state') {
 
         $sql = "SELECT COALESCE(NULLIF(TRIM(`account_id`), ''), 'account_1') AS `acc_key`,
                        COALESCE(NULLIF(TRIM(`assigned_to`), ''), 'UNASSIGNED') AS `assigned_key`,
-                       COUNT(*) AS `total_cnt`,
-                       SUM(CASE WHEN UPPER(COALESCE(`status`, 'OPEN')) NOT IN ('RESOLVED', 'CLOSED', 'DND') THEN 1 ELSE 0 END) AS `active_cnt`,
-                       SUM(CASE WHEN UPPER(COALESCE(`status`, '')) = 'RESOLVED' THEN 1 ELSE 0 END) AS `resolved_cnt`,
-                       SUM(CASE WHEN UPPER(COALESCE(`status`, '')) = 'CLOSED' THEN 1 ELSE 0 END) AS `closed_cnt`,
-                       SUM(CASE WHEN UPPER(COALESCE(`status`, '')) = 'DND' THEN 1 ELSE 0 END) AS `dnd_cnt`
+                       COUNT(DISTINCT CASE WHEN UPPER(COALESCE(`status`, '')) != 'DND' THEN COALESCE(NULLIF(`customer_id`, ''), `id`) END) AS `total_cnt`,
+                       COUNT(DISTINCT CASE WHEN UPPER(COALESCE(`status`, 'OPEN')) NOT IN ('RESOLVED', 'CLOSED', 'DND') THEN COALESCE(NULLIF(`customer_id`, ''), `id`) END) AS `active_cnt`,
+                       COUNT(DISTINCT CASE WHEN UPPER(COALESCE(`status`, '')) = 'RESOLVED' THEN COALESCE(NULLIF(`customer_id`, ''), `id`) END) AS `resolved_cnt`,
+                       COUNT(DISTINCT CASE WHEN UPPER(COALESCE(`status`, '')) = 'CLOSED' THEN COALESCE(NULLIF(`customer_id`, ''), `id`) END) AS `closed_cnt`,
+                       COUNT(DISTINCT CASE WHEN UPPER(COALESCE(`status`, '')) = 'DND' THEN COALESCE(NULLIF(`customer_id`, ''), `id`) END) AS `dnd_cnt`
                 FROM `queries`";
         if ($hasAcc) {
             $sql .= " WHERE `account_id` = ?";
