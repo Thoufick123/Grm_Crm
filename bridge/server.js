@@ -1037,10 +1037,7 @@ async function callCrmApi(action, postData) {
                 signal: AbortSignal.timeout(4000)
             });
             if (resp.status === 401) {
-                if (action === 'update_message_status' || action === 'update_outbound_whatsapp_id') {
-                    return { status: 'error', code: 'UNAUTHORIZED', httpStatus: 401 };
-                }
-                continue;
+                return { status: 'error', code: 'UNAUTHORIZED', httpStatus: 401 };
             }
             if (resp.ok) {
                 const data = await resp.json().catch(() => null);
@@ -1358,14 +1355,33 @@ async function acquireAccountLock(accountId, ttlSeconds = 90) {
             owner_id: BRIDGE_INSTANCE_ID,
             ttl_seconds: ttlSeconds
         });
-        if (!res) return { acquired: true, dbUnavailable: true }; // Single-node fallback if CRM API is temporarily unreachable
+        if (!res) {
+            return { acquired: false, holder: 'CRM_API_UNREACHABLE', dbUnavailable: true };
+        }
+        if (res.httpStatus === 401 || res.code === 'UNAUTHORIZED') {
+            console.error(`[Distributed Lock - ${accountId}] 401 UNAUTHORIZED from api.php. Verify BRIDGE_RECEIPT_SECRET matches on PHP and Node.js!`);
+            return { acquired: false, holder: 'UNAUTHORIZED_SECRET_MISMATCH', dbUnavailable: true };
+        }
         if (res.status === 'success') {
             return { acquired: Boolean(res.acquired), holder: res.holder || null, dbUnavailable: false };
         }
-        return { acquired: false, dbUnavailable: true };
+        return { acquired: false, holder: res.code || 'LOCK_ERROR', dbUnavailable: true };
     } catch (e) {
-        return { acquired: true, dbUnavailable: true };
+        return { acquired: false, holder: e.message, dbUnavailable: true };
     }
+}
+
+const sessionBackupTimers = new Map();
+function scheduleDebouncedSessionBackup(accountId, sessionDir, delayMs = 1500) {
+    if (isShuttingDown) return;
+    if (sessionBackupTimers.has(accountId)) {
+        clearTimeout(sessionBackupTimers.get(accountId));
+    }
+    const t = setTimeout(() => {
+        sessionBackupTimers.delete(accountId);
+        backupAllSessionFiles(accountId, sessionDir);
+    }, delayMs);
+    sessionBackupTimers.set(accountId, t);
 }
 
 async function renewAccountLock(accountId, ttlSeconds = 90) {
@@ -1507,7 +1523,7 @@ async function initAccountSession(accountId, label = 'WhatsApp Account') {
         sock.ev.on('creds.update', async () => {
             try {
                 await saveCreds();
-                backupAllSessionFiles(accountId, sessionDir);
+                scheduleDebouncedSessionBackup(accountId, sessionDir, 1500);
             } catch (e) {
                 console.warn(`[Creds Save Notice for ${accountId}]:`, e.message);
             }

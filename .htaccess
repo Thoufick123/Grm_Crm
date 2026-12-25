@@ -12,9 +12,10 @@ Options -Indexes -MultiViews
     Require all denied
 </FilesMatch>
 
-# 2. Block Direct Browser Access to Sensitive Directories
+# 2. Block Direct Browser Access to Sensitive Directories & Preserve Bridge Auth Header
 <IfModule mod_rewrite.c>
     RewriteEngine On
+    RewriteRule .* - [E=HTTP_X_BRIDGE_SECRET:%{HTTP:X-Bridge-Secret}]
     RewriteRule ^bridge/auth_sessions(/.*)?$ - [F,L]
     RewriteRule ^bridge/auth_session(/.*)?$ - [F,L]
     RewriteRule ^\.git(/.*)?$ - [F,L]
