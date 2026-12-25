@@ -4350,9 +4350,10 @@ function mergeCatalogProductsWithDB(dbRawProducts) {
 // UNIVERSAL STALE CACHE PURGER: Guarantees 100% data consistency across all browsers
 // =========================================================================
 (function purgeLegacyStaleCaches() {
-  const CURRENT_SYNC_VERSION = 'GRM_CRM_V3_LIVE_SYNC';
+  const CURRENT_SYNC_VERSION = 'GRM_CRM_V3_LIVE_SYNC_20261225';
   try {
     if (typeof localStorage !== 'undefined' && localStorage.getItem('GRM_SYNC_VERSION') !== CURRENT_SYNC_VERSION) {
+      localStorage.removeItem('CRM_STATE');
       localStorage.removeItem('GRM_CRM_STATE_V2_5');
       localStorage.removeItem('GRM_CRM_STATE_V2');
       localStorage.removeItem('GRM_CRM_STATE');

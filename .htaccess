@@ -66,8 +66,8 @@ AddType audio/wav .wav
     </IfModule>
 </FilesMatch>
 
-# Explicit Static Asset Caching for Ultra-Fast Instant Reloads (JS, CSS, Web Fonts, Images)
-<FilesMatch "\.(js|css|woff2|woff|ttf|svg|png|jpg|jpeg|webp|ico)$">
+# Explicit Static Asset Caching for Ultra-Fast Instant Reloads (CSS, Web Fonts, Images, Vendor JS — excluding crm_app.js)
+<FilesMatch "^(?!crm_app\.js$).*\.(js|css|woff2|woff|ttf|svg|png|jpg|jpeg|webp|ico)$">
     <IfModule mod_headers.c>
         Header set Cache-Control "public, max-age=2592000, stale-while-revalidate=86400"
     </IfModule>
