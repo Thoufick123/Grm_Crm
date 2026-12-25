@@ -24347,6 +24347,9 @@ function renderDashboard() {
   const visibleOrders = (CRM_STATE.orders || []).filter(o => o && (dashCtx.isAdmin || dashCtx.isStaffMatch(o.staffId || o.staff_id)));
   const visibleFollowups = (CRM_STATE.followups || []).filter(f => f && (dashCtx.isAdmin || dashCtx.isStaffMatch(f.assignedTo || f.assigned_to)));
 
+  if (!window._LAST_INBOX_ALIGNED_COUNTS && typeof renderInboxConversationList === 'function') {
+    try { renderInboxConversationList(); } catch (e) {}
+  }
   const alignedCounts = window._LAST_INBOX_ALIGNED_COUNTS
     ? { totalUniqueChats: window._LAST_INBOX_ALIGNED_COUNTS.total, unassignedCount: window._LAST_INBOX_ALIGNED_COUNTS.unassigned }
     : ((typeof window.computeAlignedInboxCounts === 'function') ? window.computeAlignedInboxCounts() : null);
@@ -39378,6 +39381,17 @@ window.computeAlignedInboxCounts = function () {
       isUnassigned: isUnassigned
     });
   });
+
+  // Filter by ACTIVE_SEND_ACCOUNT_ID (matching renderInboxConversationList)
+  if (typeof ACTIVE_SEND_ACCOUNT_ID !== 'undefined' && ACTIVE_SEND_ACCOUNT_ID && ACTIVE_SEND_ACCOUNT_ID !== 'all') {
+    const targetAcc = String(ACTIVE_SEND_ACCOUNT_ID).trim().toLowerCase();
+    for (const [k, v] of uniquePersonMap.entries()) {
+      const cardAcc = String(v.customer?.accountId || v.query?.accountId || 'account_1').trim().toLowerCase();
+      if (cardAcc !== targetAcc && !(targetAcc === 'account_1' && (!v.customer?.accountId && !v.query?.accountId))) {
+        uniquePersonMap.delete(k);
+      }
+    }
+  }
 
   let unreadUniqueCustomers = 0;
   let newLeadsCount = 0;
