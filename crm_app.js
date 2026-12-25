@@ -8529,12 +8529,14 @@ function renderInboxConversationList() {
   if (countAllEl) countAllEl.innerText = staffAllCount;
 
   const isUnassignedCard = (c) => !c.assignedTo || String(c.assignedTo).toUpperCase() === 'UNASSIGNED';
+  const _assignedCount = customerCards.filter(c => !isUnassignedCard(c)).length;
   const countAssignedEl = document.getElementById('count-assigned');
-  if (countAssignedEl) countAssignedEl.innerText = customerCards.filter(c => !isUnassignedCard(c)).length;
+  if (countAssignedEl) countAssignedEl.innerText = _assignedCount;
 
   const countUnassignedEl = document.getElementById('count-unassigned');
   const _unassignedCount = customerCards.filter(isUnassignedCard).length;
   if (countUnassignedEl) countUnassignedEl.innerText = _unassignedCount;
+  window._LAST_INBOX_ALIGNED_COUNTS = { total: staffAllCount, assigned: _assignedCount, unassigned: _unassignedCount };
   // For Admin/Super Admin, show unassigned count on the sidebar WhatsApp Inbox badge
   const _sidebarInboxBadge = document.getElementById('badge-total-unread');
   if (_sidebarInboxBadge && !isStaffWorkstation) {
@@ -24345,7 +24347,9 @@ function renderDashboard() {
   const visibleOrders = (CRM_STATE.orders || []).filter(o => o && (dashCtx.isAdmin || dashCtx.isStaffMatch(o.staffId || o.staff_id)));
   const visibleFollowups = (CRM_STATE.followups || []).filter(f => f && (dashCtx.isAdmin || dashCtx.isStaffMatch(f.assignedTo || f.assigned_to)));
 
-  const alignedCounts = (typeof window.computeAlignedInboxCounts === 'function') ? window.computeAlignedInboxCounts() : null;
+  const alignedCounts = window._LAST_INBOX_ALIGNED_COUNTS
+    ? { totalUniqueChats: window._LAST_INBOX_ALIGNED_COUNTS.total, unassignedCount: window._LAST_INBOX_ALIGNED_COUNTS.unassigned }
+    : ((typeof window.computeAlignedInboxCounts === 'function') ? window.computeAlignedInboxCounts() : null);
   const qEl = document.getElementById('dash-total-queries');
   if (qEl) qEl.innerText = alignedCounts ? alignedCounts.totalUniqueChats : visibleQueries.length;
   const uqEl = document.getElementById('dash-unassigned-queries');
@@ -39289,6 +39293,7 @@ window.computeAlignedInboxCounts = function () {
   };
 
   const uniquePersonMap = new Map();
+  const seenCustIds = new Set();
   (CRM_STATE.customers || []).forEach(cust => {
     if (!cust || cust.name === 'System' || cust.name === 'GRM Linked WhatsApp Device' || cust.name.startsWith('WhatsApp Linked')) return;
     if (dndSet.has(String(cust.id))) return;
@@ -39318,11 +39323,13 @@ window.computeAlignedInboxCounts = function () {
     const effectiveUnread = userUnreadVal !== undefined ? Number(userUnreadVal) : Number(cust.unreadCount || query?.unreadCount || 0);
     const hasUnread = effectiveUnread > 0;
 
-    if (uniquePersonMap.has(personKey)) {
+    if (uniquePersonMap.has(personKey) || seenCustIds.has(String(cust.id))) {
       const ex = uniquePersonMap.get(personKey);
-      if (hasUnread) ex.hasUnread = true;
+      if (ex && hasUnread) ex.hasUnread = true;
+      seenCustIds.add(String(cust.id));
       return;
     }
+    seenCustIds.add(String(cust.id));
 
     const isFu = query ? isFollowupQuery(query) : followupCustIds.has(String(cust.id));
     const isNl = !isFu && (query ? isNewLeadQuery(query) : (!cust.assignedTo || cust.assignedTo === 'UNASSIGNED'));
@@ -39344,7 +39351,8 @@ window.computeAlignedInboxCounts = function () {
     const clean = String(q.customerPhone || q.customer_phone || qCid).replace(/\D/g, '');
     const phone10 = clean.length >= 7 ? clean.slice(-10) : '';
     const personKey = phone10 || qCid;
-    if (!personKey || uniquePersonMap.has(personKey)) return;
+    if (!personKey || uniquePersonMap.has(personKey) || (qCid && seenCustIds.has(qCid))) return;
+    if (qCid) seenCustIds.add(qCid);
 
     if (!isSuperAdmin) {
       const assignedVal = String(q.assignedTo || q.assigned_to || '').trim().toLowerCase();
