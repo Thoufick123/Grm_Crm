@@ -424,7 +424,7 @@ let BRAND_TAGLINE = 'Premium Kids & Maternity Wear';
 // Autonomous Server-Side Auto-Responder Configuration & Cache
 const lastAutoReplyMap = new Map();
 let autoReplyConfig = {
-    enabled: true,
+    enabled: false,
     cooldownMinutes: 0, // 0 = Instant reply on every message
     keywordMatching: true
 };
@@ -3321,7 +3321,21 @@ function hasRegisteredSession(accountId) {
 }
 
 // Initialize all saved sessions
+async function syncAutoReplyFromCrm() {
+    try {
+        const res = await callCrmApi('get_autoreply', null);
+        if (res && res.status === 'success') {
+            autoReplyConfig.enabled = Boolean(res.enabled);
+            if (typeof res.cooldownMinutes === 'number') autoReplyConfig.cooldownMinutes = res.cooldownMinutes;
+            if (typeof res.keywordMatching === 'boolean') autoReplyConfig.keywordMatching = res.keywordMatching;
+            if (Array.isArray(res.rules)) autoReplyRules = res.rules;
+            console.log(`[Auto-Reply Sync] Synced from CRM: enabled=${autoReplyConfig.enabled}, rules=${autoReplyRules.length}`);
+        }
+    } catch (e) {}
+}
+
 async function initializeAllSessions() {
+    syncAutoReplyFromCrm();
     try {
         // Pre-seed default accounts into memory if not present
         for (const def of DEFAULT_ACCOUNT_DEFINITIONS) {

@@ -3245,7 +3245,7 @@ if ($action === 'get_autoreply') {
     $currentConfig = file_exists($configFile) ? json_decode(file_get_contents($configFile), true) : [];
     echo json_encode([
         "status" => "success",
-        "enabled" => isset($currentConfig['autoReplyEnabled']) ? (bool)$currentConfig['autoReplyEnabled'] : true,
+        "enabled" => isset($currentConfig['autoReplyEnabled']) ? (bool)$currentConfig['autoReplyEnabled'] : false,
         "cooldownMinutes" => $currentConfig['autoReplyCooldownMinutes'] ?? 0,
         "keywordMatching" => $currentConfig['autoReplyKeywordMatching'] ?? true,
         "rules" => $currentConfig['autoReplyRules'] ?? []

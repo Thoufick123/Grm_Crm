@@ -8149,9 +8149,11 @@ function renderInboxConversationList() {
   const staffMap = new Map();
   (CRM_STATE.staffList || []).forEach(s => {
     if (!s) return;
-    if (s.id) staffMap.set(String(s.id).toLowerCase(), s);
-    if (s.name) staffMap.set(String(s.name).toLowerCase(), s);
-    if (s.username) staffMap.set(String(s.username).toLowerCase(), s);
+    if (s.id) staffMap.set(String(s.id).trim().toLowerCase(), s);
+    if (s.staffId) staffMap.set(String(s.staffId).trim().toLowerCase(), s);
+    if (s.staff_id) staffMap.set(String(s.staff_id).trim().toLowerCase(), s);
+    if (s.name) staffMap.set(String(s.name).trim().toLowerCase(), s);
+    if (s.username) staffMap.set(String(s.username).trim().toLowerCase(), s);
   });
 
   const convPhoneMap = new Map();
@@ -8221,15 +8223,16 @@ function renderInboxConversationList() {
     let timeDisplay = query ? query.createdAt : t('chat.recent', 'Recent');
 
     if (lastMsgObj) {
-      const safeText = String(lastMsgObj.text || lastMsgObj.message_text || (lastMsgObj.type === 'audio' ? '🎤 WhatsApp Voice Note' : (lastMsgObj.type === 'image' ? '📷 Photo Attachment' : 'Message')));
+      const safeText = String(lastMsgObj.text || lastMsgObj.message_text || (lastMsgObj.type === 'audio' ? '🎤 WhatsApp Voice Note' : (lastMsgObj.type === 'image' ? '📷 Photo Attachment' : 'Message'))).replace(/^(?:Customer|Staff):\s*"?|"$/gi, '');
       lastText = (lastMsgObj.sender === 'staff' ? t('chat.staff_prefix', 'Staff: ') : t('chat.customer_prefix', 'Customer: ')) + `"${safeText.substring(0, 38)}..."`;
       timeDisplay = lastMsgObj.time || timeDisplay;
     } else if (custLastMsg) {
-      lastText = `"${String(custLastMsg).substring(0, 38)}..."`;
+      const cleanLast = String(custLastMsg).trim();
+      lastText = /^(?:Customer|Staff):/i.test(cleanLast) ? cleanLast.substring(0, 48) : `"${cleanLast.substring(0, 38)}..."`;
       timeDisplay = cust.lastMessageAt || cust.last_message_at || timeDisplay;
     } else if (query) {
-      const qText = String(query.lastMessage || query.queryText || 'Enquiry');
-      lastText = t('chat.customer_prefix', 'Customer: ') + `"${qText.substring(0, 38)}..."`;
+      const qText = String(query.lastMessage || query.queryText || 'Enquiry').trim();
+      lastText = /^(?:Customer|Staff):/i.test(qText) ? qText.substring(0, 48) : (t('chat.customer_prefix', 'Customer: ') + `"${qText.substring(0, 38)}..."`);
     }
 
     // Resolve true Epoch timestamp for accurate chronological sorting (Newest message at top, older below)
@@ -8695,7 +8698,7 @@ function renderInboxConversationList() {
             ` : `
               <button onclick="event.stopPropagation(); openStaffAssignModal('${item.queryId}')" class="text-[10px] text-emerald-800 bg-emerald-100/80 hover:bg-emerald-200 px-2 py-0.5 rounded-full font-semibold flex items-center gap-1 cursor-pointer" title="Click to reassign staff">
                 <span class="material-symbols-outlined text-[12px] text-emerald-600">badge</span>
-                ${item.staff ? item.staff.name.split(' ')[0] : t('chat.staff_label', 'Staff')}
+                ${item.staff ? item.staff.name.split(' ')[0] : ((item.assignedTo && item.assignedTo !== 'UNASSIGNED' && String(item.assignedTo).toLowerCase() !== 'staff') ? item.assignedTo : t('chat.staff_label', 'Staff'))}
               </button>
             `)}
           </div>
