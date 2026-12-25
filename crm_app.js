@@ -1496,12 +1496,12 @@ function getCurrentUser() {
       }
     }
     return _origFetch.call(this, resource, init).then(res => {
-      if (res.status === 401 && (url.includes('api.php?action=get_state') || url.includes('api.php?action=get_all'))) {
+      if (res.status === 401 && url.includes('api.php') && !url.includes('action=login') && !url.includes('action=auth')) {
         console.warn('[CRM Auth Guard] Session expired or invalid, redirecting to login.');
         if (typeof window !== 'undefined' && window.location && !window.location.pathname.endsWith('login.html') && !window.location.pathname.endsWith('login.php')) {
           localStorage.removeItem('GRM_CRM_SESSION');
           sessionStorage.removeItem('GRM_CRM_SESSION');
-          window.location.href = (typeof getCRMLoginPageUrl === 'function') ? getCRMLoginPageUrl() : 'login.html';
+          window.location.href = (typeof getCRMLoginPageUrl === 'function') ? getCRMLoginPageUrl() : 'login.php';
         }
       }
       return res;
@@ -3837,6 +3837,22 @@ function initSSEStream() {
         const parsed = JSON.parse(event.data);
         if (typeof window.applyWhatsAppMessageStatus === 'function') {
           window.applyWhatsAppMessageStatus(parsed);
+        }
+      } catch (e) {}
+    });
+
+    es.addEventListener('auto_assign_settings_updated', function (event) {
+      if (window.CRM_SSE_INSTANCE !== es || !event || !event.data) return;
+      try {
+        const aa = JSON.parse(event.data);
+        if (aa && typeof aa.enabled === 'boolean' && typeof _AUTO_ASSIGN_STATE === 'object' && _AUTO_ASSIGN_STATE) {
+          _AUTO_ASSIGN_STATE.enabled = Boolean(aa.enabled);
+          if (typeof aa.low_threshold === 'number') {
+            _AUTO_ASSIGN_STATE.lowThreshold = Math.max(0, parseInt(aa.low_threshold, 10) || 0);
+          }
+          if (typeof window.renderAutoAssignModalContent === 'function' && document.getElementById('auto-assign-modal-body')) {
+            window.renderAutoAssignModalContent();
+          }
         }
       } catch (e) {}
     });

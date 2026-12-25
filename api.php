@@ -214,6 +214,229 @@ function cleanWhatsAppPhone($rawInput) {
 }
 
 /**
+ * Centralized Staff Assignment, Auto-Assign Settings & Audit History Helpers
+ * Enforces `customers.assigned_to` as the single authoritative owner per customer+account.
+ */
+function isUnassignedValue($val) {
+    $v = strtoupper(trim((string)$val));
+    return ($v === '' || $v === 'UNASSIGNED' || $v === 'NULL');
+}
+
+function normalizeFullPhoneDigits($rawPhone) {
+    $info = cleanWhatsAppPhone($rawPhone);
+    $d = $info['digits'] ?? '';
+    if (strlen($d) === 10 && preg_match('/^[6-9]/', $d)) {
+        return '91' . $d;
+    }
+    return $d;
+}
+
+function ensureAutoAssignSchema($pdo) {
+    static $schemaEnsured = false;
+    if ($schemaEnsured || !$pdo) return;
+    $schemaEnsured = true;
+    try {
+        $pdo->exec("
+            CREATE TABLE IF NOT EXISTS `auto_assign_settings` (
+                `id` TINYINT UNSIGNED NOT NULL PRIMARY KEY,
+                `enabled` TINYINT(1) NOT NULL DEFAULT 0,
+                `low_threshold` INT NOT NULL DEFAULT 0,
+                `updated_by` VARCHAR(100) NULL,
+                `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+        ");
+        $pdo->exec("
+            CREATE TABLE IF NOT EXISTS `assignment_history` (
+                `id` BIGINT AUTO_INCREMENT PRIMARY KEY,
+                `customer_id` VARCHAR(100) NOT NULL,
+                `query_id` VARCHAR(100) NULL,
+                `account_id` VARCHAR(50) NULL,
+                `previous_staff` VARCHAR(50) NULL,
+                `new_staff` VARCHAR(50) NOT NULL,
+                `assignment_type` VARCHAR(30) NOT NULL DEFAULT 'MANUAL',
+                `reason` VARCHAR(255) NULL,
+                `initiated_by` VARCHAR(100) NULL,
+                `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                INDEX `idx_ah_cust` (`customer_id`),
+                INDEX `idx_ah_created` (`created_at`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+        ");
+
+        $rowExists = $pdo->query("SELECT COUNT(*) FROM `auto_assign_settings` WHERE `id` = 1")->fetchColumn();
+        if ((int)$rowExists === 0) {
+            $cfgFile = __DIR__ . '/config/auto_assign_settings.json';
+            $legacy = file_exists($cfgFile) ? json_decode(@file_get_contents($cfgFile), true) : null;
+            $initEnabled = (is_array($legacy) && !empty($legacy['enabled'])) ? 1 : 0;
+            $initThreshold = (is_array($legacy) && isset($legacy['low_threshold'])) ? max(0, (int)$legacy['low_threshold']) : 0;
+            $pdo->prepare("INSERT IGNORE INTO `auto_assign_settings` (`id`, `enabled`, `low_threshold`, `updated_by`) VALUES (1, ?, ?, 'migration')")
+                ->execute([$initEnabled, $initThreshold]);
+        }
+    } catch (Exception $e) {}
+}
+
+function getAutoAssignSettings($pdo) {
+    if ($pdo) {
+        ensureAutoAssignSchema($pdo);
+        try {
+            $row = $pdo->query("SELECT `enabled`, `low_threshold`, `updated_by`, `updated_at` FROM `auto_assign_settings` WHERE `id` = 1 LIMIT 1")->fetch(PDO::FETCH_ASSOC);
+            if ($row) {
+                return [
+                    'enabled' => ((int)$row['enabled']) === 1,
+                    'low_threshold' => max(0, (int)$row['low_threshold']),
+                    'updated_by' => $row['updated_by'] ?? null,
+                    'updated_at' => $row['updated_at'] ?? null
+                ];
+            }
+        } catch (Exception $e) {}
+    }
+    return ['enabled' => false, 'low_threshold' => 0, 'updated_by' => null, 'updated_at' => null];
+}
+
+function saveAutoAssignSettings($pdo, $enabled, $lowThreshold, $updatedBy = 'admin') {
+    $enabledInt = $enabled ? 1 : 0;
+    $threshInt = max(0, (int)$lowThreshold);
+    if ($pdo) {
+        ensureAutoAssignSchema($pdo);
+        $pdo->prepare("
+            INSERT INTO `auto_assign_settings` (`id`, `enabled`, `low_threshold`, `updated_by`)
+            VALUES (1, ?, ?, ?)
+            ON DUPLICATE KEY UPDATE
+                `enabled` = VALUES(`enabled`),
+                `low_threshold` = VALUES(`low_threshold`),
+                `updated_by` = VALUES(`updated_by`),
+                `updated_at` = NOW()
+        ")->execute([$enabledInt, $threshInt, (string)$updatedBy]);
+    }
+    // Broadcast setting change to all connected admin tabs via SSE
+    $sseSettingsFile = __DIR__ . '/live_auto_assign_settings.json';
+    @file_put_contents($sseSettingsFile, json_encode([
+        'enabled' => (bool)$enabledInt,
+        'low_threshold' => $threshInt,
+        'updated_by' => (string)$updatedBy,
+        'ts' => time()
+    ]), LOCK_EX);
+
+    return ['enabled' => (bool)$enabledInt, 'low_threshold' => $threshInt, 'updated_by' => (string)$updatedBy];
+}
+
+function recordAssignmentHistory($pdo, $customerId, $queryId, $accountId, $prevStaff, $newStaff, $type = 'MANUAL', $reason = null, $initiatedBy = null) {
+    if (!$pdo || empty($customerId)) return;
+    ensureAutoAssignSchema($pdo);
+    try {
+        $pdo->prepare("
+            INSERT INTO `assignment_history` (`customer_id`, `query_id`, `account_id`, `previous_staff`, `new_staff`, `assignment_type`, `reason`, `initiated_by`)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ")->execute([
+            (string)$customerId,
+            $queryId ? (string)$queryId : null,
+            $accountId ? (string)$accountId : null,
+            $prevStaff ? (string)$prevStaff : 'UNASSIGNED',
+            (string)$newStaff,
+            (string)$type,
+            $reason ? (string)$reason : null,
+            $initiatedBy ? (string)$initiatedBy : 'system'
+        ]);
+    } catch (Exception $e) {}
+}
+
+function getStaffWorkloadCounts($pdo) {
+    $staffStmt = $pdo->query("SELECT `id`, `name`, `username`, `role`, `status` FROM `users` WHERE (`status` IS NULL OR UPPER(`status`) = 'ACTIVE') AND LOWER(COALESCE(`role`, '')) NOT IN ('admin', 'super admin', 'superadmin') ORDER BY `id` ASC");
+    $staffRows = $staffStmt ? $staffStmt->fetchAll(PDO::FETCH_ASSOC) : [];
+    $loadMap = [];
+    $nameMap = [];
+    $roleMap = [];
+    foreach ($staffRows as $sr) {
+        $sid = (string)$sr['id'];
+        $loadMap[$sid] = 0;
+        $nameMap[$sid] = $sr['name'] ?: ($sr['username'] ?: $sid);
+        $roleMap[$sid] = $sr['role'] ?: 'Staff';
+    }
+    if (!empty($loadMap)) {
+        // Count distinct open customer threads per staff (avoids double-counting duplicate query rows)
+        $cntStmt = $pdo->query("
+            SELECT `assigned_to`, COUNT(DISTINCT `customer_id`) AS `cnt`
+            FROM `queries`
+            WHERE `assigned_to` IS NOT NULL AND `assigned_to` != '' AND UPPER(`assigned_to`) != 'UNASSIGNED'
+              AND UPPER(COALESCE(`status`, 'NEW')) NOT IN ('RESOLVED', 'CONVERTED', 'DND', 'CLOSED')
+            GROUP BY `assigned_to`
+        ");
+        if ($cntStmt) {
+            foreach ($cntStmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+                $aid = (string)$row['assigned_to'];
+                if (isset($loadMap[$aid])) {
+                    $loadMap[$aid] = (int)$row['cnt'];
+                }
+            }
+        }
+    }
+    return ['loadMap' => $loadMap, 'nameMap' => $nameMap, 'roleMap' => $roleMap];
+}
+
+function pickLeastLoadedEligibleStaff($pdo, $lowThreshold = 0, &$loadMapRef = null) {
+    if ($loadMapRef === null) {
+        $wl = getStaffWorkloadCounts($pdo);
+        $loadMapRef = $wl['loadMap'];
+    }
+    $bestId = null;
+    $bestLoad = PHP_INT_MAX;
+    foreach ($loadMapRef as $sid => $ld) {
+        if ($lowThreshold > 0 && $ld >= $lowThreshold) {
+            continue;
+        }
+        if ($ld < $bestLoad) {
+            $bestLoad = $ld;
+            $bestId = $sid;
+        }
+    }
+    return $bestId;
+}
+
+function assignCustomerAtomically($pdo, $customerId, $queryId, $accountId, $newStaff, $type = 'AUTO', $reason = null, $initiatedBy = 'system', $onlyIfUnassigned = true) {
+    if (!$pdo || empty($customerId) || empty($newStaff)) {
+        return ['assigned' => false, 'owner' => null];
+    }
+    ensureAutoAssignSchema($pdo);
+    $startedTx = false;
+    if (!$pdo->inTransaction()) {
+        $pdo->beginTransaction();
+        $startedTx = true;
+    }
+    try {
+        $cLock = $pdo->prepare("SELECT `assigned_to`, `account_id` FROM `customers` WHERE `id` = ? FOR UPDATE");
+        $cLock->execute([$customerId]);
+        $cRow = $cLock->fetch(PDO::FETCH_ASSOC);
+        $currentOwner = $cRow ? ($cRow['assigned_to'] ?? 'UNASSIGNED') : 'UNASSIGNED';
+        $custAccount = $accountId ?: ($cRow['account_id'] ?? null);
+
+        if ($onlyIfUnassigned && !isUnassignedValue($currentOwner)) {
+            if ($startedTx) $pdo->commit();
+            return ['assigned' => false, 'owner' => $currentOwner, 'preserved' => true];
+        }
+
+        if ($cRow) {
+            $pdo->prepare("UPDATE `customers` SET `assigned_to` = ? WHERE `id` = ?")->execute([$newStaff, $customerId]);
+        }
+        if (!empty($queryId)) {
+            if ($onlyIfUnassigned) {
+                $pdo->prepare("UPDATE `queries` SET `assigned_to` = ?, `status` = IF(UPPER(COALESCE(`status`,'NEW')) IN ('RESOLVED','CONVERTED','DND','CLOSED'), `status`, 'ASSIGNED') WHERE `id` = ? AND (`assigned_to` IS NULL OR `assigned_to` = '' OR UPPER(`assigned_to`) = 'UNASSIGNED')")->execute([$newStaff, $queryId]);
+            } else {
+                $pdo->prepare("UPDATE `queries` SET `assigned_to` = ?, `status` = IF(UPPER(COALESCE(`status`,'NEW')) IN ('RESOLVED','CONVERTED','DND','CLOSED'), `status`, 'ASSIGNED') WHERE `id` = ?")->execute([$newStaff, $queryId]);
+            }
+        }
+        // Keep all queries for this customer synchronized with authoritative customer owner
+        $pdo->prepare("UPDATE `queries` SET `assigned_to` = ? WHERE `customer_id` = ?")->execute([$newStaff, $customerId]);
+
+        recordAssignmentHistory($pdo, $customerId, $queryId, $custAccount, $currentOwner, $newStaff, $type, $reason, $initiatedBy);
+
+        if ($startedTx) $pdo->commit();
+        return ['assigned' => true, 'owner' => $newStaff, 'previous' => $currentOwner];
+    } catch (Exception $e) {
+        if ($startedTx && $pdo->inTransaction()) $pdo->rollBack();
+        return ['assigned' => false, 'owner' => null, 'error' => $e->getMessage()];
+    }
+}
+
+/**
  * GRM WHATSAPP CRM — FULL BACKEND REST API (PHP + XAMPP MYSQL)
  * Provides comprehensive database endpoints for:
  * - CRM Full State Synchronization (MySQL + Local Storage)
@@ -1341,132 +1564,9 @@ if ($action === 'get_state' || $action === 'get_all') {
                 $delBizQStmt = $pdo->prepare("DELETE FROM `queries` WHERE `customer_name` IN ('WhatsApp Business #2', 'Bot (Auto-Reply)', 'GRM Garments')");
                 $delBizQStmt->execute();
 
-                // Phase 1 Self-Healing Table Synchronization: Maintain synchronized assigned_to columns
-                // 1. Sync queries.assigned_to -> customers.assigned_to (by customer_id and 10-digit phone)
-                $pdo->exec("
-                    UPDATE `customers` c 
-                    JOIN `queries` q ON (
-                        c.`id` = q.`customer_id` OR 
-                        (LENGTH(REPLACE(REPLACE(REPLACE(q.`customer_phone`, ' ', ''), '+', ''), '-', '')) >= 7 AND 
-                         RIGHT(REPLACE(REPLACE(REPLACE(c.`phone`, ' ', ''), '+', ''), '-', ''), 10) = RIGHT(REPLACE(REPLACE(REPLACE(q.`customer_phone`, ' ', ''), '+', ''), '-', ''), 10))
-                    )
-                    SET c.`assigned_to` = q.`assigned_to` 
-                    WHERE q.`assigned_to` IS NOT NULL 
-                      AND q.`assigned_to` != '' 
-                      AND q.`assigned_to` != 'UNASSIGNED' 
-                      AND (c.`assigned_to` IS NULL OR c.`assigned_to` = '' OR c.`assigned_to` = 'UNASSIGNED' OR c.`assigned_to` != q.`assigned_to`)
-                ");
-                // 2. Sync customers.assigned_to -> queries.assigned_to (by customer_id and 10-digit phone)
-                $pdo->exec("
-                    UPDATE `queries` q 
-                    JOIN `customers` c ON (
-                        q.`customer_id` = c.`id` OR 
-                        (LENGTH(REPLACE(REPLACE(REPLACE(c.`phone`, ' ', ''), '+', ''), '-', '')) >= 7 AND 
-                         RIGHT(REPLACE(REPLACE(REPLACE(q.`customer_phone`, ' ', ''), '+', ''), '-', ''), 10) = RIGHT(REPLACE(REPLACE(REPLACE(c.`phone`, ' ', ''), '+', ''), '-', ''), 10))
-                    )
-                    SET q.`assigned_to` = c.`assigned_to`, q.`status` = 'ASSIGNED' 
-                    WHERE c.`assigned_to` IS NOT NULL 
-                      AND c.`assigned_to` != '' 
-                      AND c.`assigned_to` != 'UNASSIGNED' 
-                      AND (q.`assigned_to` IS NULL OR q.`assigned_to` = '' OR q.`assigned_to` = 'UNASSIGNED')
-                ");
-
-                // 3. Auto-heal missing customer profiles from orphaned query records
-                try {
-                    $pdo->exec("
-                        INSERT INTO `customers` (`id`, `code`, `name`, `phone`, `whatsapp`, `customer_type`, `assigned_to`, `created_at`, `avatar`)
-                        SELECT DISTINCT
-                            COALESCE(NULLIF(q.`customer_id`, ''), CONCAT('cust_', RIGHT(REPLACE(REPLACE(REPLACE(q.`customer_phone`, ' ', ''), '+', ''), '-', ''), 10))),
-                            CONCAT('CUST-', RIGHT(REPLACE(REPLACE(REPLACE(COALESCE(NULLIF(q.`customer_phone`, ''), q.`customer_id`), ' ', ''), '+', ''), '-', ''), 10)),
-                            COALESCE(NULLIF(q.`customer_name`, ''), 'Customer'),
-                            COALESCE(NULLIF(q.`customer_phone`, ''), ''),
-                            COALESCE(NULLIF(q.`customer_phone`, ''), ''),
-                            'Live WhatsApp Lead',
-                            COALESCE(NULLIF(q.`assigned_to`, ''), 'UNASSIGNED'),
-                            COALESCE(q.`created_at`, NOW()),
-                            UPPER(SUBSTRING(COALESCE(NULLIF(q.`customer_name`, ''), 'CU'), 1, 2))
-                        FROM `queries` q
-                        WHERE (q.`customer_id` IS NOT NULL AND q.`customer_id` != '' AND q.`customer_id` NOT IN (SELECT `id` FROM `customers`))
-                          AND (LENGTH(REPLACE(REPLACE(REPLACE(q.`customer_phone`, ' ', ''), '+', ''), '-', '')) < 10 
-                               OR RIGHT(REPLACE(REPLACE(REPLACE(q.`customer_phone`, ' ', ''), '+', ''), '-', ''), 10) NOT IN (SELECT RIGHT(REPLACE(REPLACE(REPLACE(`phone`, ' ', ''), '+', ''), '-', ''), 10) FROM `customers` WHERE `phone` IS NOT NULL AND `phone` != ''))
-                          AND (q.`customer_name` IS NULL OR q.`customer_name` NOT IN ('GRM Garments', 'System', 'Bot (Auto-Reply)', 'WhatsApp Business #2'))
-                        ON DUPLICATE KEY UPDATE `name` = VALUES(`name`)
-                    ");
-                } catch (Exception $eAutoCust) {}
-
-                // 4. Automated Customer Deduplication & Profile Consolidation
-                // Merges duplicate customer records sharing the same 10-digit phone number
-                try {
-                    $dupPhonesStmt = $pdo->query("
-                        SELECT RIGHT(REPLACE(REPLACE(REPLACE(REPLACE(`phone`, ' ', ''), '+', ''), '-', ''), '(', ''), 10) AS p10, COUNT(*) AS cnt
-                        FROM `customers`
-                        WHERE `phone` IS NOT NULL AND `phone` != '' AND LENGTH(REPLACE(REPLACE(REPLACE(REPLACE(`phone`, ' ', ''), '+', ''), '-', ''), '(', '')) >= 10
-                        GROUP BY p10
-                        HAVING cnt > 1
-                    ");
-                    $dupPhones = $dupPhonesStmt ? $dupPhonesStmt->fetchAll(PDO::FETCH_ASSOC) : [];
-                    foreach ($dupPhones as $dp) {
-                        $p10 = $dp['p10'];
-                        if (empty($p10) || strlen($p10) < 10) continue;
-                        
-                        $cRecordsStmt = $pdo->prepare("
-                            SELECT * FROM `customers` 
-                            WHERE RIGHT(REPLACE(REPLACE(REPLACE(REPLACE(`phone`, ' ', ''), '+', ''), '-', ''), '(', ''), 10) = ? 
-                               OR RIGHT(REPLACE(REPLACE(REPLACE(REPLACE(`whatsapp`, ' ', ''), '+', ''), '-', ''), '(', ''), 10) = ?
-                            ORDER BY 
-                                CASE WHEN `name` NOT LIKE 'Customer%' AND `name` NOT LIKE 'WhatsApp Customer%' AND `name` != '' THEN 0 ELSE 1 END ASC,
-                                CASE WHEN `id` LIKE 'cust_%' THEN 0 ELSE 1 END ASC,
-                                COALESCE(`last_message_at`, `created_at`) DESC,
-                                `id` ASC
-                        ");
-                        $cRecordsStmt->execute([$p10, $p10]);
-                        $records = $cRecordsStmt->fetchAll(PDO::FETCH_ASSOC);
-                        
-                        if (count($records) > 1) {
-                            $canonical = $records[0];
-                            $canonicalId = $canonical['id'];
-                            
-                            $bestName = $canonical['name'];
-                            $bestAssigned = $canonical['assigned_to'];
-                            $maxUnread = (int)($canonical['unread_count'] ?? 0);
-                            $latestMsg = $canonical['last_message'];
-                            $latestMsgAt = $canonical['last_message_at'];
-                            
-                            $dupIds = [];
-                            for ($i = 1; $i < count($records); $i++) {
-                                $dup = $records[$i];
-                                $dupIds[] = $dup['id'];
-                                if ((empty($bestName) || strpos($bestName, 'Customer') === 0) && !empty($dup['name']) && strpos($dup['name'], 'Customer') !== 0) {
-                                    $bestName = $dup['name'];
-                                }
-                                if ((empty($bestAssigned) || $bestAssigned === 'UNASSIGNED') && !empty($dup['assigned_to']) && $dup['assigned_to'] !== 'UNASSIGNED') {
-                                    $bestAssigned = $dup['assigned_to'];
-                                }
-                                if ((int)($dup['unread_count'] ?? 0) > $maxUnread) {
-                                    $maxUnread = (int)$dup['unread_count'];
-                                }
-                                if (!empty($dup['last_message_at']) && (empty($latestMsgAt) || strtotime($dup['last_message_at']) > strtotime($latestMsgAt))) {
-                                    $latestMsg = $dup['last_message'];
-                                    $latestMsgAt = $dup['last_message_at'];
-                                }
-                            }
-                            
-                            $pdo->prepare("
-                                UPDATE `customers` 
-                                SET `name` = ?, `assigned_to` = ?, `unread_count` = ?, `last_message` = COALESCE(?, `last_message`), `last_message_at` = COALESCE(?, `last_message_at`)
-                                WHERE `id` = ?
-                            ")->execute([$bestName, $bestAssigned, $maxUnread, $latestMsg, $latestMsgAt, $canonicalId]);
-                            
-                            foreach ($dupIds as $oldId) {
-                                $pdo->prepare("UPDATE `messages` SET `customer_id` = ? WHERE `customer_id` = ?")->execute([$canonicalId, $oldId]);
-                                $pdo->prepare("UPDATE `queries` SET `customer_id` = ?, `customer_name` = ? WHERE `customer_id` = ?")->execute([$canonicalId, $bestName, $oldId]);
-                                $pdo->prepare("UPDATE `orders` SET `customer_id` = ?, `customer_name` = ? WHERE `customer_id` = ?")->execute([$canonicalId, $bestName, $oldId]);
-                                $pdo->prepare("UPDATE `followups` SET `customer_id` = ?, `customer_name` = ? WHERE `customer_id` = ?")->execute([$canonicalId, $bestName, $oldId]);
-                                $pdo->prepare("DELETE FROM `customers` WHERE `id` = ?")->execute([$oldId]);
-                            }
-                        }
-                    }
-                } catch (Exception $eDedupCust) {}
+                // Read-only guarantee: `get_all` must NEVER overwrite existing customer/query assignments
+                // or merge/delete customer records by 10-digit phone suffix.
+                // Use `action=audit_assignment_conflicts` to inspect any conflicting assignments or duplicates.
             } catch (Exception $ePurgeBiz) {}
         }
 
@@ -5698,21 +5798,68 @@ if ($action === 'update_outbound_whatsapp_id' && $_SERVER['REQUEST_METHOD'] === 
 }
 
 if ($action === 'auto_assign_settings') {
-    $cfgFile = __DIR__ . '/config/auto_assign_settings.json';
-    $existing = file_exists($cfgFile) ? json_decode(@file_get_contents($cfgFile), true) : [];
-    if (!is_array($existing)) $existing = [];
+    $existing = getAutoAssignSettings($pdo);
     if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $reqData = json_decode(file_get_contents('php://input'), true) ?: $_POST;
-        $enabled = array_key_exists('enabled', $reqData) ? (bool)$reqData['enabled'] : (array_key_exists('enabled', $existing) ? (bool)$existing['enabled'] : false);
-        $lowThreshold = array_key_exists('low_threshold', $reqData) ? max(0, (int)$reqData['low_threshold']) : (isset($existing['low_threshold']) ? max(0, (int)$existing['low_threshold']) : 0);
-        @file_put_contents($cfgFile, json_encode(['enabled' => $enabled, 'low_threshold' => $lowThreshold], JSON_PRETTY_PRINT), LOCK_EX);
-        echo json_encode(['status' => 'success', 'enabled' => $enabled, 'low_threshold' => $lowThreshold]);
+        $enabled = array_key_exists('enabled', $reqData) ? (bool)$reqData['enabled'] : (bool)$existing['enabled'];
+        $lowThreshold = array_key_exists('low_threshold', $reqData) ? max(0, (int)$reqData['low_threshold']) : (int)$existing['low_threshold'];
+        $updatedBy = $_SESSION['user']['id'] ?? ($_SESSION['user']['username'] ?? 'admin');
+        $saved = saveAutoAssignSettings($pdo, $enabled, $lowThreshold, $updatedBy);
+        echo json_encode(['status' => 'success', 'enabled' => $saved['enabled'], 'low_threshold' => $saved['low_threshold']]);
         exit;
     }
-    $enabled = array_key_exists('enabled', $existing) ? (bool)$existing['enabled'] : false;
-    $lowThreshold = isset($existing['low_threshold']) ? max(0, (int)$existing['low_threshold']) : 0;
-    echo json_encode(['status' => 'success', 'enabled' => $enabled, 'low_threshold' => $lowThreshold]);
+    echo json_encode(['status' => 'success', 'enabled' => (bool)$existing['enabled'], 'low_threshold' => (int)$existing['low_threshold']]);
     exit;
+}
+
+if ($action === 'audit_assignment_conflicts') {
+    if (empty($_SESSION['user']['id'])) {
+        http_response_code(401);
+        echo json_encode(['status' => 'error', 'message' => 'Authentication required']);
+        exit;
+    }
+    try {
+        $conflicts = [];
+        if ($pdo) {
+            $cStmt = $pdo->query("
+                SELECT c.id AS customer_id, c.name AS customer_name, c.phone, c.account_id,
+                       c.assigned_to AS customer_owner, q.id AS query_id, q.assigned_to AS query_owner
+                FROM `customers` c
+                JOIN `queries` q ON q.customer_id = c.id
+                WHERE c.assigned_to IS NOT NULL AND c.assigned_to != '' AND UPPER(c.assigned_to) != 'UNASSIGNED'
+                  AND q.assigned_to IS NOT NULL AND q.assigned_to != '' AND UPPER(q.assigned_to) != 'UNASSIGNED'
+                  AND c.assigned_to != q.assigned_to
+                LIMIT 200
+            ");
+            $conflicts = $cStmt ? $cStmt->fetchAll(PDO::FETCH_ASSOC) : [];
+
+            $dupStmt = $pdo->query("
+                SELECT COALESCE(NULLIF(account_id, ''), 'account_1') AS account_id,
+                       RIGHT(REPLACE(REPLACE(REPLACE(REPLACE(phone, ' ', ''), '+', ''), '-', ''), '(', ''), 10) AS phone10,
+                       COUNT(*) AS cnt,
+                       GROUP_CONCAT(CONCAT(id, ':', COALESCE(NULLIF(assigned_to, ''), 'UNASSIGNED')) SEPARATOR ', ') AS records
+                FROM `customers`
+                WHERE phone IS NOT NULL AND phone != '' AND LENGTH(REPLACE(REPLACE(REPLACE(REPLACE(phone, ' ', ''), '+', ''), '-', ''), '(', '')) >= 10
+                GROUP BY account_id, phone10
+                HAVING cnt > 1
+                LIMIT 200
+            ");
+            $duplicates = $dupStmt ? $dupStmt->fetchAll(PDO::FETCH_ASSOC) : [];
+        } else {
+            $duplicates = [];
+        }
+        echo json_encode([
+            'status' => 'success',
+            'conflict_count' => count($conflicts),
+            'conflicts' => $conflicts,
+            'duplicate_count' => count($duplicates),
+            'duplicates' => $duplicates
+        ]);
+        exit;
+    } catch (Exception $e) {
+        echo json_encode(['status' => 'error', 'message' => $e->getMessage()]);
+        exit;
+    }
 }
 
 if ($action === 'auto_assign_least_loaded' && $_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -5722,54 +5869,47 @@ if ($action === 'auto_assign_least_loaded' && $_SERVER['REQUEST_METHOD'] === 'PO
         exit;
     }
     try {
+        ensureAutoAssignSchema($pdo);
         $reqData = json_decode(file_get_contents('php://input'), true) ?: $_POST;
         $isPreview = !empty($reqData['preview']);
         $isAutoCheck = !empty($reqData['auto_check']);
         $limit = isset($reqData['limit']) && is_numeric($reqData['limit']) ? max(0, (int)$reqData['limit']) : 0;
 
-        $cfgFile = __DIR__ . '/config/auto_assign_settings.json';
-        $cfg = file_exists($cfgFile) ? json_decode(@file_get_contents($cfgFile), true) : null;
-        $autoEnabled = is_array($cfg) && array_key_exists('enabled', $cfg) ? (bool)$cfg['enabled'] : false;
-        $lowThreshold = is_array($cfg) && isset($cfg['low_threshold']) ? max(0, (int)$cfg['low_threshold']) : 0;
+        $cfg = getAutoAssignSettings($pdo);
+        $autoEnabled = (bool)$cfg['enabled'];
+        $lowThreshold = (int)$cfg['low_threshold'];
 
         if ($isAutoCheck && !$autoEnabled) {
             echo json_encode(['status' => 'success', 'auto_enabled' => false, 'low_threshold' => $lowThreshold, 'assigned_count' => 0]);
             exit;
         }
 
-        // 1. Fetch active staff members (exclude admin/Super Admin)
-        $staffStmt = $pdo->query("SELECT id, name, username, role, status FROM users WHERE (status IS NULL OR UPPER(status) = 'ACTIVE') AND LOWER(COALESCE(role, '')) NOT IN ('admin', 'super admin', 'superadmin') ORDER BY id ASC");
-        $staffRows = $staffStmt->fetchAll(PDO::FETCH_ASSOC);
-        if (empty($staffRows)) {
+        // 1. Fetch active staff workload using distinct customer threads
+        $wl = getStaffWorkloadCounts($pdo);
+        $loadMap = $wl['loadMap'];
+        $nameMap = $wl['nameMap'];
+        $roleMap = $wl['roleMap'];
+        if (empty($loadMap)) {
             echo json_encode(['status' => 'error', 'message' => 'No active staff members found to assign messages to.']);
             exit;
         }
+        $assignedNow = array_fill_keys(array_keys($loadMap), 0);
 
-        // 2. Count current active assigned queries per staff member
-        $loadMap = [];
-        $assignedNow = [];
-        $nameMap = [];
-        $roleMap = [];
-        foreach ($staffRows as $sr) {
-            $sid = (string)$sr['id'];
-            $loadMap[$sid] = 0;
-            $assignedNow[$sid] = 0;
-            $nameMap[$sid] = $sr['name'] ?: ($sr['username'] ?: $sid);
-            $roleMap[$sid] = $sr['role'] ?: 'Staff';
-        }
-
-        $cntStmt = $pdo->query("SELECT assigned_to, COUNT(*) AS cnt FROM queries WHERE assigned_to IS NOT NULL AND assigned_to != '' AND UPPER(assigned_to) != 'UNASSIGNED' AND UPPER(COALESCE(status, 'NEW')) NOT IN ('RESOLVED', 'CONVERTED', 'DND', 'CLOSED') GROUP BY assigned_to");
-        foreach ($cntStmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
-            $aid = (string)$row['assigned_to'];
-            if (isset($loadMap[$aid])) {
-                $loadMap[$aid] = (int)$row['cnt'];
+        // 2. Fetch genuinely unassigned queries (also check authoritative customers.assigned_to)
+        $qStmt = $pdo->query("
+            SELECT q.id, q.customer_id, q.account_id, c.assigned_to AS customer_owner
+            FROM `queries` q
+            LEFT JOIN `customers` c ON c.id = q.customer_id
+            WHERE (q.assigned_to IS NULL OR q.assigned_to = '' OR UPPER(q.assigned_to) = 'UNASSIGNED')
+            ORDER BY q.id ASC
+        ");
+        $allUnassigned = $qStmt ? $qStmt->fetchAll(PDO::FETCH_ASSOC) : [];
+        $genuinelyUnassignedCount = 0;
+        foreach ($allUnassigned as $row) {
+            if (isUnassignedValue($row['customer_owner'] ?? '')) {
+                $genuinelyUnassignedCount++;
             }
         }
-
-        // 3. Fetch unassigned queries (oldest first)
-        $qStmt = $pdo->query("SELECT id, customer_id FROM queries WHERE assigned_to IS NULL OR assigned_to = '' OR UPPER(assigned_to) = 'UNASSIGNED' ORDER BY id ASC");
-        $allUnassigned = $qStmt->fetchAll(PDO::FETCH_ASSOC);
-        $totalUnassigned = count($allUnassigned);
 
         if ($isPreview) {
             $staffList = [];
@@ -5787,54 +5927,82 @@ if ($action === 'auto_assign_least_loaded' && $_SERVER['REQUEST_METHOD'] === 'PO
             echo json_encode([
                 'status' => 'success',
                 'preview' => true,
-                'unassigned_count' => $totalUnassigned,
+                'unassigned_count' => $genuinelyUnassignedCount,
                 'staff' => $staffList
             ]);
             exit;
         }
 
-        if ($totalUnassigned === 0) {
+        if (empty($allUnassigned)) {
             echo json_encode(['status' => 'success', 'auto_enabled' => $autoEnabled, 'low_threshold' => $lowThreshold, 'assigned_count' => 0, 'message' => 'No unassigned messages found.', 'distribution' => []]);
             exit;
         }
 
-        $unassigned = ($limit > 0 && $limit < $totalUnassigned) ? array_slice($allUnassigned, 0, $limit) : $allUnassigned;
+        $unassigned = ($limit > 0 && $limit < count($allUnassigned)) ? array_slice($allUnassigned, 0, $limit) : $allUnassigned;
 
-        // 4. Acquire advisory lock so two admin tabs/requests cannot double-assign the same customer
+        // 3. Acquire advisory lock so two admin tabs/inbound requests cannot double-assign the same customer
         $gotLock = (int)$pdo->query("SELECT COALESCE(GET_LOCK('grm_auto_assign_lock', 2), 0)")->fetchColumn();
         if (!$gotLock) {
             echo json_encode(['status' => 'success', 'auto_enabled' => $autoEnabled, 'low_threshold' => $lowThreshold, 'assigned_count' => 0, 'message' => 'Auto-assign already running.']);
             exit;
         }
 
-        // Atomic UNASSIGNED guard guarantees only one staff member can ever win a query
-        $updQ = $pdo->prepare("UPDATE queries SET assigned_to = ? WHERE id = ? AND (assigned_to IS NULL OR assigned_to = '' OR UPPER(assigned_to) = 'UNASSIGNED')");
-        $updC = $pdo->prepare("UPDATE customers SET assigned_to = ? WHERE id = ? AND (assigned_to IS NULL OR assigned_to = '' OR UPPER(assigned_to) = 'UNASSIGNED')");
         $totalAssigned = 0;
+        $initiatedBy = $_SESSION['user']['id'] ?? ($_SESSION['user']['username'] ?? 'admin');
+        $processedCustomers = [];
 
         try {
             foreach ($unassigned as $uq) {
-                $bestId = null;
-                $bestLoad = PHP_INT_MAX;
-                foreach ($loadMap as $sid => $ld) {
-                    if ($lowThreshold > 0 && $ld >= $lowThreshold) {
-                        continue; // Staff already reached or exceeded admin's low threshold
-                    }
-                    if ($ld < $bestLoad) {
-                        $bestLoad = $ld;
-                        $bestId = $sid;
-                    }
-                }
-                if ($bestId === null) break;
+                $cid = $uq['customer_id'] ?? '';
+                $qid = $uq['id'];
+                $custOwner = $uq['customer_owner'] ?? '';
 
-                $updQ->execute([$bestId, $uq['id']]);
-                if ($updQ->rowCount() > 0) {
-                    if (!empty($uq['customer_id'])) {
-                        $updC->execute([$bestId, $uq['customer_id']]);
+                // Protect existing customer owner: if customer is already assigned, sync query to that SAME owner!
+                if (!empty($cid) && !isUnassignedValue($custOwner)) {
+                    $pdo->prepare("UPDATE `queries` SET `assigned_to` = ?, `status` = IF(UPPER(COALESCE(`status`,'NEW')) IN ('RESOLVED','CONVERTED','DND','CLOSED'), `status`, 'ASSIGNED') WHERE `id` = ? AND (`assigned_to` IS NULL OR `assigned_to` = '' OR UPPER(`assigned_to`) = 'UNASSIGNED')")
+                        ->execute([$custOwner, $qid]);
+                    continue;
+                }
+
+                if (!empty($cid) && isset($processedCustomers[$cid])) {
+                    // Same customer had multiple unassigned query rows: keep same staff
+                    $existingChosen = $processedCustomers[$cid];
+                    $pdo->prepare("UPDATE `queries` SET `assigned_to` = ?, `status` = IF(UPPER(COALESCE(`status`,'NEW')) IN ('RESOLVED','CONVERTED','DND','CLOSED'), `status`, 'ASSIGNED') WHERE `id` = ? AND (`assigned_to` IS NULL OR `assigned_to` = '' OR UPPER(`assigned_to`) = 'UNASSIGNED')")
+                        ->execute([$existingChosen, $qid]);
+                    continue;
+                }
+
+                $bestId = pickLeastLoadedEligibleStaff($pdo, $lowThreshold, $loadMap);
+                if ($bestId === null) break; // All eligible staff reached threshold
+
+                if (!empty($cid)) {
+                    $resAssign = assignCustomerAtomically(
+                        $pdo,
+                        $cid,
+                        $qid,
+                        $uq['account_id'] ?? null,
+                        $bestId,
+                        $isAutoCheck ? 'AUTO_BACKGROUND' : 'AUTO_MANUAL_TRIGGER',
+                        'Least-loaded auto-assign',
+                        $initiatedBy,
+                        true
+                    );
+                    if (!empty($resAssign['assigned'])) {
+                        $processedCustomers[$cid] = $bestId;
+                        $loadMap[$bestId]++;
+                        $assignedNow[$bestId]++;
+                        $totalAssigned++;
+                    } elseif (!empty($resAssign['preserved']) && !empty($resAssign['owner'])) {
+                        $processedCustomers[$cid] = $resAssign['owner'];
                     }
-                    $loadMap[$bestId]++;
-                    $assignedNow[$bestId]++;
-                    $totalAssigned++;
+                } else {
+                    $updQ = $pdo->prepare("UPDATE `queries` SET `assigned_to` = ? WHERE `id` = ? AND (`assigned_to` IS NULL OR `assigned_to` = '' OR UPPER(`assigned_to`) = 'UNASSIGNED')");
+                    $updQ->execute([$bestId, $qid]);
+                    if ($updQ->rowCount() > 0) {
+                        $loadMap[$bestId]++;
+                        $assignedNow[$bestId]++;
+                        $totalAssigned++;
+                    }
                 }
             }
         } finally {
@@ -5860,7 +6028,7 @@ if ($action === 'auto_assign_least_loaded' && $_SERVER['REQUEST_METHOD'] === 'PO
             'auto_enabled' => $autoEnabled,
             'low_threshold' => $lowThreshold,
             'assigned_count' => $totalAssigned,
-            'remaining_unassigned' => max(0, $totalUnassigned - $totalAssigned),
+            'remaining_unassigned' => max(0, $genuinelyUnassignedCount - $totalAssigned),
             'distribution' => $distribution
         ]);
         exit;
@@ -6690,9 +6858,13 @@ if ($action === 'receive_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     if ($pdo) {
         $cleanPhone = preg_replace('/[^0-9]/', '', $senderPhone);
         $clean10 = !empty($clean10) ? $clean10 : substr($cleanPhone, -10);
-        $custId = 'cust_' . ($clean10 ?: substr(uniqid(), -6));
+        $inboundAccountId = trim((string)($payload['account_id'] ?? 'account_1'));
+        if ($inboundAccountId === '') $inboundAccountId = 'account_1';
+        $custId = ($inboundAccountId === 'account_1')
+            ? ('cust_' . ($clean10 ?: substr(uniqid(), -6)))
+            : ('cust_' . ($clean10 ?: substr(uniqid(), -6)) . '_' . preg_replace('/[^a-zA-Z0-9_]/', '_', $inboundAccountId));
 
-        // 1. Check or insert customer profile (resilient with fallback)
+        // 1. Check or insert customer profile (scoped by account_id + normalized phone)
         $isCompanySender = false;
         try {
             $activeBizNums = $pdo->query("SELECT `phone_number` FROM `whatsapp_accounts` WHERE `status` = 'CONNECTED' AND `phone_number` != 'Awaiting Link'")->fetchAll(PDO::FETCH_COLUMN) ?: [];
@@ -6705,23 +6877,34 @@ if ($action === 'receive_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
             }
         } catch (Exception $eBizChk2) {}
 
+        $existingCustOwner = 'UNASSIGNED';
         if (!$isCompanySender) {
             try {
-                $checkCust = $pdo->prepare("SELECT `id`, `name`, `phone` FROM `customers` WHERE `id` = ? OR REPLACE(REPLACE(REPLACE(REPLACE(`phone`, ' ', ''), '+', ''), '-', ''), '(', '') LIKE ? OR REPLACE(REPLACE(REPLACE(REPLACE(`whatsapp`, ' ', ''), '+', ''), '-', ''), '(', '') LIKE ? LIMIT 1");
-                $checkCust->execute([$custId, "%$clean10", "%$clean10"]);
+                // Match by exact account-scoped ID or normalized phone within the same WhatsApp account
+                $checkCust = $pdo->prepare("
+                    SELECT `id`, `name`, `phone`, `assigned_to`
+                    FROM `customers`
+                    WHERE `id` = ?
+                       OR (COALESCE(NULLIF(`account_id`, ''), 'account_1') = ?
+                           AND (REPLACE(REPLACE(REPLACE(REPLACE(`phone`, ' ', ''), '+', ''), '-', ''), '(', '') LIKE ?
+                                OR REPLACE(REPLACE(REPLACE(REPLACE(`whatsapp`, ' ', ''), '+', ''), '-', ''), '(', '') LIKE ?))
+                    LIMIT 1
+                ");
+                $checkCust->execute([$custId, $inboundAccountId, "%$clean10", "%$clean10"]);
                 $existingCust = $checkCust->fetch();
 
                 if (!$existingCust) {
                     try {
                         $pdo->prepare("
-                            INSERT INTO `customers` (`id`, `code`, `name`, `phone`, `whatsapp`, `address`, `city`, `customer_type`, `tags`, `avatar`)
-                            VALUES (?, ?, ?, ?, ?, 'WhatsApp Customer', 'Online', 'New WhatsApp Customer', '[\"Live Inbound\"]', ?)
+                            INSERT INTO `customers` (`id`, `code`, `name`, `phone`, `whatsapp`, `address`, `city`, `customer_type`, `tags`, `account_id`, `assigned_to`, `avatar`)
+                            VALUES (?, ?, ?, ?, ?, 'WhatsApp Customer', 'Online', 'New WhatsApp Customer', '[\"Live Inbound\"]', ?, 'UNASSIGNED', ?)
                         ")->execute([
                             $custId,
                             'CUST-' . date('Y') . '-' . rand(1000, 999999),
                             $senderName,
                             $senderPhone,
                             $senderPhone,
+                            $inboundAccountId,
                             strtoupper(substr($senderName, 0, 2))
                         ]);
                     } catch (Exception $eCustFull) {
@@ -6738,6 +6921,9 @@ if ($action === 'receive_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
                     }
                 } else {
                     $custId = $existingCust['id'];
+                    if (!isUnassignedValue($existingCust['assigned_to'] ?? '')) {
+                        $existingCustOwner = $existingCust['assigned_to'];
+                    }
                     $custNeedUpdate = false;
                     $updatedCustName = $existingCust['name'];
                     $updatedCustPhone = $existingCust['phone'];
@@ -6865,46 +7051,56 @@ if ($action === 'receive_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 ->execute([$payload['account_id'] ?? 'account_1', $custId]);
         } catch (Exception $eCustAcc) {}
 
-        // 4. Update or insert query with full fallback protection
+        // 4. Update or insert query, preserving authoritative customer owner or running server-side Auto-Assign
+        $existingStaff = !isUnassignedValue($existingCustOwner ?? '') ? $existingCustOwner : 'UNASSIGNED';
+        $targetQid = null;
         try {
             $checkQ = $pdo->prepare("SELECT `id`, `unread_count`, `assigned_to` FROM `queries` WHERE `customer_id` = ? LIMIT 1");
             $checkQ->execute([$custId]);
             $existingQ = $checkQ->fetch();
 
             if ($existingQ) {
+                $targetQid = $existingQ['id'];
                 // ONLY increment unread_count if this is a brand-new genuine inbound message!
                 $newUnread = (int)($existingQ['unread_count'] ?? 0);
                 if ($isBrandNewMessage && !$isBot && $direction === 'inbound') {
                     $newUnread += 1;
                 }
-                $existingStaff = $existingQ['assigned_to'] ?? 'UNASSIGNED';
-                $newStatus = ($existingStaff !== 'UNASSIGNED') ? 'IN_PROGRESS' : 'NEW';
+                // Authoritative owner: preserve existing customer owner first, then existing query owner
+                if (isUnassignedValue($existingStaff) && !isUnassignedValue($existingQ['assigned_to'] ?? '')) {
+                    $existingStaff = $existingQ['assigned_to'];
+                }
+                $newStatus = !isUnassignedValue($existingStaff) ? 'IN_PROGRESS' : 'NEW';
                 try {
                     $pdo->prepare("
                         UPDATE `queries` 
-                        SET `unread_count` = ?, `last_message` = ?, `status` = ?,
+                        SET `unread_count` = ?, `last_message` = ?, `status` = ?, `assigned_to` = ?,
                             `customer_name` = COALESCE(NULLIF(?, ''), `customer_name`),
                             `customer_phone` = COALESCE(NULLIF(?, ''), `customer_phone`),
                             `account_id` = COALESCE(NULLIF(?, ''), `account_id`)
                         WHERE `id` = ?
-                    ")->execute([$newUnread, $messageText, $newStatus, $senderName, $senderPhone, $payload['account_id'] ?? 'account_1', $existingQ['id']]);
+                    ")->execute([$newUnread, $messageText, $newStatus, $existingStaff, $senderName, $senderPhone, $inboundAccountId, $existingQ['id']]);
                 } catch (Exception $eQUpdFull) {
                     $pdo->prepare("UPDATE `queries` SET `last_message` = ? WHERE `id` = ?")
                         ->execute([$messageText, $existingQ['id']]);
                 }
             } else {
                 $newQid = 'Q-' . date('Y') . '-' . rand(100000, 999999);
+                $targetQid = $newQid;
                 $initialUnread = ($isBrandNewMessage && !$isBot && $direction === 'inbound') ? 1 : 0;
+                $initStatus = !isUnassignedValue($existingStaff) ? 'ASSIGNED' : 'NEW';
                 try {
                     $pdo->prepare("
                         INSERT INTO `queries` (`id`, `customer_id`, `customer_name`, `customer_phone`, `account_id`, `assigned_to`, `status`, `priority`, `query_text`, `unread_count`, `last_message`, `created_at`)
-                        VALUES (?, ?, ?, ?, ?, 'UNASSIGNED', 'NEW', 'HIGH', ?, ?, ?, NOW())
+                        VALUES (?, ?, ?, ?, ?, ?, ?, 'HIGH', ?, ?, ?, NOW())
                     ")->execute([
                         $newQid, 
                         $custId, 
                         $senderName, 
                         $senderPhone, 
-                        $payload['account_id'] ?? 'account_1', 
+                        $inboundAccountId,
+                        $existingStaff,
+                        $initStatus,
                         $messageText, 
                         $initialUnread,
                         $messageText
@@ -6912,8 +7108,40 @@ if ($action === 'receive_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 } catch (Exception $eQInsFull) {
                     $pdo->prepare("
                         INSERT INTO `queries` (`id`, `customer_id`, `assigned_to`, `status`, `priority`, `query_text`, `unread_count`, `last_message`, `created_at`)
-                        VALUES (?, ?, 'UNASSIGNED', 'NEW', 'HIGH', ?, ?, ?, NOW())
-                    ")->execute([$newQid, $custId, $messageText, $initialUnread, $messageText]);
+                        VALUES (?, ?, ?, ?, 'HIGH', ?, ?, ?, NOW())
+                    ")->execute([$newQid, $custId, $existingStaff, $initStatus, $messageText, $initialUnread, $messageText]);
+                }
+            }
+
+            // Server-Side Auto-Assign on genuine new inbound message when customer is UNASSIGNED
+            // Works even when all admin browsers are closed; never touches already-assigned customers
+            if ($isBrandNewMessage && !$isBot && $direction === 'inbound' && isUnassignedValue($existingStaff)) {
+                $aaCfg = getAutoAssignSettings($pdo);
+                if (!empty($aaCfg['enabled'])) {
+                    $gotLock = (int)$pdo->query("SELECT COALESCE(GET_LOCK('grm_auto_assign_lock', 2), 0)")->fetchColumn();
+                    if ($gotLock) {
+                        try {
+                            $bestStaff = pickLeastLoadedEligibleStaff($pdo, (int)$aaCfg['low_threshold']);
+                            if ($bestStaff !== null) {
+                                $aaRes = assignCustomerAtomically(
+                                    $pdo,
+                                    $custId,
+                                    $targetQid,
+                                    $inboundAccountId,
+                                    $bestStaff,
+                                    'AUTO_INBOUND',
+                                    'Server-side auto-assign on inbound message',
+                                    'system',
+                                    true
+                                );
+                                if (!empty($aaRes['owner'])) {
+                                    $existingStaff = $aaRes['owner'];
+                                }
+                            }
+                        } finally {
+                            @$pdo->query("SELECT RELEASE_LOCK('grm_auto_assign_lock')");
+                        }
+                    }
                 }
             }
         } catch (Exception $eQMaster) {}
@@ -9223,7 +9451,13 @@ if ($action === 'assign_query' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     if ($pdo) {
+        ensureAutoAssignSchema($pdo);
+        $startedAssignTx = false;
         try {
+            if (!$pdo->inTransaction()) {
+                $pdo->beginTransaction();
+                $startedAssignTx = true;
+            }
             // 1. Resolve or Create Customer in MySQL
             $cData = null;
             if ($queryId) {
@@ -9313,10 +9547,25 @@ if ($action === 'assign_query' && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 ]);
             }
 
-            // Sync both customer and all queries for this customer (bidirectional persistence)
+            // Sync both customer and all queries for this customer atomically + record assignment history
+            $prevOwner = 'UNASSIGNED';
+            $custAccountId = null;
             if ($cid) {
+                $prevStmt = $pdo->prepare("SELECT `assigned_to`, `account_id` FROM `customers` WHERE `id` = ? FOR UPDATE");
+                $prevStmt->execute([$cid]);
+                $prevRow = $prevStmt->fetch(PDO::FETCH_ASSOC);
+                if ($prevRow) {
+                    $prevOwner = !isUnassignedValue($prevRow['assigned_to'] ?? '') ? $prevRow['assigned_to'] : 'UNASSIGNED';
+                    $custAccountId = $prevRow['account_id'] ?? null;
+                }
                 $pdo->prepare("UPDATE `customers` SET `assigned_to` = ? WHERE `id` = ?")->execute([$assignedTo, $cid]);
                 $pdo->prepare("UPDATE `queries` SET `assigned_to` = ?, `status` = ? WHERE `customer_id` = ?")->execute([$assignedTo, $status, $cid]);
+
+                if ($prevOwner !== $assignedTo) {
+                    $initiatedBy = $_SESSION['user']['id'] ?? ($_SESSION['user']['username'] ?? $user);
+                    $transferReason = $notes !== '' ? $notes : ($q['transfer_reason'] ?? 'Manual assignment/transfer');
+                    recordAssignmentHistory($pdo, $cid, $queryId, $custAccountId, $prevOwner, $assignedTo, 'MANUAL_TRANSFER', $transferReason, $initiatedBy);
+                }
 
                 // Initialize staff unread tracking for newly assigned lead if unread messages exist
                 if (!empty($assignedTo) && $assignedTo !== 'UNASSIGNED') {
@@ -9340,6 +9589,9 @@ if ($action === 'assign_query' && $_SERVER['REQUEST_METHOD'] === 'POST') {
             if ($queryId) {
                 $pdo->prepare("UPDATE `queries` SET `assigned_to` = ?, `status` = ? WHERE `id` = ?")->execute([$assignedTo, $status, $queryId]);
                 $pdo->prepare("UPDATE `customers` SET `assigned_to` = ? WHERE `id` = (SELECT `customer_id` FROM `queries` WHERE `id` = ?)")->execute([$assignedTo, $queryId]);
+            }
+            if ($startedAssignTx && $pdo->inTransaction()) {
+                $pdo->commit();
             }
 
             // Also synchronize live_messages_queue.json

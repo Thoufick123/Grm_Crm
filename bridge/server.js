@@ -1528,7 +1528,20 @@ async function initAccountSession(accountId, label = 'WhatsApp Account', options
             return accounts.get(accountId);
         }
         if (!distLock.acquired && distLock.dbUnavailable) {
-            console.warn(`[Distributed Lock - ${accountId}] Lock check skipped (${distLock.holder || 'API unreachable'}); continuing initialization.`);
+            logBridgeEvent('WARN', 'LOCK_API_UNAVAILABLE_RETRY', { account_id: accountId, reason: distLock.holder || 'API unreachable', error_code: 'SESSION_STORAGE_UNAVAILABLE' });
+            const existingAccObj = accounts.get(accountId);
+            if (existingAccObj) {
+                existingAccObj.status = 'SESSION_STORAGE_UNAVAILABLE';
+                broadcastAccountsUpdate();
+            }
+            lock.isConnecting = false;
+            accountLocks.set(accountId, lock);
+            const retryTimer = setTimeout(() => {
+                reconnectTimers.delete(accountId);
+                initAccountSession(accountId, label, options);
+            }, 6000);
+            reconnectTimers.set(accountId, retryTimer);
+            return accounts.get(accountId);
         }
     }
 
@@ -1557,6 +1570,8 @@ async function initAccountSession(accountId, label = 'WhatsApp Account', options
         connectedName: existingAcc?.connectedName || null,
         isStarting: true,
         intentionalLogout: false,
+        bootedAt: existingAcc?.bootedAt || Date.now(),
+        _postRestore401Retried: Boolean(existingAcc?._postRestore401Retried),
         lastActive: new Date().toISOString()
     };
 
@@ -1663,6 +1678,27 @@ async function initAccountSession(accountId, label = 'WhatsApp Account', options
                 if (isLoggedOut) {
                     clearReconnectTimer(accountId);
                     accountLocks.set(accountId, { isConnecting: false, attempts: 0 });
+                    const withinDeployWindow = (Date.now() - (accountObj.bootedAt || 0)) < 60000;
+                    if (withinDeployWindow && !accountObj._postRestore401Retried) {
+                        accountObj._postRestore401Retried = true;
+                        logBridgeEvent('WARN', 'WA_401_POST_DEPLOY_RETRY', { account_id: accountId, error_code: statusCode || 401 });
+                        try {
+                            sock.ev.removeAllListeners();
+                            sock.end();
+                        } catch (e) {}
+                        accountObj.sock = null;
+                        accountObj.status = 'RECONNECTING';
+                        accountObj.isStarting = false;
+                        broadcastAccountsUpdate();
+                        const retry401Timer = setTimeout(async () => {
+                            reconnectTimers.delete(accountId);
+                            await restoreSessionFromDb(accountId, sessionDir);
+                            initAccountSession(accountId, label, { ...options, forceQr: false });
+                        }, 5000);
+                        reconnectTimers.set(accountId, retry401Timer);
+                        return;
+                    }
+
                     logBridgeEvent('WARN', 'WA_LOGGED_OUT_401', { account_id: accountId, error_code: statusCode || 401 });
 
                     try {

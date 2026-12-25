@@ -73,6 +73,8 @@ $accUpdatesFile = __DIR__ . '/live_account_updates.json';
 $lastAccUpdatesMtime = file_exists($accUpdatesFile) ? (int)filemtime($accUpdatesFile) : 0;
 $assignsFile = __DIR__ . '/live_assignments_queue.json';
 $lastAssignsMtime = file_exists($assignsFile) ? (int)filemtime($assignsFile) : 0;
+$autoAssignSettingsFile = __DIR__ . '/live_auto_assign_settings.json';
+$lastAutoAssignMtime = file_exists($autoAssignSettingsFile) ? (int)filemtime($autoAssignSettingsFile) : 0;
 
 // Tell browser's EventSource to reconnect automatically in 1.5s if stream disconnects
 echo "retry: 1500\n\n";
@@ -401,6 +403,22 @@ while (true) {
             }
         }
         if ($maxStatusEpoch > $since) $since = $maxStatusEpoch;
+    }
+
+    // --- CHECK 6: Real-time Auto-Assign Settings Sync across Admin Tabs ---
+    if (file_exists($autoAssignSettingsFile)) {
+        $curAaMtime = (int)filemtime($autoAssignSettingsFile);
+        if ($curAaMtime > $lastAutoAssignMtime) {
+            $lastAutoAssignMtime = $curAaMtime;
+            $rawAa = @file_get_contents($autoAssignSettingsFile);
+            $aaData = $rawAa ? json_decode($rawAa, true) : null;
+            if (is_array($aaData)) {
+                echo "id: " . time() . "\n";
+                echo "event: auto_assign_settings_updated\n";
+                echo "data: " . json_encode($aaData, JSON_UNESCAPED_UNICODE) . "\n\n";
+                flush();
+            }
+        }
     }
 
     // --- EMIT REAL-TIME SSE EVENT WHEN NEW DATA ARRIVES ---
