@@ -2219,7 +2219,7 @@ if ($action === 'get_state' || $action === 'get_all') {
             }
         } catch (Exception $e) {}
 
-        echo json_encode([
+        $jsonOut = json_encode([
             "status" => "success",
             "source" => "MYSQL_DATABASE",
             "server_time" => time(),
@@ -2249,7 +2249,12 @@ if ($action === 'get_state' || $action === 'get_all') {
                 "currentUserId" => $currentUserId,
                 "maskingSettings" => $maskingSettings
             ]
-        ], JSON_UNESCAPED_UNICODE);
+        ], JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+        if ($jsonOut === false) {
+            echo json_encode(["status" => "error", "message" => "JSON encode failed: " . json_last_error_msg()]);
+        } else {
+            echo $jsonOut;
+        }
         exit;
     } catch (Exception $e) {
         // Return fallback from config file if MySQL is offline
@@ -2263,7 +2268,7 @@ if ($action === 'get_state' || $action === 'get_all') {
                 "whatsappAccount" => $configData,
                 "followups" => $fallbackFollowups
             ]
-        ]);
+        ], JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
         exit;
     }
 }
