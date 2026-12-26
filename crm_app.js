@@ -7826,7 +7826,7 @@ function applyRoleBasedAccessControl(user) {
     );
     // DND nav item hidden if no view access
     const _navDndEl = document.getElementById('nav-dnd');
-    if (_navDndEl) _navDndEl.style.display = canUserPerformAction('dnd', 'view') || isSuperAdmin ? '' : 'none';
+    if (_navDndEl) _navDndEl.style.display = canUserPerformAction('dnd', 'view') || isAdmin ? '' : 'none';
     if (hasAnySales) salesSection.classList.remove('hidden');
     else salesSection.classList.add('hidden');
   }
@@ -39561,7 +39561,8 @@ function updateBadgeCounters() {
     if (myCount === 0 && Array.isArray(CRM_STATE.customers)) {
       myCount = CRM_STATE.customers.filter(c => isAssignedToCurrentStaff(c, CURRENT_USER)).length;
     }
-    staffBannerQuota.innerText = `${myCount} msgs`;
+    const alignedBannerCount = window._LAST_INBOX_ALIGNED_COUNTS ? window._LAST_INBOX_ALIGNED_COUNTS.total : myCount;
+    staffBannerQuota.innerText = `${alignedBannerCount} msgs`;
   }
 
   const todayPct = Math.min(100, Math.round((totalReceivedToday / (target || 1)) * 100));
