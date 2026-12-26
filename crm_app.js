@@ -8519,12 +8519,9 @@ function renderInboxConversationList() {
   // Dynamically update counter pills in Inbox header (single source of truth — no DOM race condition)
   const countAllEl = document.getElementById('count-all');
   const liveBannerQuota = document.getElementById('staff-banner-quota');
-  let staffAllCount = customerCards.length;
-  if (isStaffWorkstation) {
-    const _staffCtx = (typeof getStaffFilterContext === 'function') ? getStaffFilterContext() : { isAdmin: false, isStaffMatch: () => false };
-    const _assignedQueriesCount = (CRM_STATE.queries || []).filter(q => q && _staffCtx.isStaffMatch(q.assignedTo || q.assigned_to)).length;
-    staffAllCount = _assignedQueriesCount > 0 ? _assignedQueriesCount : customerCards.length;
-    if (liveBannerQuota) liveBannerQuota.innerText = `${staffAllCount} msgs`;
+  const staffAllCount = customerCards.length;
+  if (isStaffWorkstation && liveBannerQuota) {
+    liveBannerQuota.innerText = `${staffAllCount} msgs`;
   }
   if (countAllEl) countAllEl.innerText = staffAllCount;
 
@@ -11758,7 +11755,8 @@ function updateBadgeCounters() {
   // 3. Followup count
   const followupEl = document.getElementById('badge-followup-count');
   if (followupEl) {
-    const dueCount = (CRM_STATE.followups || []).filter(f => f.status === 'PENDING').length;
+    const fuCtx = (typeof getStaffFilterContext === 'function') ? getStaffFilterContext() : { isAdmin: true, isStaffMatch: () => true };
+    const dueCount = (CRM_STATE.followups || []).filter(f => f && f.status === 'PENDING' && (fuCtx.isAdmin || fuCtx.isStaffMatch(f.assignedTo || f.assigned_to))).length;
     followupEl.innerText = `${dueCount} Due`;
   }
 
@@ -39470,7 +39468,8 @@ function updateBadgeCounters() {
 
   const followupEl = document.getElementById('badge-followup-count');
   if (followupEl) {
-    const dueCount = (CRM_STATE.followups || []).filter(f => f.status === 'PENDING').length;
+    const fuCtx = (typeof getStaffFilterContext === 'function') ? getStaffFilterContext() : { isAdmin: true, isStaffMatch: () => true };
+    const dueCount = (CRM_STATE.followups || []).filter(f => f && f.status === 'PENDING' && (fuCtx.isAdmin || fuCtx.isStaffMatch(f.assignedTo || f.assigned_to))).length;
     followupEl.innerText = `${dueCount} Due`;
   }
 
