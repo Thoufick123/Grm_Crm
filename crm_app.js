@@ -8632,10 +8632,17 @@ function renderInboxConversationList() {
     return String(b.customerId || '').localeCompare(String(a.customerId || ''));
   });
 
-  // Strict WhatsApp Web parity: Never automatically open or restore a customer chat on refresh!
-  // Only maintain ACTIVE_CUSTOMER_ID if the user had actively selected a visible conversation
+  // Keep ACTIVE_CUSTOMER_ID open when filtering (e.g. New Leads -> Replied after syncCustomerMessagesFromDB);
+  // only reset if the customer no longer exists or is no longer assigned to this staff workstation.
   if (ACTIVE_CUSTOMER_ID && !customerCards.some(c => c.customerId === ACTIVE_CUSTOMER_ID || String(c.customerId) === String(ACTIVE_CUSTOMER_ID))) {
-    ACTIVE_CUSTOMER_ID = null;
+    const activeIdStr = String(ACTIVE_CUSTOMER_ID);
+    const activeCust = (CRM_STATE.customers || []).find(c => c && String(c.id) === activeIdStr);
+    const activeQuery = (CRM_STATE.queries || []).find(q => q && (String(q.customerId) === activeIdStr || String(q.customer_id) === activeIdStr));
+    const stillExists = Boolean(activeCust || activeQuery);
+    const stillAllowed = !isStaffWorkstation || (activeCust && isAssignedToCurrentStaff(activeCust, currentUser)) || (activeQuery && isAssignedToCurrentStaff(activeQuery, currentUser));
+    if (!stillExists || !stillAllowed) {
+      ACTIVE_CUSTOMER_ID = null;
+    }
   }
 
   // Performance Guard: Skip full DOM regeneration if conversation list items haven't changed
