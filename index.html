@@ -999,8 +999,8 @@
     }
 
     @media (max-width: 767px) {
-      /* Mobile Chat Panel Layout: Ensure Chat Stream & Input are 100% visible */
-      #chat-center-panel {
+      /* Mobile Chat Panel Layout: Ensure Chat Stream & Input are 100% visible when open */
+      #chat-center-panel:not(.hidden) {
         display: flex !important;
         flex-direction: column !important;
         height: 100dvh !important;

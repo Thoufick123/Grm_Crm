@@ -1191,9 +1191,7 @@ setInterval(async () => {
                 label: accObj.label
             }).catch(e => ({ err: e.message }));
             if (process.env.DEBUG) console.log(`[Status Keeper] ${accId} (${accObj.connectedNumber}) -> synced:`, res?.message || res?.status);
-            const sDir = path.join(SESSIONS_BASE_DIR, accId);
-            backupAllSessionFiles(accId, sDir);
-        } else if (!accObj.intentionalLogout && accObj.status !== 'LOGGED_OUT' && accObj.status !== 'SCAN_QR' && !accObj.isStarting && !reconnectTimers.has(accId)) {
+        } else if (!accObj.intentionalLogout && accObj.status !== 'LOGGED_OUT' && accObj.status !== 'SCAN_QR' && accObj.status !== 'CONNECTION_CONFLICT' && !accObj.isStarting && !reconnectTimers.has(accId)) {
             if (hasRegisteredSession(accId)) {
                 console.log(`[Session Watchdog] ${accId} is ${accObj.status} with saved credentials; auto-reconnecting...`);
                 initAccountSession(accId, accObj.label || 'WhatsApp Account');
@@ -1466,10 +1464,10 @@ async function renewAccountLock(accountId, ttlSeconds = 90) {
             owner_id: BRIDGE_INSTANCE_ID,
             ttl_seconds: ttlSeconds
         });
-        if (res && res.status === 'success' && res.renewed === false) {
+        if (res && res.status === 'success' && res.renewed === false && res.holder && res.holder !== BRIDGE_INSTANCE_ID) {
             const accObj = accounts.get(accountId);
             if (accObj && accObj.status === 'CONNECTED') {
-                logBridgeEvent('WARN', 'DISTRIBUTED_LOCK_LOST', { account_id: accountId, error_code: 'CONNECTION_CONFLICT' });
+                logBridgeEvent('WARN', 'DISTRIBUTED_LOCK_LOST', { account_id: accountId, holder: res.holder, error_code: 'CONNECTION_CONFLICT' });
                 accObj.status = 'CONNECTION_CONFLICT';
                 if (accObj.sock) {
                     try { accObj.sock.ev.removeAllListeners(); accObj.sock.end(undefined); } catch (e) {}
@@ -1619,7 +1617,7 @@ async function initAccountSession(accountId, label = 'WhatsApp Account', options
             },
             browser: Browsers.windows('Chrome'),
             syncFullHistory: false, // Prevents loading heavy history that crashes or times out after 2 min
-            keepAliveIntervalMs: 25000, // Send keep-alive every 25s to keep socket alive stably
+            keepAliveIntervalMs: 15000, // Send keep-alive every 15s to prevent Hostinger NAT/proxy idle drops
             connectTimeoutMs: 60000,
             defaultQueryTimeoutMs: 60000,
             generateHighQualityLinkPreview: false,
