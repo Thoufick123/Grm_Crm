@@ -11088,6 +11088,14 @@ function updateCustomerQueryStatus(queryId, newStatus, notes = '', paymentData =
     query.statusLastEditedBy = staffName;
     query.statusLastEditedAt = timeFormatted;
     query.statusPrevious = oldStatus;
+    // Keep any duplicate query rows for the same customer in sync so Inbox card never displays a stale status
+    if (customer && Array.isArray(CRM_STATE.queries)) {
+      CRM_STATE.queries.forEach(qItem => {
+        if (qItem && (String(qItem.customerId) === String(customer.id) || String(qItem.customer_id) === String(customer.id))) {
+          qItem.status = newStatus;
+        }
+      });
+    }
     if (notes !== undefined && notes !== null) {
       query.statusNotes = notes;
     }
@@ -21832,9 +21840,16 @@ function handleCreateOrder(event) {
     customer.address = address;
   }
 
-  // Update linked query status
+  // Update linked query status across all matching customer queries
   if (query) {
     query.status = 'CONVERTED';
+  }
+  if (customer && Array.isArray(CRM_STATE.queries)) {
+    CRM_STATE.queries.forEach(qItem => {
+      if (qItem && (String(qItem.customerId) === String(customer.id) || String(qItem.customer_id) === String(customer.id))) {
+        qItem.status = 'CONVERTED';
+      }
+    });
   }
 
   // Generate WhatsApp chat confirmation message

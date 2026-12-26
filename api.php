@@ -7062,7 +7062,7 @@ if ($action === 'receive_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         $existingStaff = !isUnassignedValue($existingCustOwner ?? '') ? $existingCustOwner : 'UNASSIGNED';
         $targetQid = null;
         try {
-            $checkQ = $pdo->prepare("SELECT `id`, `unread_count`, `assigned_to` FROM `queries` WHERE `customer_id` = ? LIMIT 1");
+            $checkQ = $pdo->prepare("SELECT `id`, `unread_count`, `assigned_to`, `status` FROM `queries` WHERE `customer_id` = ? LIMIT 1");
             $checkQ->execute([$custId]);
             $existingQ = $checkQ->fetch();
 
@@ -7077,7 +7077,13 @@ if ($action === 'receive_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 if (isUnassignedValue($existingStaff) && !isUnassignedValue($existingQ['assigned_to'] ?? '')) {
                     $existingStaff = $existingQ['assigned_to'];
                 }
-                $newStatus = !isUnassignedValue($existingStaff) ? 'IN_PROGRESS' : 'NEW';
+                $curQStatus = strtoupper(trim((string)($existingQ['status'] ?? '')));
+                $preservedStatuses = ['CONVERTED', 'FOLLOW_UP', 'PAYMENT_PENDING', 'RESOLVED', 'DND', 'CLOSED'];
+                if (in_array($curQStatus, $preservedStatuses, true)) {
+                    $newStatus = $curQStatus;
+                } else {
+                    $newStatus = !isUnassignedValue($existingStaff) ? 'IN_PROGRESS' : 'NEW';
+                }
                 try {
                     $pdo->prepare("
                         UPDATE `queries` 
@@ -8814,6 +8820,15 @@ if ($action === 'save_order' && $_SERVER['REQUEST_METHOD'] === 'POST') {
             INSERT INTO `audit_logs` (`user`, `action`, `module`, `details`, `timestamp_str`)
             VALUES (?, ?, 'ORDERS', ?, ?)
         ")->execute([$createdBy, $auditAction, $auditDetails, date("h:i A")]);
+
+        // Persist CONVERTED status on linked customer queries when booking a new order
+        if (!$isEditUpdate && !empty($customerId)) {
+            $pdo->prepare("
+                UPDATE `queries`
+                SET `status` = 'CONVERTED'
+                WHERE `customer_id` = ? AND UPPER(COALESCE(`status`, 'NEW')) != 'DND'
+            ")->execute([$customerId]);
+        }
 
         $pdo->commit();
         echo json_encode(["status" => "success", "message" => $isEditUpdate ? "Order updated in MySQL" : "Order booked and stock reserved in MySQL", "order_id" => $orderId]);
