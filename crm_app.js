@@ -39335,8 +39335,9 @@ window.computeAlignedInboxCounts = function () {
     seenCustIds.add(String(cust.id));
 
     const isFu = query ? isFollowupQuery(query) : followupCustIds.has(String(cust.id));
-    const isNl = !isFu && (query ? isNewLeadQuery(query) : (!cust.assignedTo || cust.assignedTo === 'UNASSIGNED'));
-    const isUnassigned = (!query?.assignedTo || query.assignedTo === 'UNASSIGNED') && (!cust.assignedTo || cust.assignedTo === 'UNASSIGNED');
+    const isNl = !isFu && (query ? isNewLeadQuery(query) : (!cust.assignedTo || String(cust.assignedTo).toUpperCase() === 'UNASSIGNED'));
+    const effectiveOwner = query?.assignedTo || query?.assigned_to || cust.assignedTo || cust.assigned_to || 'UNASSIGNED';
+    const isUnassigned = !effectiveOwner || String(effectiveOwner).toUpperCase() === 'UNASSIGNED';
 
     uniquePersonMap.set(personKey, {
       customer: cust,
@@ -39443,10 +39444,11 @@ function updateBadgeCounters() {
     headerLiveCount.innerText = unreadUniqueCustomers;
   }
 
+  const effectiveUnassigned = window._LAST_INBOX_ALIGNED_COUNTS ? window._LAST_INBOX_ALIGNED_COUNTS.unassigned : unassignedCount;
   const countUnassigned = document.getElementById('count-unassigned');
-  if (countUnassigned) countUnassigned.innerText = unassignedCount;
+  if (countUnassigned) countUnassigned.innerText = effectiveUnassigned;
   const bulkUnassignedBadge = document.getElementById('badge-bulk-unassigned');
-  if (bulkUnassignedBadge) bulkUnassignedBadge.innerText = unassignedCount;
+  if (bulkUnassignedBadge) bulkUnassignedBadge.innerText = effectiveUnassigned;
 
   const countMy = document.getElementById('count-my');
   if (countMy) countMy.innerText = totalUniqueChats;
