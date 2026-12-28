@@ -5065,7 +5065,8 @@ function applyAuthoritativeDatabaseState(data) {
   // Persist cleaned conversations to sessionStorage
   if (typeof sessionStorage !== 'undefined' && CRM_STATE.conversations) {
     try {
-      sessionStorage.setItem('GRM_INBOX_CONVERSATIONS', JSON.stringify(CRM_STATE.conversations));
+      // MySQL-only single source of truth: removed full-conversation sessionStorage write
+      try { sessionStorage.removeItem('GRM_INBOX_CONVERSATIONS'); } catch (e) {}
     } catch (e) {}
   }
 
@@ -5343,22 +5344,14 @@ function initCRMState() {
   if (!CRM_STATE.conversations || typeof CRM_STATE.conversations !== 'object') CRM_STATE.conversations = {};
   if (typeof sessionStorage !== 'undefined') {
     try {
-      const cachedConvs = sessionStorage.getItem('GRM_INBOX_CONVERSATIONS');
-      if (cachedConvs) {
-        const parsed = JSON.parse(cachedConvs);
-        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-          CRM_STATE.conversations = parsed;
-        }
-      }
-      const cachedLines = sessionStorage.getItem('GRM_WHATSAPP_LINES') || (typeof localStorage !== 'undefined' ? localStorage.getItem('GRM_WHATSAPP_LINES') : null);
-      if (cachedLines) {
-        const parsedLines = JSON.parse(cachedLines);
-        if (Array.isArray(parsedLines) && parsedLines.length > 0) {
-          const cleanLines = parsedLines.filter(a => !isPhantomWhatsAppAccount(a));
-          CRM_STATE.whatsappLines = cleanLines;
-          MULTI_ACCOUNTS_STATE = cleanLines;
-        }
-      }
+      sessionStorage.removeItem('GRM_INBOX_CONVERSATIONS');
+      sessionStorage.removeItem('GRM_WHATSAPP_LINES');
+    } catch (e) {}
+  }
+  if (typeof localStorage !== 'undefined') {
+    try {
+      localStorage.removeItem('GRM_WHATSAPP_LINES');
+      localStorage.removeItem('CRM_STATE');
     } catch (e) {}
   }
 
@@ -5397,7 +5390,7 @@ function initCRMState() {
             }
           });
           if (dirty) {
-            localStorage.setItem('CRM_STATE', JSON.stringify(parsedState));
+            localStorage.removeItem('CRM_STATE');
           }
         }
       }
@@ -5510,37 +5503,19 @@ function saveCRMState(immediate = false) {
       localStorage.removeItem('GRM_CRM_STATE_V2');
       localStorage.removeItem('GRM_CRM_STATE');
 
-      // Keep recent in-memory conversation threads in sessionStorage for zero-latency instant chat rendering
-      if (typeof sessionStorage !== 'undefined' && CRM_STATE && CRM_STATE.conversations && typeof CRM_STATE.conversations === 'object') {
-        try {
-          const trimmedConvs = {};
-          for (const [cid, msgs] of Object.entries(CRM_STATE.conversations)) {
-            if (Array.isArray(msgs)) {
-              trimmedConvs[cid] = msgs.slice(-500).map(m => {
-                if (!m) return m;
-                let cleaned = m;
-                if (m.media_url && typeof m.media_url === 'string' && (m.media_url.startsWith('data:') || m.media_url.includes('"data:'))) {
-                  cleaned = { ...cleaned, media_url: '' };
-                }
-                if (Array.isArray(m.media_urls) && m.media_urls.some(u => typeof u === 'string' && u.startsWith('data:'))) {
-                  cleaned = { ...cleaned, media_urls: m.media_urls.filter(u => typeof u === 'string' && !u.startsWith('data:')) };
-                }
-                return cleaned;
-              });
-            }
-          }
-          sessionStorage.setItem('GRM_INBOX_CONVERSATIONS', JSON.stringify(trimmedConvs));
-        } catch (e) {}
-      }
+      // MySQL-only single source of truth: do NOT serialize all conversation threads into sessionStorage
+      // (eliminates main-thread freezes with 858+ chats and prevents stale browser-cached messages).
+      try {
+        if (typeof sessionStorage !== 'undefined') {
+          sessionStorage.removeItem('GRM_INBOX_CONVERSATIONS');
+        }
+      } catch (e) {}
 
-      // Keep multi-account lines synchronized in storage for 0ms instant display upon refresh
-      if (CRM_STATE && Array.isArray(CRM_STATE.whatsappLines) && CRM_STATE.whatsappLines.length > 0) {
-        try {
-          const linesJson = JSON.stringify(CRM_STATE.whatsappLines);
-          sessionStorage.setItem('GRM_WHATSAPP_LINES', linesJson);
-          localStorage.setItem('GRM_WHATSAPP_LINES', linesJson);
-        } catch (e) {}
-      }
+      // MySQL-only single source of truth: do NOT cache whatsappLines in browser storage
+      try {
+        if (typeof sessionStorage !== 'undefined') sessionStorage.removeItem('GRM_WHATSAPP_LINES');
+        if (typeof localStorage !== 'undefined') localStorage.removeItem('GRM_WHATSAPP_LINES');
+      } catch (e) {}
 
       if (typeof window !== 'undefined' && typeof window.broadcastCRMMutation === 'function') {
         window.broadcastCRMMutation('MUTATION');
@@ -8503,7 +8478,7 @@ function renderInboxConversationList() {
       (c.customer && (c.customer.isPaymentPending === true || c.customer.is_payment_pending === 1));
   };
 
-  const isNewLeadCard = c => (c.replyStatus || 'never_replied') === 'never_replied';
+  const isNewLeadCard = c => Number(c.unreadCount || c.unread_count || 0) > 0;
 
   // Show Admin pills (All, Assigned, Unassigned) or Staff pills (All, New Leads, Follow-up, Payment Pending)
   const _showEl = (id, show) => {
@@ -8596,7 +8571,7 @@ function renderInboxConversationList() {
     let emptyMsg = `No conversations recorded on ${lineName}`;
     if (isStaffWorkstation) {
       const staffName = currentUser ? (currentUser.name || 'your workstation') : 'your workstation';
-      if (INBOX_FILTER === 'new_leads') emptyMsg = `No unread new leads currently assigned to ${staffName}.`;
+      if (INBOX_FILTER === 'new_leads') emptyMsg = `No unread messages currently assigned to ${staffName}.`;
       else if (INBOX_FILTER === 'followup') emptyMsg = `No follow-ups currently scheduled for ${staffName}.`;
       else if (INBOX_FILTER === 'payment_pending') emptyMsg = `No payment pending chats for ${staffName}.`;
       else if (INBOX_FILTER === 'never_replied') emptyMsg = `No un-replied chats assigned to ${staffName}.`;
@@ -8604,7 +8579,7 @@ function renderInboxConversationList() {
       else if (INBOX_FILTER === 'replied') emptyMsg = `No replied chats for ${staffName} yet.`;
       else emptyMsg = `No customer chats assigned to ${staffName} yet. Super Admin will assign leads to your workstation.`;
     } else {
-      if (INBOX_FILTER === 'new_leads') emptyMsg = `No new leads currently in queue on ${lineName}`;
+      if (INBOX_FILTER === 'new_leads') emptyMsg = `No unread messages currently in queue on ${lineName}`;
       else if (INBOX_FILTER === 'followup') emptyMsg = `No follow-up conversations scheduled on ${lineName}`;
       else if (INBOX_FILTER === 'never_replied') emptyMsg = `No never-replied conversations on ${lineName}`;
       else if (INBOX_FILTER === 'awaiting_reply') emptyMsg = `No conversations awaiting reply on ${lineName}`;
@@ -8730,8 +8705,8 @@ function renderInboxConversationList() {
           <div class="flex items-center justify-between flex-wrap gap-1.5 mt-2 pt-1 border-t border-slate-100">
             <div class="flex items-center gap-1.5 flex-wrap">
               ${statusBadge}
-              ${(item.replyStatus || 'never_replied') === 'never_replied'
-                ? `<span class="bg-amber-50 text-amber-800 border border-amber-300 text-[9px] font-bold px-1.5 py-0.5 rounded">New Leads</span>`
+              ${Number(item.unreadCount || item.unread_count || 0) > 0
+                ? `<span class="bg-amber-50 text-amber-800 border border-amber-300 text-[9px] font-bold px-1.5 py-0.5 rounded">Unread</span>`
                 : (item.replyStatus === 'awaiting_reply'
                   ? `<span class="bg-rose-50 text-rose-700 border border-rose-300 text-[9px] font-bold px-1.5 py-0.5 rounded">Awaiting Reply</span>`
                   : `<span class="bg-emerald-50 text-emerald-700 border border-emerald-300 text-[9px] font-bold px-1.5 py-0.5 rounded">✓ Replied</span>`)}
@@ -13102,10 +13077,10 @@ function syncCustomerAutomationHistory(customer) {
 
   customer.automationHistory = uniqueActions.reverse().slice(0, 50);
 
-  // Always persist to dedicated localStorage backup for this customer
+  // MySQL-only: do NOT store per-customer automation/product history in localStorage
   try {
     if (customer.id) {
-      localStorage.setItem('GRM_TRACKED_PRODUCTS_' + customer.id, JSON.stringify(customer.automationHistory));
+      localStorage.removeItem('GRM_TRACKED_PRODUCTS_' + customer.id);
     }
   } catch (e) { }
 }
@@ -18035,19 +18010,22 @@ function handleConfirmAssignment(event) {
       })
     }).catch(() => { });
 
-    saveCRMState();
     closeModal('modal-staff-assign');
 
-    const msg = shouldReactivateFromDnd
-      ? `Query ${query.id} assigned to ${staff.name} and restored to active WhatsApp Inbox!`
-      : `Query ${query.id} successfully assigned to ${staff.name}!`;
-    
+    // Debounce heavy full-state localStorage serialization during rapid assignments
+    clearTimeout(window._assignSaveTimer);
+    window._assignSaveTimer = setTimeout(() => {
+      if (typeof saveCRMState === 'function') saveCRMState();
+    }, 300);
+
     playChime('inbound');
 
-    // Refresh UI
+    // Refresh only the visible/active view to prevent UI freeze on 800+ chats
+    const _curView = (typeof ACTIVE_VIEW !== 'undefined' && ACTIVE_VIEW) ? ACTIVE_VIEW : 'inbox';
+    window._FORCE_CONV_LIST_RENDER = true;
     renderInbox();
-    renderEnquiriesTable();
-    if (typeof renderDndModule === 'function') renderDndModule();
+    if (_curView === 'enquiries' && typeof renderEnquiriesTable === 'function') renderEnquiriesTable();
+    if (_curView === 'dnd' && typeof renderDndModule === 'function') renderDndModule();
     updateBadgeCounters();
   }
 }
@@ -48399,7 +48377,7 @@ async function handleExecuteBulkAssign() {
         broadcastWhatsAppSyncEvent(broadcastPayload);
       }
       try {
-        localStorage.setItem('GRM_LAST_BULK_ASSIGN', JSON.stringify(broadcastPayload));
+        localStorage.removeItem('GRM_LAST_BULK_ASSIGN');
       } catch (eStorage) {}
 
       if (typeof playChime === 'function') playChime('inbound');
