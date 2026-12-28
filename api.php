@@ -2033,6 +2033,19 @@ if ($action === 'get_state' || $action === 'get_all') {
                 $o['createdAt'] = $o['created_at'] ?? '';
             }
         }
+        // Lightweight orders count (always populated even on inbox scope so sidebar badge is accurate immediately on login)
+        $ordersCount = count($orders);
+        if ($isInboxScope) {
+            try {
+                if ($isRbacAdmin) {
+                    $ordersCount = (int)$pdo->query("SELECT COUNT(*) FROM `orders`")->fetchColumn();
+                } else {
+                    $ocStmt = $pdo->prepare("SELECT COUNT(*) FROM `orders` WHERE `staff_id` = ?");
+                    $ocStmt->execute([$currentUserId]);
+                    $ordersCount = (int)$ocStmt->fetchColumn();
+                }
+            } catch (Exception $eOC) {}
+        }
 
         // 8. Followups (SQL-level RBAC staff isolation — staff see only their own follow-ups)
         if ($isRbacAdmin) {
@@ -2234,6 +2247,7 @@ if ($action === 'get_state' || $action === 'get_all') {
                 "queryCounts" => $queryCounts,
                 "conversations" => (object)$conversations,
                 "orders" => $orders,
+                "ordersCount" => $ordersCount,
                 "followups" => $followups,
                 "auditLogs" => $auditLogs,
                 "categories" => $categories,

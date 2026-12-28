@@ -432,14 +432,7 @@ function initRolePermissionsState() {
   if (typeof CRM_STATE === 'undefined' || !CRM_STATE) return;
   if (!CRM_STATE.rolePermissions) {
     CRM_STATE.rolePermissions = {};
-    try {
-      const stored = localStorage.getItem('CRM_ROLE_PERMISSIONS');
-      if (stored) {
-        CRM_STATE.rolePermissions = JSON.parse(stored) || {};
-      }
-    } catch (e) {
-      CRM_STATE.rolePermissions = {};
-    }
+    try { localStorage.removeItem('CRM_ROLE_PERMISSIONS'); } catch (e) { }
   }
 
   // Ensure Super Admin always exists with full access
@@ -460,7 +453,7 @@ function initRolePermissionsState() {
     }
   });
   try {
-    localStorage.setItem('CRM_ROLE_PERMISSIONS', JSON.stringify(CRM_STATE.rolePermissions));
+    localStorage.removeItem('CRM_ROLE_PERMISSIONS');
   } catch (e) { }
 
   // Ensure any role held by staff (that is not a legacy demo role) is present in rolePermissions
@@ -1444,14 +1437,7 @@ function getCurrentUser() {
     user = CRM_AUTH_SESSION;
   } else if (typeof window !== 'undefined' && window.CRM_AUTH_SESSION) {
     user = window.CRM_AUTH_SESSION;
-  } else {
-    try {
-      const sessionStr = localStorage.getItem('GRM_CRM_SESSION') || sessionStorage.getItem('GRM_CRM_SESSION');
-      if (sessionStr) {
-        user = JSON.parse(sessionStr);
-        CURRENT_USER = user;
-      }
-    } catch (e) { }
+  // Rely on verified PHP session / in-memory CURRENT_USER only (no localStorage auth fallback)
   }
 
   if (!user) {
@@ -4638,6 +4624,9 @@ function applyAuthoritativeDatabaseState(data) {
   }
 
   // 4. Orders (Authoritative MySQL sync)
+  if (typeof data.ordersCount === 'number' && !isNaN(data.ordersCount)) {
+    CRM_STATE.ordersCount = data.ordersCount;
+  }
   if (Array.isArray(data.orders)) {
     CRM_STATE.orders = data.orders.map(o => ({
       id: o.id,
@@ -11742,10 +11731,12 @@ function updateBadgeCounters() {
     followupEl.innerText = `${dueCount} Due`;
   }
 
-  // 4. Orders count
+  // 4. Orders count (uses lightweight server ordersCount when orders array is lazy-loaded)
   const ordersEl = document.getElementById('badge-orders-count');
   if (ordersEl) {
-    const ordCount = (CRM_STATE.orders || []).length;
+    const ordCount = (Array.isArray(CRM_STATE.orders) && CRM_STATE.orders.length > 0)
+      ? CRM_STATE.orders.length
+      : (typeof CRM_STATE.ordersCount === 'number' ? CRM_STATE.ordersCount : 0);
     ordersEl.innerText = ordCount;
   }
 
@@ -38309,7 +38300,7 @@ window.handleToggleModuleAction = function (moduleKey, action, isChecked) {
   // Auto-persist permission changes immediately
   try {
     saveCRMState();
-    localStorage.setItem('CRM_ROLE_PERMISSIONS', JSON.stringify(CRM_STATE.rolePermissions));
+    try { localStorage.removeItem('CRM_ROLE_PERMISSIONS'); } catch (e) { }
     fetch('api.php?action=save_role_permissions', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -39694,7 +39685,7 @@ async function handleSaveCurrentTemplateChanges() {
   BROADCAST_PRESETS_DATA[currentKey].variables = { ...BROADCAST_CUSTOM_TAGS };
 
   try {
-    localStorage.setItem('GRM_CUSTOM_BROADCAST_TEMPLATES', JSON.stringify(BROADCAST_PRESETS_DATA));
+    localStorage.removeItem('GRM_CUSTOM_BROADCAST_TEMPLATES');
   } catch (e) { }
 
   const attachedImg = document.getElementById('bcast-image-url')?.value?.trim() || (BROADCAST_ATTACHED_IMAGE_DATA ? BROADCAST_ATTACHED_IMAGE_DATA.src : null);
@@ -39787,7 +39778,7 @@ async function confirmSaveCurrentAsNewTemplate() {
   BROADCAST_PRESETS_DATA[cleanKey] = newTpl;
 
   try {
-    localStorage.setItem('GRM_CUSTOM_BROADCAST_TEMPLATES', JSON.stringify(BROADCAST_PRESETS_DATA));
+    localStorage.removeItem('GRM_CUSTOM_BROADCAST_TEMPLATES');
   } catch (e) { }
 
   // Persist to MySQL Database!
@@ -39869,7 +39860,7 @@ async function confirmRenameBroadcastTemplate() {
   updateBroadcastTemplateTitleUI();
 
   try {
-    localStorage.setItem('GRM_CUSTOM_BROADCAST_TEMPLATES', JSON.stringify(BROADCAST_PRESETS_DATA));
+    localStorage.removeItem('GRM_CUSTOM_BROADCAST_TEMPLATES');
   } catch (e) { }
 
   // Persist rename to MySQL Database!
@@ -39929,7 +39920,7 @@ async function handleDeleteCurrentTemplate() {
     onConfirm: async () => {
       delete BROADCAST_PRESETS_DATA[currentKey];
       try {
-        localStorage.setItem('GRM_CUSTOM_BROADCAST_TEMPLATES', JSON.stringify(BROADCAST_PRESETS_DATA));
+        localStorage.removeItem('GRM_CUSTOM_BROADCAST_TEMPLATES');
       } catch (e) { }
 
       // Persist delete to MySQL Database!
@@ -39971,15 +39962,9 @@ function openBroadcastModal() {
     });
   }
 
-  // 2. Load saved custom templates from storage if present
+  // MySQL-only: clear legacy browser broadcast templates cache (loaded from broadcast_templates table)
   try {
-    const saved = localStorage.getItem('GRM_CUSTOM_BROADCAST_TEMPLATES');
-    if (saved) {
-      const parsed = JSON.parse(saved);
-      if (parsed && typeof parsed === 'object') {
-        BROADCAST_PRESETS_DATA = Object.assign({}, BROADCAST_PRESETS_DATA, parsed);
-      }
-    }
+    localStorage.removeItem('GRM_CUSTOM_BROADCAST_TEMPLATES');
   } catch (e) { }
 
   const initialKey = Object.keys(BROADCAST_PRESETS_DATA)[0] || 'festive_offer';
@@ -41025,7 +41010,7 @@ async function startAutomatedBroadcast() {
   BROADCAST_PRESETS_DATA[currentKey].variables = { ...BROADCAST_CUSTOM_TAGS };
 
   try {
-    localStorage.setItem('GRM_CUSTOM_BROADCAST_TEMPLATES', JSON.stringify(BROADCAST_PRESETS_DATA));
+    localStorage.removeItem('GRM_CUSTOM_BROADCAST_TEMPLATES');
   } catch (e) { }
 
   // Save template & dynamic values to MySQL DB!
@@ -50515,16 +50500,12 @@ window.clearAllBrowserCache = async function (btnEl) {
     btnEl.innerHTML = '<span class="material-symbols-outlined text-[15px] animate-spin">sync</span><span>Clearing...</span>';
   }
   try {
-    // 1. Preserve active login session key so PHP/CRM session stays intact across reload
-    const savedSession = localStorage.getItem('GRM_CRM_SESSION');
+    // 1. Preserve only harmless UI preference (active view); PHP session cookie stays intact automatically
     const savedView = localStorage.getItem('GRM_CRM_ACTIVE_VIEW');
 
     // 2. Clear localStorage and sessionStorage
     try { localStorage.clear(); } catch (e) {}
     try { sessionStorage.clear(); } catch (e) {}
-    if (savedSession) {
-      try { localStorage.setItem('GRM_CRM_SESSION', savedSession); } catch (e) {}
-    }
     if (savedView) {
       try { localStorage.setItem('GRM_CRM_ACTIVE_VIEW', savedView); } catch (e) {}
     }
