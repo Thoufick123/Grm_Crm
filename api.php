@@ -9595,6 +9595,20 @@ if ($action === 'assign_query' && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
                 $pdo->prepare("UPDATE `customers` SET `assigned_to` = ? WHERE `id` = ?")->execute([$assignedTo, $cid]);
                 $pdo->prepare("UPDATE `queries` SET `assigned_to` = ?, `status` = ? WHERE `customer_id` = ?")->execute([$assignedTo, $status, $cid]);
+                // Also sync any duplicate customer/query rows sharing the same 10-digit phone number
+                $syncPhoneRaw = $phone ?: ($cData['whatsapp'] ?? ($cData['phone'] ?? ''));
+                $syncPhoneDigits = preg_replace('/[^0-9]/', '', (string)$syncPhoneRaw);
+                if (strlen($syncPhoneDigits) >= 10) {
+                    $syncPhone10 = substr($syncPhoneDigits, -10);
+                    $dupCustStmt = $pdo->prepare("SELECT `id` FROM `customers` WHERE `id` != ? AND (RIGHT(REPLACE(REPLACE(REPLACE(REPLACE(`phone`, ' ', ''), '+', ''), '-', ''), '(', ''), 10) = ? OR RIGHT(REPLACE(REPLACE(REPLACE(REPLACE(`whatsapp`, ' ', ''), '+', ''), '-', ''), '(', ''), 10) = ?)");
+                    $dupCustStmt->execute([$cid, $syncPhone10, $syncPhone10]);
+                    $dupIds = $dupCustStmt->fetchAll(PDO::FETCH_COLUMN) ?: [];
+                    if (!empty($dupIds)) {
+                        $phMarks = implode(',', array_fill(0, count($dupIds), '?'));
+                        $pdo->prepare("UPDATE `customers` SET `assigned_to` = ? WHERE `id` IN ($phMarks)")->execute(array_merge([$assignedTo], $dupIds));
+                        $pdo->prepare("UPDATE `queries` SET `assigned_to` = ?, `status` = ? WHERE `customer_id` IN ($phMarks)")->execute(array_merge([$assignedTo, $status], $dupIds));
+                    }
+                }
 
                 if ($prevOwner !== $assignedTo) {
                     $initiatedBy = $_SESSION['user']['id'] ?? ($_SESSION['user']['username'] ?? $user);

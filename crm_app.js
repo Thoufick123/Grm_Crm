@@ -17946,8 +17946,31 @@ function handleConfirmAssignment(event) {
   if (query && staff) {
     const oldStaff = query.assignedTo;
     query.assignedTo = staffId;
+    query.assigned_to = staffId;
     if (customer) {
       customer.assignedTo = staffId;
+      customer.assigned_to = staffId;
+    }
+    // Keep any duplicate in-memory query/customer records with the same 10-digit phone in sync
+    const _assignPhone10 = customer ? String(customer.whatsapp || customer.phone || '').replace(/\D/g, '').slice(-10) : '';
+    if (_assignPhone10.length === 10) {
+      (CRM_STATE.customers || []).forEach(c => {
+        if (!c) return;
+        const p10 = String(c.whatsapp || c.phone || '').replace(/\D/g, '').slice(-10);
+        if (p10 === _assignPhone10) {
+          c.assignedTo = staffId;
+          c.assigned_to = staffId;
+        }
+      });
+      (CRM_STATE.queries || []).forEach(q => {
+        if (!q) return;
+        const qp10 = String(q.customerPhone || q.customer_phone || '').replace(/\D/g, '').slice(-10);
+        if (q.customerId === customer?.id || (qp10.length === 10 && qp10 === _assignPhone10)) {
+          q.assignedTo = staffId;
+          q.assigned_to = staffId;
+          if (q.status === 'NEW') q.status = 'ASSIGNED';
+        }
+      });
     }
 
     if (shouldReactivateFromDnd) {
@@ -17986,7 +18009,7 @@ function handleConfirmAssignment(event) {
       staff.activeQueries = (staff.activeQueries || 0) + 1;
     }
 
-    // Asynchronously sync query assignment to MySQL Database
+    // Sync query assignment to MySQL Database and verify confirmation (never fail silently)
     fetch('api.php?action=assign_query', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -17999,7 +18022,27 @@ function handleConfirmAssignment(event) {
         notes: note || query.statusNotes || '',
         user: CURRENT_USER?.name || 'Admin'
       })
-    }).catch(() => { });
+    })
+      .then(r => r.json().catch(() => null).then(d => ({ ok: r.ok, data: d })))
+      .then(({ ok, data }) => {
+        if (!ok || !data || data.status !== 'success') {
+          console.error('[assign_query] Failed to persist assignment:', data);
+          // Revert optimistic assignment so UI matches MySQL truth
+          query.assignedTo = oldStaff || 'UNASSIGNED';
+          query.assigned_to = oldStaff || 'UNASSIGNED';
+          if (customer) {
+            customer.assignedTo = oldStaff || 'UNASSIGNED';
+            customer.assigned_to = oldStaff || 'UNASSIGNED';
+          }
+          window._FORCE_CONV_LIST_RENDER = true;
+          renderInbox();
+          updateBadgeCounters();
+          alert((data && data.message) ? `Assignment failed: ${data.message}` : 'Assignment could not be saved to database. Please try again.');
+        }
+      })
+      .catch(err => {
+        console.error('[assign_query] Network error:', err);
+      });
 
     closeModal('modal-staff-assign');
 
