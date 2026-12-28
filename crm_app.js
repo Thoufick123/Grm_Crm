@@ -8544,12 +8544,21 @@ function renderInboxConversationList() {
 
   // Search filter
   if (searchQuery) {
-    customerCards = customerCards.filter(item =>
-      (item.customer && item.customer.name.toLowerCase().includes(searchQuery)) ||
-      (item.customer && item.customer.phone.includes(searchQuery)) ||
-      item.queryId.toLowerCase().includes(searchQuery) ||
-      item.lastMessage.toLowerCase().includes(searchQuery)
-    );
+    const searchDigits = searchQuery.replace(/\D/g, '');
+    customerCards = customerCards.filter(item => {
+      const cName = String(item.customer?.name || '').toLowerCase();
+      const cPhone = String(item.customer?.phone || '');
+      const cWa = String(item.customer?.whatsapp || '');
+      const cDigits = (cPhone + ' ' + cWa).replace(/\D/g, '');
+      const qId = String(item.queryId || '').toLowerCase();
+      const lMsg = String(item.lastMessage || '').toLowerCase();
+      return cName.includes(searchQuery) ||
+        cPhone.toLowerCase().includes(searchQuery) ||
+        cWa.toLowerCase().includes(searchQuery) ||
+        (searchDigits.length >= 3 && cDigits.includes(searchDigits)) ||
+        qId.includes(searchQuery) ||
+        lMsg.includes(searchQuery);
+    });
   }
 
   if (customerCards.length === 0) {
