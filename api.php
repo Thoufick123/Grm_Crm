@@ -170,10 +170,11 @@ function cleanWhatsAppPhone($rawInput) {
         }
     }
 
-    // Strip trailing device index 0 (e.g. 9181240385850 -> 918124038585, or 81240385850 -> 8124038585)
-    if (strlen($digits) === 13 && strpos($digits, '91') === 0 && substr($digits, -1) === '0') {
+    // Strip trailing WhatsApp device index (0-9) when a valid Indian mobile prefix is followed by an extra digit
+    // e.g. 9195009046382 -> 919500904638, or 95009046382 -> 9500904638
+    if (strlen($digits) === 13 && strpos($digits, '91') === 0 && preg_match('/^[6-9]/', substr($digits, 2, 1))) {
         $digits = substr($digits, 0, 12);
-    } else if (strlen($digits) === 11 && substr($digits, -1) === '0' && substr($digits, 0, 1) !== '0') {
+    } else if (strlen($digits) === 11 && preg_match('/^[6-9]/', substr($digits, 0, 1))) {
         $digits = substr($digits, 0, 10);
     }
 

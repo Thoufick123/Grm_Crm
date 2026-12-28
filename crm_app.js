@@ -6007,10 +6007,11 @@ function normalizeWhatsAppPhone(rawInput) {
     }
   }
 
-  // Strip trailing device index 0 (e.g. 9181240385850 -> 918124038585, or 81240385850 -> 8124038585)
-  if (digits.length === 13 && digits.startsWith('91') && digits.endsWith('0')) {
+  // Strip trailing WhatsApp device index (0-9) when a valid Indian mobile prefix is followed by an extra digit
+  // e.g. 9195009046382 -> 919500904638, or 95009046382 -> 9500904638
+  if (digits.length === 13 && digits.startsWith('91') && /^[6-9]/.test(digits.slice(2, 3))) {
     digits = digits.slice(0, 12);
-  } else if (digits.length === 11 && digits.endsWith('0') && !digits.startsWith('0')) {
+  } else if (digits.length === 11 && /^[6-9]/.test(digits.slice(0, 1))) {
     digits = digits.slice(0, 10);
   }
 
@@ -12464,10 +12465,11 @@ function extract10Digits(val) {
   if (str.includes(':')) str = str.split(':')[0];
   let digits = str.replace(/[^0-9]/g, '');
 
-  // Strip trailing device index 0 (e.g. 9181240385850 -> 918124038585, or 81240385850 -> 8124038585)
-  if (digits.length === 13 && digits.startsWith('91') && digits.endsWith('0')) {
+  // Strip trailing WhatsApp device index (0-9) when a valid Indian mobile prefix is followed by an extra digit
+  // e.g. 9195009046382 -> 919500904638, or 95009046382 -> 9500904638
+  if (digits.length === 13 && digits.startsWith('91') && /^[6-9]/.test(digits.slice(2, 3))) {
     digits = digits.slice(0, 12);
-  } else if (digits.length === 11 && digits.endsWith('0') && !digits.startsWith('0')) {
+  } else if (digits.length === 11 && /^[6-9]/.test(digits.slice(0, 1))) {
     digits = digits.slice(0, 10);
   }
 
@@ -13916,7 +13918,7 @@ function renderCustomer360Panel() {
   const valAltPhone = (draft && draft.altPhone !== undefined) ? draft.altPhone : (customer.altPhone || customer.alt_phone || '');
   const displayInputPhone = isEditing 
     ? extract10Digits(valPhone) 
-    : (formatPhoneNumberPretty(valPhone) || valPhone);
+    : formatPhoneNumberPretty(valPhone);
   const displayInputAltPhone = isEditing 
     ? extract10Digits(valAltPhone) 
     : (valAltPhone ? formatPhoneNumberPretty(valAltPhone) : '');
