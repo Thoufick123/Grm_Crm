@@ -8839,6 +8839,14 @@ function renderInboxConversationList() {
     if (/^Customer \([0-5]\d{3}\)$/.test(custDisplayName)) {
       custDisplayName = 'WhatsApp Customer';
     }
+    if (/^(Customer|WhatsApp Customer)$/i.test(custDisplayName.trim())) {
+      const pDigitsName = String(displayPhone || rawPhone || '').replace(/\D/g, '');
+      const idDigitsName = String(item.customerId || '').replace(/\D/g, '');
+      const suffix4 = pDigitsName.length >= 4 ? pDigitsName.slice(-4) : (idDigitsName.length >= 4 ? idDigitsName.slice(-4) : '');
+      if (suffix4) {
+        custDisplayName = displayPhone ? `Customer (${suffix4})` : `Customer (ID #${suffix4})`;
+      }
+    }
 
     // Feature 2: WhatsApp-style Notification Badge beside customer name (1-99, 99+)
     const unreadNum = Number(item.unreadCount || 0);
@@ -9636,6 +9644,16 @@ function renderChatHeader() {
 
   const isRevealed = REVEALED_CUSTOMERS.has(customer.id);
   const displayPhone = formatDisplayPhone(customer.whatsapp || customer.phone, customer.id);
+  let headerDisplayName = customer.name || 'Customer';
+  if (/^(Customer|WhatsApp Customer)$/i.test(String(headerDisplayName).trim())) {
+    const hPDigits = String(displayPhone || customer.whatsapp || customer.phone || '').replace(/\D/g, '');
+    const hIdDigits = String(customer.id || '').replace(/\D/g, '');
+    const hSuffix4 = hPDigits.length >= 4 ? hPDigits.slice(-4) : (hIdDigits.length >= 4 ? hIdDigits.slice(-4) : '');
+    if (hSuffix4) {
+      headerDisplayName = displayPhone ? `Customer (${hSuffix4})` : `Customer (ID #${hSuffix4})`;
+    }
+  }
+  const headerSubLabel = displayPhone || `WhatsApp Privacy ID: ${String(customer.id || '').replace(/^cust_/, '') || 'Unknown'}`;
 
   bar.innerHTML = `
     <div class="flex items-center gap-1.5 sm:gap-2.5 min-w-0 flex-1">
@@ -9647,10 +9665,10 @@ function renderChatHeader() {
       </div>
       <div class="min-w-0 flex-1">
         <div class="flex items-center gap-1.5 min-w-0">
-          <h3 class="font-bold text-xs sm:text-sm text-slate-900 truncate" title="${escapeHtml(customer.name)}">${escapeHtml(customer.name)}</h3>
+          <h3 class="font-bold text-xs sm:text-sm text-slate-900 truncate" title="${escapeHtml(headerDisplayName)}">${escapeHtml(headerDisplayName)}</h3>
         </div>
         <div class="flex items-center gap-1.5 text-[11px] text-slate-500 font-medium mt-0.5">
-          <span class="font-mono text-emerald-700 font-bold text-[11px] whitespace-nowrap">${displayPhone}</span>
+          <span class="font-mono ${displayPhone ? 'text-emerald-700 font-bold' : 'text-amber-700 font-semibold'} text-[11px] whitespace-nowrap">${escapeHtml(headerSubLabel)}</span>
         </div>
       </div>
     </div>
