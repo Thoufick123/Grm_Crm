@@ -8165,7 +8165,13 @@ function renderInboxConversationList() {
   if (!container || !CRM_STATE || !CRM_STATE.customers) return;
 
   const t = window.t || ((k, f) => f || k);
-  const searchQuery = (document.getElementById('chat-search-input')?.value || '').toLowerCase();
+  const rawSearchQuery = (document.getElementById('chat-search-input')?.value || '').trim().toLowerCase();
+  const searchMeta = (typeof getEffectiveInboxSearch === 'function')
+    ? getEffectiveInboxSearch(rawSearchQuery)
+    : { activeQuery: rawSearchQuery, showHint: false };
+  const searchQuery = searchMeta.activeQuery;
+  const hintEl = document.getElementById('chat-search-hint');
+  if (hintEl) hintEl.classList.toggle('hidden', !searchMeta.showHint);
 
   // High-Performance O(1) Lookup Maps (Replaces O(N³) nested loops to handle 10,000+ customers at 60 FPS)
   const queryByCustId = new Map();
@@ -8576,7 +8582,7 @@ function renderInboxConversationList() {
       return cName.includes(searchQuery) ||
         cPhone.toLowerCase().includes(searchQuery) ||
         cWa.toLowerCase().includes(searchQuery) ||
-        (searchDigits.length >= 3 && cDigits.includes(searchDigits)) ||
+        (searchDigits.length >= 5 && cDigits.includes(searchDigits)) ||
         qId.includes(searchQuery) ||
         lMsg.includes(searchQuery);
     });
@@ -39671,19 +39677,53 @@ function updateBadgeCounters() {
 }
 window.updateBadgeCounters = updateBadgeCounters;
 
-let _filterConvTimer = null;
-function filterConversations(val) {
-  if (_filterConvTimer) clearTimeout(_filterConvTimer);
-  _filterConvTimer = setTimeout(() => {
-    const qListEl = document.getElementById('conversation-list-container');
-  if (qListEl) {
-    qListEl._lastRenderedFingerprint = null;
-    qListEl._lastQueueFp = null;
+function getEffectiveInboxSearch(rawVal) {
+  const trimmed = String(rawVal || '').trim().toLowerCase();
+  if (!trimmed) return { activeQuery: '', showHint: false };
+  const isPhoneOnly = /^[+\d\s\-()]+$/.test(trimmed);
+  if (isPhoneOnly) {
+    const digits = trimmed.replace(/\D/g, '');
+    if (digits.length < 5) {
+      return { activeQuery: '', showHint: digits.length > 0 };
+    }
+    return { activeQuery: trimmed, showHint: false };
   }
-  window._FORCE_INBOX_RE_RENDER = true;
-  renderInboxConversationList();
-  window._FORCE_INBOX_RE_RENDER = false;
-  }, 100);
+  if (trimmed.length < 2) {
+    return { activeQuery: '', showHint: false };
+  }
+  return { activeQuery: trimmed, showHint: false };
+}
+window.getEffectiveInboxSearch = getEffectiveInboxSearch;
+
+let _filterConvTimer = null;
+let _lastAppliedInboxSearch = '';
+function filterConversations(val, ev) {
+  if (_filterConvTimer) clearTimeout(_filterConvTimer);
+  const meta = getEffectiveInboxSearch(val);
+  const hintEl = document.getElementById('chat-search-hint');
+  if (hintEl) hintEl.classList.toggle('hidden', !meta.showHint);
+
+  const applyFilter = () => {
+    // Skip re-rendering the entire inbox if effective search didn't change (e.g. typing digits 1→4)
+    if (meta.activeQuery === _lastAppliedInboxSearch && !(ev && ev.key === 'Enter')) {
+      return;
+    }
+    _lastAppliedInboxSearch = meta.activeQuery;
+    const qListEl = document.getElementById('conversation-list-container');
+    if (qListEl) {
+      qListEl._lastRenderedFingerprint = null;
+      qListEl._lastQueueFp = null;
+    }
+    window._FORCE_INBOX_RE_RENDER = true;
+    renderInboxConversationList();
+    window._FORCE_INBOX_RE_RENDER = false;
+  };
+
+  if (ev && ev.key === 'Enter') {
+    applyFilter();
+  } else {
+    _filterConvTimer = setTimeout(applyFilter, 250);
+  }
 }
 
 function toggleNotificationDrawer() {

@@ -2090,11 +2090,12 @@
               <div class="relative min-w-0">
                 <span
                   class="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-[18px]">search</span>
-                <input type="text" id="chat-search-input" onkeyup="filterConversations(this.value)"
+                <input type="text" id="chat-search-input" onkeyup="filterConversations(this.value, event)"
                   placeholder="Search customer, phone, SKU, Query ID..."
                   data-i18n-placeholder="inbox.search_placeholder"
                   class="w-full pl-9 pr-3 py-1.5 text-xs bg-white rounded-lg border border-slate-300 focus:outline-none focus:ring-1 focus:ring-brand-wa shadow-sm placeholder:text-slate-400 font-medium">
               </div>
+              <p id="chat-search-hint" class="hidden text-[10px] font-semibold text-amber-700 px-1 -mt-1">Type at least 5 digits to filter by phone number</p>
 
               <!-- Filter Pills: Admin (All, Assigned, Unassigned) | Staff (All, New Leads, Follow-up, Payment Pending) -->
               <div class="flex items-center gap-1.5 overflow-x-auto pb-0.5 text-xs min-w-0 custom-chat-scroll">
