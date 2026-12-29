@@ -1749,8 +1749,12 @@ if ($action === 'get_state' || $action === 'get_all') {
             $customers[] = $c;
         }
 
-        // 5. Queries (SQL-level RBAC staff isolation — return all active chats so live 1,000+ inbox counts never truncate at 500)
-        $queriesLimitSql = '';
+        // 5. Queries (SQL-level RBAC staff isolation + optional true pagination via q_limit/q_offset; defaults to all so exact totals never truncate)
+        $qLimitParam = isset($_GET['q_limit']) ? max(0, (int)$_GET['q_limit']) : 0;
+        $qOffsetParam = isset($_GET['q_offset']) ? max(0, (int)$_GET['q_offset']) : 0;
+        $queriesLimitSql = ($qLimitParam > 0 && $limitParam !== 'all' && empty($_GET['export']))
+            ? " LIMIT {$qLimitParam} OFFSET {$qOffsetParam}"
+            : '';
         if ($hasAccountFilter && $isRbacAdmin) {
             $qStmt = $pdo->prepare("SELECT * FROM `queries` WHERE `account_id` = ? ORDER BY `created_at` DESC{$queriesLimitSql}");
             $qStmt->bindValue(1, $accountFilter, PDO::PARAM_STR);
@@ -1991,7 +1995,11 @@ if ($action === 'get_state' || $action === 'get_all') {
         // 7. Orders (SQL-level RBAC staff isolation + pagination limit & large inline base64 screenshot guard)
         $orders = [];
         if (!$isInboxScope) {
-            $ordersLimitSql = '';
+            $oLimitParam = isset($_GET['o_limit']) ? max(0, (int)$_GET['o_limit']) : 0;
+            $oOffsetParam = isset($_GET['o_offset']) ? max(0, (int)$_GET['o_offset']) : 0;
+            $ordersLimitSql = ($oLimitParam > 0 && $limitParam !== 'all' && empty($_GET['export']))
+                ? " LIMIT {$oLimitParam} OFFSET {$oOffsetParam}"
+                : '';
             if ($isRbacAdmin) {
                 $oStmt = $pdo->query("SELECT * FROM `orders` ORDER BY `created_at` DESC, `id` DESC{$ordersLimitSql}");
             } else {
@@ -2247,6 +2255,14 @@ if ($action === 'get_state' || $action === 'get_all') {
                 "customers" => $customers,
                 "queries" => $queries,
                 "queryCounts" => $queryCounts,
+                "pagination" => [
+                    "queries_loaded" => count($queries),
+                    "queries_total" => (int)($queryCounts['total'] ?? count($queries)),
+                    "has_more_queries" => (isset($qLimitParam) && $qLimitParam > 0) ? ((($qOffsetParam ?? 0) + count($queries)) < (int)($queryCounts['total'] ?? 0)) : false,
+                    "orders_loaded" => count($orders),
+                    "orders_total" => isset($ordersCount) ? (int)$ordersCount : count($orders),
+                    "has_more_orders" => (isset($oLimitParam) && $oLimitParam > 0 && isset($ordersCount)) ? ((($oOffsetParam ?? 0) + count($orders)) < (int)$ordersCount) : false
+                ],
                 "conversations" => (object)$conversations,
                 "orders" => $orders,
                 "ordersCount" => $ordersCount,

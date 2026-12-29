@@ -8640,9 +8640,37 @@ function renderInboxConversationList() {
     }
   }
 
-  // Performance Guard: Skip full DOM regeneration if conversation list items haven't changed
-  const convListFp = `${INBOX_FILTER}#${searchQuery}#${ACTIVE_CUSTOMER_ID}#` +
-    customerCards.map(c => `${c.customerId}:${c.unreadCount}:${c.lastTimeEpoch}:${c.lastTime || c.createdAt}:${c.status}:${c.assignedTo}:${c.replyStatus || 'never_replied'}`).join(';');
+  // Performance Guard + Lazy Pagination (50 DOM cards initially + Load More / infinite scroll)
+  // Badge counters (All/Assigned/Unassigned/Unread) above ALWAYS reflect the full true totals.
+  const filterKey = `${INBOX_FILTER}#${searchQuery}`;
+  if (window._INBOX_LAST_FILTER_KEY !== filterKey) {
+    window._INBOX_LAST_FILTER_KEY = filterKey;
+    window._INBOX_VISIBLE_LIMIT = 50;
+  }
+  const totalCardCount = customerCards.length;
+  const visibleLimit = Math.max(50, Number(window._INBOX_VISIBLE_LIMIT) || 50);
+  const visibleCards = customerCards.slice(0, visibleLimit);
+  const remainingCards = Math.max(0, totalCardCount - visibleCards.length);
+
+  // One-time infinite scroll listener: auto-loads next 50 cards near bottom of scroll container
+  if (!container._lazyScrollBound) {
+    container._lazyScrollBound = true;
+    container.addEventListener('scroll', () => {
+      if ((container.scrollTop + container.clientHeight) >= (container.scrollHeight - 180)) {
+        const total = Number(container._lastTotalCardCount || 0);
+        const curLimit = Number(window._INBOX_VISIBLE_LIMIT) || 50;
+        if (curLimit < total) {
+          window._INBOX_VISIBLE_LIMIT = Math.min(total, curLimit + 50);
+          window._FORCE_CONV_LIST_RENDER = true;
+          renderInboxConversationList();
+        }
+      }
+    }, { passive: true });
+  }
+  container._lastTotalCardCount = totalCardCount;
+
+  const convListFp = `${filterKey}#${ACTIVE_CUSTOMER_ID}#${visibleCards.length}/${totalCardCount}#` +
+    visibleCards.map(c => `${c.customerId}:${c.unreadCount}:${c.lastTimeEpoch}:${c.lastTime || c.createdAt}:${c.status}:${c.assignedTo}:${c.replyStatus || 'never_replied'}`).join(';');
 
   if (container._lastConvListFp === convListFp && !window._FORCE_CONV_LIST_RENDER) {
     return;
@@ -8650,7 +8678,17 @@ function renderInboxConversationList() {
   container._lastConvListFp = convListFp;
   window._FORCE_CONV_LIST_RENDER = false;
 
-  container.innerHTML = customerCards.map(item => {
+  const loadMoreHtml = remainingCards > 0
+    ? `<div class="p-3 text-center border-t border-slate-100 bg-slate-50/70">
+         <button type="button" onclick="window._INBOX_VISIBLE_LIMIT = (Number(window._INBOX_VISIBLE_LIMIT) || 50) + 50; window._FORCE_CONV_LIST_RENDER = true; renderInboxConversationList();" class="w-full py-2 px-3 rounded-xl text-xs font-bold text-emerald-700 bg-white hover:bg-emerald-50 border border-emerald-200 transition cursor-pointer shadow-xs">
+           Load More Chats (${visibleCards.length} of ${totalCardCount})
+         </button>
+       </div>`
+    : (totalCardCount > 50
+      ? `<div class="p-2.5 text-center text-[11px] text-slate-400 font-medium border-t border-slate-100">Showing all ${totalCardCount} chats</div>`
+      : '');
+
+  container.innerHTML = visibleCards.map(item => {
     const isSelected = item.customerId === ACTIVE_CUSTOMER_ID || String(item.customerId) === String(ACTIVE_CUSTOMER_ID);
     const isUnassigned = item.assignedTo === 'UNASSIGNED';
     const rawPhone = item.customer ? (item.customer.whatsapp || item.customer.phone || '') : '';
@@ -8752,7 +8790,7 @@ function renderInboxConversationList() {
         </div>
       </div>
     `;
-  }).join('');
+  }).join('') + loadMoreHtml;
 }
 window.renderInboxConversationList = renderInboxConversationList;
 
