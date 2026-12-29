@@ -188,8 +188,9 @@ function cleanWhatsAppPhone($rawInput) {
     }
     $digits = preg_replace('/[^0-9]/', '', $str);
 
-    // Deeply resolve Privacy LID to genuine phone number
-    if (strlen($digits) >= 14) {
+    // Deeply resolve Privacy LID (including 12-13 digit LIDs) to genuine phone number
+    $isIndian12 = (strlen($digits) === 12 && strpos($digits, '91') === 0 && preg_match('/^[6-9]/', substr($digits, 2, 1)));
+    if (strlen($digits) >= 12 && !$isIndian12) {
         $resolved = resolveLidPhone($digits);
         if (!empty($resolved) && $resolved !== $digits) {
             $digits = preg_replace('/[^0-9]/', '', $resolved);
@@ -1706,11 +1707,14 @@ if ($action === 'get_state' || $action === 'get_all') {
                 }
             }
 
-            // Auto-recover phone from customer_id if phone field was empty
-            if (empty($phone10) && preg_match('/cust_(\d{10})/', $c['id'] ?? '', $mCid)) {
+            // Auto-recover genuine 10-digit Indian phone from customer_id if phone field was empty (never fabricate +91 from LIDs)
+            if (empty($phone10) && preg_match('/^cust_([6-9]\d{9})(?:_account_\d+)?$/', $c['id'] ?? '', $mCid)) {
                 $phone10 = $mCid[1];
                 $c['phone'] = '+91 ' . substr($phone10, 0, 5) . ' ' . substr($phone10, 5);
                 $c['whatsapp'] = $c['phone'];
+            } elseif (empty($phone10) && preg_match('/^cust_(\d{11,})(?:_account_\d+)?$/', $c['id'] ?? '', $mLidCid)) {
+                // Use trailing 10 digits strictly for deduplication so truncated LID duplicates merge into 1 card
+                $phone10 = substr($mLidCid[1], -10);
             }
 
             // Exclude internal business numbers from customer queue
@@ -6799,6 +6803,14 @@ if ($action === 'receive_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     } elseif (!empty($lid)) {
         $resolved = resolveLidPhone($lid);
         $targetPhone = (!empty($resolved) && $resolved !== $lid) ? $resolved : '';
+    } elseif (str_contains($senderJid, '@lid')) {
+        // Unmapped 12-15 digit Privacy LID JID: resolve if mapped, NEVER save as a fake +phone number
+        $lidOnly = preg_replace('/[^0-9]/', '', explode('@', $senderJid)[0]);
+        $resolved = !empty($lidOnly) ? resolveLidPhone($lidOnly) : '';
+        $targetPhone = (!empty($resolved) && $resolved !== $lidOnly) ? $resolved : '';
+        if (empty($lid) && !empty($lidOnly)) {
+            $lid = $lidOnly;
+        }
     } else {
         $targetPhone = $senderPhone ?: $senderJid;
     }
@@ -6807,6 +6819,11 @@ if ($action === 'receive_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     $phoneInfo = cleanWhatsAppPhone($targetPhone);
     $senderPhone = $phoneInfo['formatted'];
     $clean10 = $phoneInfo['clean10'];
+    // Never treat an unmapped 12-15 digit LID (not starting with 91[6-9]) as a real Indian phone number
+    if (!empty($clean10) && (str_contains($senderJid, '@lid') || !empty($lid)) && !preg_match('/^[6-9]\d{9}$/', $clean10)) {
+        $clean10 = '';
+        $senderPhone = '';
+    }
 
     // Guard against internal WhatsApp Business line labels becoming customer names
     $isLineLabel = preg_match('/^(WhatsApp Business|Primary Line|Primary WhatsApp|Line \d|account_\d)/i', $senderName);

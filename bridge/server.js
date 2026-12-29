@@ -2440,48 +2440,70 @@ async function initAccountSession(accountId, label = 'WhatsApp Account', options
 
                         // Deeply resolve WhatsApp Privacy LID to genuine phone number
                         if (originalLid) {
-                            // Check Baileys participantPn or direct participant fields
+                            // Check Baileys v7 DM & group PN fields (remoteJidAlt / senderPn / participantPn / non-@lid participant)
                             let directPn = null;
-                            if (msg.key?.participantPn) directPn = msg.key.participantPn;
-                            else if (msg.participantPn) directPn = msg.participantPn;
-                            else if (msg.key?.participant && !msg.key.participant.includes('@lid')) directPn = msg.key.participant;
-                            else if (msg.participant && !msg.participant.includes('@lid')) directPn = msg.participant;
+                            const pnCandidates = [
+                                msg.key?.remoteJidAlt,
+                                msg.remoteJidAlt,
+                                msg.key?.senderPn,
+                                msg.senderPn,
+                                msg.key?.participantPn,
+                                msg.participantPn,
+                                msg.key?.participant,
+                                msg.participant
+                            ];
+                            for (const cand of pnCandidates) {
+                                if (typeof cand === 'string' && cand.trim() !== '' && !cand.includes('@lid')) {
+                                    const candDigits = cand.split('@')[0].split(':')[0].replace(/\D/g, '');
+                                    if (candDigits.length >= 10 && candDigits.length <= 13 && /^(?:91)?[6-9]\d{9}$/.test(candDigits)) {
+                                        directPn = cand;
+                                        break;
+                                    } else if (!directPn && candDigits.length >= 10 && candDigits.length <= 15 && candDigits !== originalLid && !cand.includes('@g.us')) {
+                                        directPn = cand;
+                                    }
+                                }
+                            }
 
                             if (directPn) {
-                                const pnDigits = directPn.split('@')[0].replace(/\D/g, '');
-                                if (pnDigits && pnDigits.length >= 10) {
+                                const pnDigits = directPn.split('@')[0].split(':')[0].replace(/\D/g, '');
+                                if (pnDigits && pnDigits.length >= 10 && pnDigits !== originalLid) {
                                     cleanNumber = pnDigits;
                                     LID_TO_PHONE_MAP.set(originalLid, pnDigits);
                                     PHONE_TO_LID_MAP.set(pnDigits, originalLid);
                                     saveLidMappingToDisk(originalLid, pnDigits, accountId);
-                                    console.log(`[Inbound Direct Participant PN Hit] Mapped ${originalLid} -> ${cleanNumber}`);
+                                    console.log(`[Inbound Direct PN Hit] Mapped ${originalLid} -> ${cleanNumber}`);
                                 }
                             }
 
                             if (cleanNumber === originalLid) {
                                 const resolvedPn = await resolveLidToPhoneNumber(senderJid, sock, accountId);
-                                if (resolvedPn) {
+                                if (resolvedPn && resolvedPn !== originalLid) {
                                     cleanNumber = resolvedPn;
                                     console.log(`[Inbound LID Resolved] Mapped ${originalLid} -> ${cleanNumber}`);
                                 }
                             }
                         }
 
+                        const isUnresolvedLid = Boolean(originalLid && cleanNumber === originalLid);
                         let digitsOnly = cleanNumber.replace(/[^0-9]/g, '');
-                        // Strip trailing device index if 13 digits starting with 91 (e.g. 9181240385850 -> 918124038585)
-                        if (digitsOnly.length === 13 && digitsOnly.startsWith('91') && digitsOnly.endsWith('0')) {
-                            digitsOnly = digitsOnly.slice(0, 12);
-                        } else if (digitsOnly.length === 11 && digitsOnly.endsWith('0') && !digitsOnly.startsWith('0')) {
-                            digitsOnly = digitsOnly.slice(0, 10);
+                        // Only strip trailing device index when this is NOT an unresolved Privacy LID
+                        if (!isUnresolvedLid) {
+                            if (digitsOnly.length === 13 && digitsOnly.startsWith('91') && digitsOnly.endsWith('0')) {
+                                digitsOnly = digitsOnly.slice(0, 12);
+                            } else if (digitsOnly.length === 11 && digitsOnly.endsWith('0') && !digitsOnly.startsWith('0')) {
+                                digitsOnly = digitsOnly.slice(0, 10);
+                            }
                         }
 
                         // Strict validation: Indian mobile numbers strictly start with [6-9]
-                        if (digitsOnly.length === 10 && /^[6-9]/.test(digitsOnly)) {
+                        if (isUnresolvedLid) {
+                            // Unresolved Privacy LID (including 12-13 digit LIDs): NEVER format as a fake phone number!
+                            realPhone = null;
+                        } else if (digitsOnly.length === 10 && /^[6-9]/.test(digitsOnly)) {
                             realPhone = '+91 ' + digitsOnly.slice(0, 5) + ' ' + digitsOnly.slice(5);
                         } else if (digitsOnly.length === 12 && /^91[6-9]/.test(digitsOnly)) {
                             realPhone = '+91 ' + digitsOnly.slice(2, 7) + ' ' + digitsOnly.slice(7);
-                        } else if (originalLid && cleanNumber === originalLid) {
-                            // Unresolved Privacy LID: Never format as an Indian mobile number!
+                        } else if (digitsOnly.length >= 12 && senderJid.includes('@lid')) {
                             realPhone = null;
                         } else {
                             realPhone = '+' + cleanNumber;
@@ -2999,7 +3021,9 @@ async function initAccountSession(accountId, label = 'WhatsApp Account', options
                         const payload = {
                             id: msgId || ('msg_' + Date.now() + uniqueSuffix),
                             message_uid: msgId || ('msg_' + Date.now() + uniqueSuffix),
-                            customer_id: 'cust_' + (digitsOnly ? digitsOnly.slice(-10) : '0000000000'),
+                            customer_id: isUnresolvedLid
+                                ? ('cust_' + originalLid)
+                                : ('cust_' + (digitsOnly ? digitsOnly.slice(-10) : '0000000000')),
                             sender_name: senderName,
                             sender_phone: senderNumber,
                             sender_jid: senderJid,

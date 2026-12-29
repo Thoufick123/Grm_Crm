@@ -1583,13 +1583,21 @@ window.getStaffFilterContext = getStaffFilterContext;
 // NUMBER MASKING ENGINE (DATA PRIVACY & LEAD PROTECTION)
 // =========================================================================
 function formatDisplayPhone(rawPhone, customerId = null, forceUnmask = false) {
-  if (!rawPhone) return '';
-  const clean = String(rawPhone).replace(/[^0-9]/g, '');
+  let effectivePhone = rawPhone;
+  // Recover genuine 10-digit Indian mobile number from customerId if phone column is blank
+  if ((!effectivePhone || !String(effectivePhone).trim()) && customerId) {
+    const idMatch = String(customerId).match(/^cust_([6-9]\d{9})(?:_account_\d+)?$/);
+    if (idMatch) {
+      effectivePhone = '+91 ' + idMatch[1].slice(0, 5) + ' ' + idMatch[1].slice(5);
+    }
+  }
+  if (!effectivePhone) return '';
+  const clean = String(effectivePhone).replace(/[^0-9]/g, '');
   // If rawPhone is an invalid LID slice (starts with 0-5) or unmapped LID, do NOT display fake numbers
   if (clean.length >= 14 || (clean.length === 10 && !/^[6-9]/.test(clean)) || (clean.length === 12 && clean.startsWith('91') && !/^[6-9]/.test(clean.slice(2)))) {
     return '';
   }
-  const pretty = formatPhoneNumberPretty(rawPhone);
+  const pretty = formatPhoneNumberPretty(effectivePhone);
   if (!pretty) return '';
 
   const isCallModuleActive = (typeof isCallAndMaskingEnabled === 'function') ? isCallAndMaskingEnabled() : true;
@@ -1605,7 +1613,7 @@ function formatDisplayPhone(rawPhone, customerId = null, forceUnmask = false) {
   // When masking is active or for staff users:
   if ((isGlobalMasked || isStaffRole) && !isRevealed && !forceUnmask) {
     if (clean.length >= 10) {
-      const prefix = rawPhone.startsWith('+') ? '+91 ' : '';
+      const prefix = String(effectivePhone).startsWith('+') ? '+91 ' : '';
       const first2 = clean.length === 12 ? clean.slice(2, 4) : clean.slice(0, 2);
       const last2 = clean.slice(-2);
       return `${prefix}${first2}••• ••${last2}`;
@@ -2921,11 +2929,12 @@ function ingestInboundMessage(payload, suppressChime = false) {
   if (!payload || !CRM_STATE) return;
 
   const phoneNorm = normalizeWhatsAppPhone(payload.sender_phone || payload.sender_jid || '');
-  let cleanPhone = phoneNorm.formattedPhone || '+91 98765 43210';
   let normalizedDigits = phoneNorm.cleanDigits;
+  let cleanPhone = phoneNorm.formattedPhone || '';
 
   // Privacy LID Resolution
   const lidCandidate = payload.lid || ((payload.sender_jid && payload.sender_jid.includes('@lid')) ? payload.sender_jid.split('@')[0].split(':')[0].replace(/[^0-9]/g, '') : (normalizedDigits.length >= 14 ? normalizedDigits : null));
+  let lidResolvedToPhone = false;
   if (lidCandidate) {
     const sharedLidMap = (CRM_STATE && CRM_STATE.lidMappings) || window.LID_MAPPINGS || {};
     if (sharedLidMap[lidCandidate]) {
@@ -2933,7 +2942,11 @@ function ingestInboundMessage(payload, suppressChime = false) {
       if (mapped.length >= 10) {
         normalizedDigits = mapped;
         cleanPhone = mapped.length === 10 ? ('+91 ' + mapped.slice(0, 5) + ' ' + mapped.slice(5)) : (mapped.length === 12 && mapped.startsWith('91') ? ('+91 ' + mapped.slice(2, 7) + ' ' + mapped.slice(7)) : ('+' + mapped));
+        lidResolvedToPhone = true;
       }
+    } else if (!payload.sender_phone || String(payload.sender_phone).includes('@lid') || normalizedDigits === String(lidCandidate)) {
+      // Unresolved Privacy LID: never invent a fake phone number (e.g. +91 98765 43210)
+      cleanPhone = '';
     }
   }
 
@@ -3000,7 +3013,13 @@ function ingestInboundMessage(payload, suppressChime = false) {
   }
 
   if (!customer) {
-    const newCustId = 'cust_' + (normalizedDigits.slice(-10) || Date.now().toString().slice(-6));
+    // Preserve authoritative customer_id (and full LID ID when unresolved) so browser matches MySQL 1:1 with zero duplicate cards
+    const isUnresolvedLidId = Boolean(lidCandidate && !lidResolvedToPhone && (!cleanPhone || normalizedDigits === String(lidCandidate) || normalizedDigits.length >= 12));
+    const newCustId = (payload.customer_id && String(payload.customer_id).startsWith('cust_'))
+      ? String(payload.customer_id)
+      : (isUnresolvedLidId
+        ? ('cust_' + String(lidCandidate))
+        : ('cust_' + (normalizedDigits.slice(-10) || Date.now().toString().slice(-6))));
     // Look up if customer exists in another line to inherit friendly contact name
     const existingOther = CRM_STATE.customers.find(c => {
       const cPhoneDigits = (c.phone || c.whatsapp || '').replace(/[^0-9]/g, '');
@@ -8286,7 +8305,9 @@ function renderInboxConversationList() {
     if (!cust || cust.name === 'System' || cust.name === 'GRM Linked WhatsApp Device' || cust.name.startsWith('WhatsApp Linked')) return;
 
     const custDigits = (cust.phone || cust.whatsapp || '').replace(/\D/g, '');
-    const phone10 = custDigits.length >= 7 ? custDigits.slice(-10) : '';
+    // When phone is blank (e.g. unmapped Privacy LID), fall back to trailing 10 digits of cust_ ID so truncated LID copies merge into 1 card
+    const idDigitsOnly = String(cust.id || '').replace(/\D/g, '');
+    const phone10 = custDigits.length >= 7 ? custDigits.slice(-10) : (idDigitsOnly.length >= 10 ? idDigitsOnly.slice(-10) : '');
 
     let query = queryByCustId.get(String(cust.id)) || (phone10 ? queryByPhone10.get(phone10) : null);
     const assignedStaffId = resolveAssignedOwner(query?.assignedTo, query?.assigned_to, cust.assignedTo, cust.assigned_to);
@@ -8415,7 +8436,8 @@ function renderInboxConversationList() {
     if (!q || q.status === 'DND') return;
     const qCid = String(q.customerId || q.customer_id || '');
     const qP = String(q.customerPhone || q.customer_phone || '').replace(/\D/g, '');
-    const qP10 = qP.length >= 7 ? qP.slice(-10) : '';
+    const qIdDigits = qCid.replace(/\D/g, '');
+    const qP10 = qP.length >= 7 ? qP.slice(-10) : (qIdDigits.length >= 10 ? qIdDigits.slice(-10) : '');
 
     const qUnreadVal = CRM_STATE.userUnreadMap ? (CRM_STATE.userUnreadMap[qCid] ?? (qP10 ? CRM_STATE.userUnreadMap['cust_' + qP10] : undefined)) : undefined;
     const qUnreadNum = qUnreadVal !== undefined ? Number(qUnreadVal) : Number(q.unreadCount || 0);
@@ -13943,8 +13965,10 @@ function renderCustomer360Panel() {
     panel.style.maxHeight = 'calc(100% - 76px)';
   }
   panel.style.overflowY = 'auto';
-  const assignedStaffId = query?.assignedTo || query?.assigned_to || customer?.assignedTo || customer?.assigned_to || 'UNASSIGNED';
-  const staff = (assignedStaffId && assignedStaffId !== 'UNASSIGNED')
+  const assignedStaffId = (typeof resolveAssignedOwner === 'function')
+    ? resolveAssignedOwner(query?.assignedTo, query?.assigned_to, customer?.assignedTo, customer?.assigned_to)
+    : (query?.assignedTo || query?.assigned_to || customer?.assignedTo || customer?.assigned_to || 'UNASSIGNED');
+  const staff = (typeof isAssignedStaffValue === 'function' ? isAssignedStaffValue(assignedStaffId) : (assignedStaffId && assignedStaffId !== 'UNASSIGNED'))
     ? (CRM_STATE.staffList || []).find(s => s && (s.id === assignedStaffId || String(s.id) === String(assignedStaffId) || s.name === assignedStaffId || s.username === assignedStaffId))
     : null;
   const orders = (CRM_STATE.orders || []).filter(o => o && (o.customerId === ACTIVE_CUSTOMER_ID || String(o.customerId) === String(ACTIVE_CUSTOMER_ID)));
@@ -39488,7 +39512,9 @@ window.computeAlignedInboxCounts = function () {
     if (dndSet.has(String(cust.id))) return;
 
     const custDigits = (cust.phone || cust.whatsapp || '').replace(/\D/g, '');
-    const phone10 = custDigits.length >= 7 ? custDigits.slice(-10) : '';
+    // When phone is blank (e.g. unmapped Privacy LID), fall back to trailing 10 digits of cust_ ID so truncated LID copies merge into 1 card
+    const idDigitsOnly = String(cust.id || '').replace(/\D/g, '');
+    const phone10 = custDigits.length >= 7 ? custDigits.slice(-10) : (idDigitsOnly.length >= 10 ? idDigitsOnly.slice(-10) : '');
     const personKey = phone10 || String(cust.id);
 
     const query = (phone10 ? queryByPhone10.get(phone10) : null) || queryByCustId.get(String(cust.id));
@@ -48211,7 +48237,9 @@ function getUnassignedInquiriesList(filterAccountId = 'all') {
     if (isCustomerDND) return;
 
     const custDigits = (cust.phone || cust.whatsapp || '').replace(/\D/g, '');
-    const phone10 = custDigits.length >= 7 ? custDigits.slice(-10) : '';
+    // When phone is blank (e.g. unmapped Privacy LID), fall back to trailing 10 digits of cust_ ID so truncated LID copies merge into 1 card
+    const idDigitsOnly = String(cust.id || '').replace(/\D/g, '');
+    const phone10 = custDigits.length >= 7 ? custDigits.slice(-10) : (idDigitsOnly.length >= 10 ? idDigitsOnly.slice(-10) : '');
 
     const query = queryByCustId.get(String(cust.id)) || (phone10 ? queryByPhone10.get(phone10) : null);
     if (query && (query.status === 'RESOLVED' || query.status === 'CLOSED' || query.status === 'DND')) return;
