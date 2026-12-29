@@ -2900,6 +2900,23 @@ function initSocketIO() {
 // =========================================================================
 // REAL-TIME INBOUND MESSAGE INGESTION & DISPATCH ENGINE
 // =========================================================================
+function isAssignedStaffValue(val) {
+  if (val === null || val === undefined) return false;
+  const s = String(val).trim().toUpperCase();
+  return s !== '' && s !== 'UNASSIGNED' && s !== 'NULL' && s !== 'UNDEFINED';
+}
+window.isAssignedStaffValue = isAssignedStaffValue;
+
+function resolveAssignedOwner(...candidates) {
+  for (let i = 0; i < candidates.length; i++) {
+    if (isAssignedStaffValue(candidates[i])) {
+      return String(candidates[i]).trim();
+    }
+  }
+  return 'UNASSIGNED';
+}
+window.resolveAssignedOwner = resolveAssignedOwner;
+
 function ingestInboundMessage(payload, suppressChime = false) {
   if (!payload || !CRM_STATE) return;
 
@@ -2954,18 +2971,32 @@ function ingestInboundMessage(payload, suppressChime = false) {
   const payloadBusinessNum = payload.received_on_number || CRM_STATE?.whatsappAccount?.phoneNumber || '+91 86680 07593';
 
   let customer = null;
+  const digits10Match = normalizedDigits ? normalizedDigits.slice(-10) : '';
+  const allCustomers = CRM_STATE.customers || [];
+  let matchedCustomers = [];
   if (payload.customer_id) {
-    customer = (CRM_STATE.customers || []).find(c => c && String(c.id) === String(payload.customer_id));
+    const exactCust = allCustomers.find(c => c && String(c.id) === String(payload.customer_id));
+    if (exactCust) matchedCustomers.push(exactCust);
   }
-  if (!customer && normalizedDigits) {
-    const digits10 = normalizedDigits.slice(-10);
-    customer = (CRM_STATE.customers || []).find(c => {
+  if (digits10Match && digits10Match.length >= 7) {
+    for (let i = 0; i < allCustomers.length; i++) {
+      const c = allCustomers[i];
+      if (!c || matchedCustomers.includes(c)) continue;
       const cPhoneDigits = (c.phone || c.whatsapp || '').replace(/[^0-9]/g, '');
-      const phoneMatch = (cPhoneDigits.length >= 7 && (cPhoneDigits === normalizedDigits || cPhoneDigits.slice(-10) === digits10)) ||
-        (c.id && c.id.replace(/[^0-9]/g, '').endsWith(digits10)) ||
+      const phoneMatch = (cPhoneDigits.length >= 7 && (cPhoneDigits === normalizedDigits || cPhoneDigits.slice(-10) === digits10Match)) ||
+        (c.id && c.id.replace(/[^0-9]/g, '').endsWith(digits10Match)) ||
         (c.jid && payload.sender_jid && (c.jid === payload.sender_jid || (c.jid.includes('@') && payload.sender_jid.includes('@') && c.jid.split('@')[0].split(':')[0] === payload.sender_jid.split('@')[0].split(':')[0])));
-      return phoneMatch;
-    });
+      if (phoneMatch) matchedCustomers.push(c);
+    }
+  }
+  if (matchedCustomers.length > 0) {
+    // Prefer an already-assigned customer row if duplicates exist in memory
+    customer = matchedCustomers.find(c => isAssignedStaffValue(c.assignedTo) || isAssignedStaffValue(c.assigned_to)) || matchedCustomers[0];
+    const preservedCustOwner = resolveAssignedOwner(...matchedCustomers.flatMap(c => [c.assignedTo, c.assigned_to]));
+    if (isAssignedStaffValue(preservedCustOwner)) {
+      customer.assignedTo = preservedCustOwner;
+      customer.assigned_to = preservedCustOwner;
+    }
   }
 
   if (!customer) {
@@ -3173,24 +3204,55 @@ function ingestInboundMessage(payload, suppressChime = false) {
     }
   }
 
-  // 4. Match or Create Lead / Query Card
-  let query = CRM_STATE.queries.find(q => q.customerId === customer.id);
-  if (!query && customer.phone) {
-    const custDigits = customer.phone.replace(/[^0-9]/g, '');
-    query = CRM_STATE.queries.find(q => {
-      const qCust = CRM_STATE.customers.find(c => c.id === q.customerId);
-      const qDigits = (qCust?.phone || qCust?.whatsapp || '').replace(/[^0-9]/g, '');
-      return (custDigits.length >= 10 && qDigits.length >= 10 && custDigits.slice(-10) === qDigits.slice(-10));
+  // 4. Match or Create Lead / Query Card (prefer already-assigned query & never overwrite owner with UNASSIGNED/null)
+  const allQueries = CRM_STATE.queries || [];
+  const custDigitsForQ = (customer.phone || customer.whatsapp || '').replace(/[^0-9]/g, '');
+  const custPhone10ForQ = custDigitsForQ.length >= 7 ? custDigitsForQ.slice(-10) : '';
+  const custIdPhoneMap = new Map();
+  if (custPhone10ForQ) {
+    (CRM_STATE.customers || []).forEach(c => {
+      if (!c) return;
+      const d = (c.phone || c.whatsapp || '').replace(/[^0-9]/g, '');
+      if (d.length >= 7 && d.slice(-10) === custPhone10ForQ) {
+        custIdPhoneMap.set(String(c.id), true);
+      }
     });
   }
+  let matchedQueries = allQueries.filter(q => {
+    if (!q) return false;
+    if (q.customerId === customer.id || q.customer_id === customer.id) return true;
+    if (custPhone10ForQ) {
+      if (custIdPhoneMap.has(String(q.customerId || q.customer_id || ''))) return true;
+      const qp = String(q.customerPhone || q.customer_phone || '').replace(/[^0-9]/g, '');
+      if (qp.length >= 7 && qp.slice(-10) === custPhone10ForQ) return true;
+    }
+    return false;
+  });
+  let query = matchedQueries.find(q => isAssignedStaffValue(q.assignedTo) || isAssignedStaffValue(q.assigned_to)) || matchedQueries[0] || null;
+
   if (query) {
     if (!query.accountId) query.accountId = payloadAccountId;
     if (!query.businessNumber) query.businessNumber = payloadBusinessNum;
-    if (payload.assigned_to && payload.assigned_to !== 'UNASSIGNED') {
-      query.assignedTo = payload.assigned_to;
-      customer.assignedTo = payload.assigned_to;
-    } else if (customer.assignedTo && customer.assignedTo !== 'UNASSIGNED') {
-      query.assignedTo = customer.assignedTo;
+    const effectiveOwner = resolveAssignedOwner(
+      payload.assigned_to,
+      customer.assignedTo,
+      customer.assigned_to,
+      query.assignedTo,
+      query.assigned_to
+    );
+    if (isAssignedStaffValue(effectiveOwner)) {
+      query.assignedTo = effectiveOwner;
+      query.assigned_to = effectiveOwner;
+      customer.assignedTo = effectiveOwner;
+      customer.assigned_to = effectiveOwner;
+      if (matchedQueries.length > 1) {
+        matchedQueries.forEach(mq => {
+          if (!isAssignedStaffValue(mq.assignedTo) && !isAssignedStaffValue(mq.assigned_to)) {
+            mq.assignedTo = effectiveOwner;
+            mq.assigned_to = effectiveOwner;
+          }
+        });
+      }
     }
     query.lastMessage = isBotMsg ? `Bot: "${messageText.slice(0, 35)}..."` : (isOutboundMsg ? `Staff: "${messageText.slice(0, 35)}..."` : `Customer: "${messageText}"`);
     if (!isOutboundMsg) {
@@ -3199,14 +3261,15 @@ function ingestInboundMessage(payload, suppressChime = false) {
     query.createdAt = timeStr;
     query.lastTimeEpoch = msgTimestamp;
   } else {
-    const initAssigned = (payload.assigned_to && payload.assigned_to !== 'UNASSIGNED') ? payload.assigned_to : (customer.assignedTo || 'UNASSIGNED');
+    const initAssigned = resolveAssignedOwner(payload.assigned_to, customer.assignedTo, customer.assigned_to);
     query = {
       id: `Q-${new Date().getFullYear()}-${Math.floor(100000 + Math.random() * 900000)}`,
       customerId: customer.id,
       accountId: payloadAccountId,
       businessNumber: payloadBusinessNum,
       assignedTo: initAssigned,
-      status: (initAssigned !== 'UNASSIGNED') ? 'ASSIGNED' : 'NEW',
+      assigned_to: initAssigned,
+      status: isAssignedStaffValue(initAssigned) ? 'ASSIGNED' : 'NEW',
       priority: payload.priority || 'HIGH',
       queryText: messageText,
       productSku: null,
@@ -8174,14 +8237,28 @@ function renderInboxConversationList() {
   if (hintEl) hintEl.classList.toggle('hidden', !searchMeta.showHint);
 
   // High-Performance O(1) Lookup Maps (Replaces O(N³) nested loops to handle 10,000+ customers at 60 FPS)
+  // Never let an UNASSIGNED duplicate query overwrite an already-assigned query for the same customer/phone
   const queryByCustId = new Map();
   const queryByPhone10 = new Map();
+  const _preferAssignedQuery = (map, key, q) => {
+    if (!key) return;
+    const prev = map.get(key);
+    if (!prev) {
+      map.set(key, q);
+      return;
+    }
+    const prevAssigned = isAssignedStaffValue(prev.assignedTo) || isAssignedStaffValue(prev.assigned_to);
+    const currAssigned = isAssignedStaffValue(q.assignedTo) || isAssignedStaffValue(q.assigned_to);
+    if (!prevAssigned && currAssigned) {
+      map.set(key, q);
+    }
+  };
   (CRM_STATE.queries || []).forEach(q => {
     if (!q) return;
-    if (q.customerId) queryByCustId.set(String(q.customerId), q);
-    if (q.customer_id) queryByCustId.set(String(q.customer_id), q);
+    if (q.customerId) _preferAssignedQuery(queryByCustId, String(q.customerId), q);
+    if (q.customer_id) _preferAssignedQuery(queryByCustId, String(q.customer_id), q);
     const clean = String(q.customerPhone || q.customer_phone || q.customerId || q.customer_id || '').replace(/\D/g, '');
-    if (clean.length >= 7) queryByPhone10.set(clean.slice(-10), q);
+    if (clean.length >= 7) _preferAssignedQuery(queryByPhone10, clean.slice(-10), q);
   });
 
   const staffMap = new Map();
@@ -8212,8 +8289,8 @@ function renderInboxConversationList() {
     const phone10 = custDigits.length >= 7 ? custDigits.slice(-10) : '';
 
     let query = queryByCustId.get(String(cust.id)) || (phone10 ? queryByPhone10.get(phone10) : null);
-    const assignedStaffId = query?.assignedTo || query?.assigned_to || cust.assignedTo || cust.assigned_to || 'UNASSIGNED';
-    const staff = (assignedStaffId && assignedStaffId !== 'UNASSIGNED') ? staffMap.get(String(assignedStaffId).toLowerCase()) : null;
+    const assignedStaffId = resolveAssignedOwner(query?.assignedTo, query?.assigned_to, cust.assignedTo, cust.assigned_to);
+    const staff = isAssignedStaffValue(assignedStaffId) ? staffMap.get(String(assignedStaffId).toLowerCase()) : null;
 
     let conv = CRM_STATE.conversations[cust.id] || (phone10 ? convPhoneMap.get(phone10) : null) || [];
     const lastMsgObj = conv.length > 0 ? conv[conv.length - 1] : null;
@@ -8358,6 +8435,11 @@ function renderInboxConversationList() {
       if ((!exName || exName.startsWith('Customer') || exName.startsWith('WhatsApp Customer')) && qName && !qName.startsWith('Customer') && !qName.startsWith('WhatsApp Customer')) {
         existingCard.customer.name = qName;
         existingCard.customer.avatar = (qName.slice(0, 2) || 'CU').toUpperCase();
+      }
+      const qAssignedId = resolveAssignedOwner(q.assignedTo, q.assigned_to);
+      if (isAssignedStaffValue(qAssignedId) && !isAssignedStaffValue(existingCard.assignedTo)) {
+        existingCard.assignedTo = qAssignedId;
+        existingCard.staff = staffMap.get(String(qAssignedId).toLowerCase()) || null;
       }
       if (qUnreadVal !== undefined) {
         existingCard.unreadCount = Number(qUnreadVal);
@@ -8680,7 +8762,7 @@ function renderInboxConversationList() {
 
   container.innerHTML = visibleCards.map(item => {
     const isSelected = item.customerId === ACTIVE_CUSTOMER_ID || String(item.customerId) === String(ACTIVE_CUSTOMER_ID);
-    const isUnassigned = item.assignedTo === 'UNASSIGNED';
+    const isUnassigned = isUnassignedCard(item);
     const rawPhone = item.customer ? (item.customer.whatsapp || item.customer.phone || '') : '';
     const displayPhone = typeof formatDisplayPhone === 'function' ? formatDisplayPhone(rawPhone, item.customerId) : rawPhone;
     let custDisplayName = item.customer ? (item.customer.name || 'Customer') : 'Customer';
@@ -9465,8 +9547,9 @@ function renderChatHeader() {
     q.customerId === ACTIVE_CUSTOMER_ID || String(q.customerId) === String(ACTIVE_CUSTOMER_ID) ||
     q.customer_id === ACTIVE_CUSTOMER_ID || String(q.customer_id) === String(ACTIVE_CUSTOMER_ID)
   ));
-  const staff = query ? (CRM_STATE.staffList || []).find(s => s && (s.id === query.assignedTo || String(s.id) === String(query.assignedTo))) : null;
-  const isUnassigned = query && (query.assignedTo === 'UNASSIGNED' || !query.assignedTo);
+  const headerAssignedTo = resolveAssignedOwner(query?.assignedTo, query?.assigned_to, customer?.assignedTo, customer?.assigned_to);
+  const staff = isAssignedStaffValue(headerAssignedTo) ? (CRM_STATE.staffList || []).find(s => s && (s.id === headerAssignedTo || String(s.id) === String(headerAssignedTo))) : null;
+  const isUnassigned = !isAssignedStaffValue(headerAssignedTo);
 
   const t = window.t || ((k, f) => f || k);
 

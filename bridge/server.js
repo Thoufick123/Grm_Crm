@@ -3013,7 +3013,8 @@ async function initAccountSession(accountId, label = 'WhatsApp Account', options
                             account_id: accountId,
                             received_on_number: accountObj.connectedNumber || 'Primary',
                             priority: 'HIGH',
-                            assigned_to: 'UNASSIGNED',
+                            // Do NOT hardcode 'UNASSIGNED' — bridge doesn't know CRM staff ownership; DB/UI must preserve existing owner
+                            assigned_to: null,
                             source: 'REAL_WHATSAPP_LIVE',
                             timestamp: Date.now(),
                             timestamp_epoch: Math.floor(Date.now() / 1000),

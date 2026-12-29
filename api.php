@@ -130,13 +130,39 @@ function mergeLidPlaceholderCustomer($pdo, $realCustId, $lidDigits) {
         $lid10 = substr($cleanLid, -10);
 
         // Find placeholder customers created under the LID digits or cust_{lid10}
-        $stmt = $pdo->prepare("SELECT `id` FROM `customers` WHERE `id` != ? AND (`id` = ? OR `id` = ? OR `phone` LIKE ? OR `whatsapp` LIKE ?)");
+        $stmt = $pdo->prepare("SELECT `id`, `assigned_to` FROM `customers` WHERE `id` != ? AND (`id` = ? OR `id` = ? OR `phone` LIKE ? OR `whatsapp` LIKE ?)");
         $stmt->execute([$realCustId, 'cust_' . $cleanLid, 'cust_' . $lid10, "%$cleanLid%", "%$cleanLid%"]);
         $placeholders = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        if (empty($placeholders)) return;
+
+        // Read authoritative owner of the real customer once (never overwrite an existing owner)
+        $realOwnerStmt = $pdo->prepare("SELECT `assigned_to` FROM `customers` WHERE `id` = ? LIMIT 1");
+        $realOwnerStmt->execute([$realCustId]);
+        $realOwner = $realOwnerStmt->fetchColumn();
+        $hasRealOwner = !isUnassignedValue($realOwner);
 
         foreach ($placeholders as $ph) {
             $phId = $ph['id'];
             if ($phId === $realCustId) continue;
+
+            // Preserve any existing staff assignment from the placeholder before deleting it
+            if (!$hasRealOwner) {
+                $inheritedOwner = !isUnassignedValue($ph['assigned_to'] ?? '') ? trim((string)$ph['assigned_to']) : '';
+                if ($inheritedOwner === '') {
+                    $phQStmt = $pdo->prepare("SELECT `assigned_to` FROM `queries` WHERE `customer_id` = ? AND `assigned_to` IS NOT NULL AND `assigned_to` != '' AND UPPER(`assigned_to`) != 'UNASSIGNED' LIMIT 1");
+                    $phQStmt->execute([$phId]);
+                    $qOwn = $phQStmt->fetchColumn();
+                    if (!isUnassignedValue($qOwn)) {
+                        $inheritedOwner = trim((string)$qOwn);
+                    }
+                }
+                if ($inheritedOwner !== '') {
+                    $pdo->prepare("UPDATE `customers` SET `assigned_to` = ? WHERE `id` = ? AND (`assigned_to` IS NULL OR `assigned_to` = '' OR UPPER(`assigned_to`) = 'UNASSIGNED')")->execute([$inheritedOwner, $realCustId]);
+                    $pdo->prepare("UPDATE `queries` SET `assigned_to` = ?, `status` = IF(UPPER(COALESCE(`status`, '')) IN ('', 'NEW', 'OPEN'), 'IN_PROGRESS', `status`) WHERE `customer_id` = ? AND (`assigned_to` IS NULL OR `assigned_to` = '' OR UPPER(`assigned_to`) = 'UNASSIGNED')")->execute([$inheritedOwner, $realCustId]);
+                    $hasRealOwner = true;
+                }
+            }
+
             // Move all messages from placeholder to real customer
             $pdo->prepare("UPDATE `messages` SET `customer_id` = ? WHERE `customer_id` = ?")->execute([$realCustId, $phId]);
             // Delete placeholder query
@@ -6807,7 +6833,7 @@ if ($action === 'receive_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         "account_id" => $payload['account_id'] ?? 'account_1',
         "received_on_number" => $payload['received_on_number'] ?? '+91 97896 60115',
         "priority" => $payload['priority'] ?? 'HIGH',
-        "assigned_to" => 'UNASSIGNED',
+        "assigned_to" => null,
         "source" => 'REAL_WHATSAPP_LIVE',
         "timestamp_epoch" => (int)$timestampEpoch,
         "received_at" => $receivedAt
@@ -6835,11 +6861,16 @@ if ($action === 'receive_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         $clean10 = !empty($clean10) ? $clean10 : substr($cleanPhone, -10);
         $inboundAccountId = trim((string)($payload['account_id'] ?? 'account_1'));
         if ($inboundAccountId === '') $inboundAccountId = 'account_1';
-        $custId = ($inboundAccountId === 'account_1')
-            ? ('cust_' . ($clean10 ?: substr(uniqid(), -6)))
-            : ('cust_' . ($clean10 ?: substr(uniqid(), -6)) . '_' . preg_replace('/[^a-zA-Z0-9_]/', '_', $inboundAccountId));
+        $hasValidClean10 = (strlen($clean10) >= 7);
+        $canonicalCustId = $hasValidClean10 ? ('cust_' . $clean10) : ('cust_' . substr(uniqid(), -6));
+        // Default to canonical cust_{phone10} so one customer never splits across account_1 / account_2
+        $custId = $canonicalCustId;
+        $altAccountCustId = ($inboundAccountId !== 'account_1' && $hasValidClean10)
+            ? ('cust_' . $clean10 . '_' . preg_replace('/[^a-zA-Z0-9_]/', '_', $inboundAccountId))
+            : $canonicalCustId;
+        $matchedCustIds = [];
 
-        // 1. Check or insert customer profile (scoped by account_id + normalized phone)
+        // 1. Check or insert customer profile (unified across accounts so existing staff owner is ALWAYS preserved)
         $isCompanySender = false;
         try {
             $activeBizNums = $pdo->query("SELECT `phone_number` FROM `whatsapp_accounts` WHERE `status` = 'CONNECTED' AND `phone_number` != 'Awaiting Link'")->fetchAll(PDO::FETCH_COLUMN) ?: [];
@@ -6855,18 +6886,59 @@ if ($action === 'receive_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         $existingCustOwner = 'UNASSIGNED';
         if (!$isCompanySender) {
             try {
-                // Match by exact account-scoped ID or normalized phone within the same WhatsApp account
-                $checkCust = $pdo->prepare("
-                    SELECT `id`, `name`, `phone`, `assigned_to`
-                    FROM `customers`
-                    WHERE `id` = ?
-                       OR (COALESCE(NULLIF(`account_id`, ''), 'account_1') = ?
-                           AND (REPLACE(REPLACE(REPLACE(REPLACE(`phone`, ' ', ''), '+', ''), '-', ''), '(', '') LIKE ?
-                                OR REPLACE(REPLACE(REPLACE(REPLACE(`whatsapp`, ' ', ''), '+', ''), '-', ''), '(', '') LIKE ?))
-                    LIMIT 1
-                ");
-                $checkCust->execute([$custId, $inboundAccountId, "%$clean10", "%$clean10"]);
-                $existingCust = $checkCust->fetch();
+                // Single unified lookup across accounts (prevents _account_2 duplicates and avoids LIKE '%' when phone is empty)
+                $existingCustRows = [];
+                if ($hasValidClean10) {
+                    $checkCust = $pdo->prepare("
+                        SELECT `id`, `name`, `phone`, `account_id`, `assigned_to`
+                        FROM `customers`
+                        WHERE `id` = ?
+                           OR `id` = ?
+                           OR (REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(`phone`, ' ', ''), '+', ''), '-', ''), '(', ''), ')', '') LIKE ?
+                               OR REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(`whatsapp`, ' ', ''), '+', ''), '-', ''), '(', ''), ')', '') LIKE ?)
+                        ORDER BY
+                            (CASE WHEN `id` = ? THEN 0 WHEN `id` = ? THEN 1 ELSE 2 END),
+                            (CASE WHEN `assigned_to` IS NOT NULL AND `assigned_to` != '' AND UPPER(`assigned_to`) != 'UNASSIGNED' THEN 0 ELSE 1 END)
+                        LIMIT 5
+                    ");
+                    $checkCust->execute([$canonicalCustId, $altAccountCustId, "%$clean10", "%$clean10", $canonicalCustId, $altAccountCustId]);
+                    $existingCustRows = $checkCust->fetchAll(PDO::FETCH_ASSOC) ?: [];
+                } else {
+                    $rawLidDigits = preg_replace('/[^0-9]/', '', (string)($lid ?: $senderJid));
+                    if (strlen($rawLidDigits) >= 10) {
+                        $checkCust = $pdo->prepare("
+                            SELECT `id`, `name`, `phone`, `account_id`, `assigned_to`
+                            FROM `customers`
+                            WHERE `id` = ? OR `id` = ?
+                            ORDER BY (CASE WHEN `assigned_to` IS NOT NULL AND `assigned_to` != '' AND UPPER(`assigned_to`) != 'UNASSIGNED' THEN 0 ELSE 1 END)
+                            LIMIT 5
+                        ");
+                        $checkCust->execute(['cust_' . $rawLidDigits, 'cust_' . substr($rawLidDigits, -10)]);
+                        $existingCustRows = $checkCust->fetchAll(PDO::FETCH_ASSOC) ?: [];
+                        if (empty($existingCustRows)) {
+                            $custId = 'cust_' . $rawLidDigits;
+                        }
+                    }
+                }
+
+                $existingCust = !empty($existingCustRows) ? $existingCustRows[0] : null;
+                foreach ($existingCustRows as $rCust) {
+                    $matchedCustIds[] = $rCust['id'];
+                    if (isUnassignedValue($existingCustOwner) && !isUnassignedValue($rCust['assigned_to'] ?? '')) {
+                        $existingCustOwner = trim((string)$rCust['assigned_to']);
+                    }
+                }
+
+                // Also check if any matched duplicate already has an assigned query owner
+                if (isUnassignedValue($existingCustOwner) && !empty($matchedCustIds)) {
+                    $phM = implode(',', array_fill(0, count($matchedCustIds), '?'));
+                    $qOwnStmt = $pdo->prepare("SELECT `assigned_to` FROM `queries` WHERE `customer_id` IN ($phM) AND `assigned_to` IS NOT NULL AND `assigned_to` != '' AND UPPER(`assigned_to`) != 'UNASSIGNED' LIMIT 1");
+                    $qOwnStmt->execute($matchedCustIds);
+                    $qOwn = $qOwnStmt->fetchColumn();
+                    if (!isUnassignedValue($qOwn)) {
+                        $existingCustOwner = trim((string)$qOwn);
+                    }
+                }
 
                 if (!$existingCust) {
                     try {
@@ -6896,8 +6968,13 @@ if ($action === 'receive_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
                     }
                 } else {
                     $custId = $existingCust['id'];
-                    if (!isUnassignedValue($existingCust['assigned_to'] ?? '')) {
-                        $existingCustOwner = $existingCust['assigned_to'];
+                    // Heal any unassigned duplicate customer rows sharing this phone to keep the owner consistent
+                    if (!isUnassignedValue($existingCustOwner) && !empty($matchedCustIds)) {
+                        try {
+                            $phM = implode(',', array_fill(0, count($matchedCustIds), '?'));
+                            $pdo->prepare("UPDATE `customers` SET `assigned_to` = ? WHERE `id` IN ($phM) AND (`assigned_to` IS NULL OR `assigned_to` = '' OR UPPER(`assigned_to`) = 'UNASSIGNED')")
+                                ->execute(array_merge([$existingCustOwner], $matchedCustIds));
+                        } catch (Exception $eSyncDupC) {}
                     }
                     $custNeedUpdate = false;
                     $updatedCustName = $existingCust['name'];
@@ -6906,7 +6983,7 @@ if ($action === 'receive_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
                         $updatedCustName = $senderName;
                         $custNeedUpdate = true;
                     }
-                    if (preg_match('/[0-9]{11,}/', preg_replace('/[^0-9]/', '', $existingCust['phone']))) {
+                    if (!empty($senderPhone) && preg_match('/[0-9]{11,}/', preg_replace('/[^0-9]/', '', $existingCust['phone']))) {
                         $updatedCustPhone = $senderPhone;
                         $custNeedUpdate = true;
                     }
@@ -7030,7 +7107,13 @@ if ($action === 'receive_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         $existingStaff = !isUnassignedValue($existingCustOwner ?? '') ? $existingCustOwner : 'UNASSIGNED';
         $targetQid = null;
         try {
-            $checkQ = $pdo->prepare("SELECT `id`, `unread_count`, `assigned_to`, `status` FROM `queries` WHERE `customer_id` = ? LIMIT 1");
+            $checkQ = $pdo->prepare("
+                SELECT `id`, `unread_count`, `assigned_to`, `status`
+                FROM `queries`
+                WHERE `customer_id` = ?
+                ORDER BY (CASE WHEN `assigned_to` IS NOT NULL AND `assigned_to` != '' AND UPPER(`assigned_to`) != 'UNASSIGNED' THEN 0 ELSE 1 END), `created_at` DESC
+                LIMIT 1
+            ");
             $checkQ->execute([$custId]);
             $existingQ = $checkQ->fetch();
 
@@ -7061,6 +7144,13 @@ if ($action === 'receive_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
                             `account_id` = COALESCE(NULLIF(?, ''), `account_id`)
                         WHERE `id` = ?
                     ")->execute([$newUnread, $messageText, $newStatus, $existingStaff, $senderName, $senderPhone, $inboundAccountId, $existingQ['id']]);
+                    // Keep any duplicate unassigned query rows for this customer/phone aligned with the authoritative owner
+                    if (!isUnassignedValue($existingStaff)) {
+                        $syncQIds = !empty($matchedCustIds) ? $matchedCustIds : [$custId];
+                        $phQ = implode(',', array_fill(0, count($syncQIds), '?'));
+                        $pdo->prepare("UPDATE `queries` SET `assigned_to` = ?, `status` = IF(UPPER(COALESCE(`status`, '')) IN ('', 'NEW', 'OPEN'), 'IN_PROGRESS', `status`) WHERE `customer_id` IN ($phQ) AND (`assigned_to` IS NULL OR `assigned_to` = '' OR UPPER(`assigned_to`) = 'UNASSIGNED')")
+                            ->execute(array_merge([$existingStaff], $syncQIds));
+                    }
                 } catch (Exception $eQUpdFull) {
                     $pdo->prepare("UPDATE `queries` SET `last_message` = ? WHERE `id` = ?")
                         ->execute([$messageText, $existingQ['id']]);
@@ -7157,6 +7247,8 @@ if ($action === 'receive_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
             } catch (Exception $eCRS) {}
         }
+        $msgEntry['customer_id'] = $custId;
+        $msgEntry['assigned_to'] = !isUnassignedValue($existingStaff ?? '') ? $existingStaff : null;
     }
 
     echo json_encode(["status" => "success", "message" => "Message stored in queue and database", "entry" => $msgEntry]);
@@ -7429,9 +7521,16 @@ if ($action === 'get_inbound_messages') {
     if ($pdo && $since > 0) {
         try {
             $mStmt = $pdo->prepare("
-                SELECT * FROM `messages` 
-                WHERE (timestamp_epoch > :s1 OR (created_at IS NOT NULL AND created_at >= FROM_UNIXTIME(:s2)))
-                ORDER BY id ASC LIMIT 50
+                SELECT m.*,
+                       c.assigned_to AS customer_assigned_to,
+                       (SELECT q.assigned_to FROM `queries` q
+                        WHERE q.customer_id = m.customer_id
+                          AND q.assigned_to IS NOT NULL AND q.assigned_to != '' AND UPPER(q.assigned_to) != 'UNASSIGNED'
+                        LIMIT 1) AS query_assigned_to
+                FROM `messages` m
+                LEFT JOIN `customers` c ON m.customer_id = c.id
+                WHERE (m.timestamp_epoch > :s1 OR (m.created_at IS NOT NULL AND m.created_at >= FROM_UNIXTIME(:s2)))
+                ORDER BY m.id ASC LIMIT 50
             ");
             $mStmt->execute([':s1' => $since, ':s2' => $since]);
             $dbRows = $mStmt->fetchAll(PDO::FETCH_ASSOC);
@@ -7440,6 +7539,9 @@ if ($action === 'get_inbound_messages') {
                 if (!isset($seenQueueIds[$uid])) {
                     $seenQueueIds[$uid] = true;
                     $epoch = !empty($r['timestamp_epoch']) ? (int)$r['timestamp_epoch'] : (!empty($r['created_at']) ? strtotime($r['created_at']) : time());
+                    $resolvedOwner = !isUnassignedValue($r['customer_assigned_to'] ?? '')
+                        ? trim((string)$r['customer_assigned_to'])
+                        : (!isUnassignedValue($r['query_assigned_to'] ?? '') ? trim((string)$r['query_assigned_to']) : null);
                     $newMessages[] = [
                         'id' => $uid,
                         'message_uid' => $uid,
@@ -7454,6 +7556,7 @@ if ($action === 'get_inbound_messages') {
                         'media_url' => $r['media_url'] ?? null,
                         'duration' => $r['audio_duration'] ?? null,
                         'account_id' => $r['account_id'] ?: 'account_1',
+                        'assigned_to' => $resolvedOwner,
                         'direction' => $r['direction'] ?: ($r['sender'] === 'staff' ? 'outbound' : 'inbound'),
                         'is_outbound' => ($r['direction'] === 'outbound' || $r['sender'] === 'staff'),
                         'is_bot' => (bool)$r['is_bot'],

@@ -173,7 +173,14 @@ while (true) {
         try {
             // New messages directly in `messages` table (inclusive >= with dedupe avoids same-second skips)
             $mStmt = $pdo->prepare("
-                SELECT m.*, c.name as customer_name, c.phone as customer_phone
+                SELECT m.*,
+                       c.name as customer_name,
+                       c.phone as customer_phone,
+                       c.assigned_to as customer_assigned_to,
+                       (SELECT q.assigned_to FROM `queries` q
+                        WHERE q.customer_id = m.customer_id
+                          AND q.assigned_to IS NOT NULL AND q.assigned_to != '' AND UPPER(q.assigned_to) != 'UNASSIGNED'
+                        LIMIT 1) AS query_assigned_to
                 FROM `messages` m
                 LEFT JOIN `customers` c ON m.customer_id = c.id
                 WHERE m.timestamp_epoch >= :s1
@@ -186,6 +193,11 @@ while (true) {
                 if (!isset($emittedMsgUids[$uid])) {
                     $emittedMsgUids[$uid] = true;
                     $epoch = !empty($dm['timestamp_epoch']) ? (int)$dm['timestamp_epoch'] : (!empty($dm['created_at']) ? strtotime($dm['created_at']) : $currentTime);
+                    $cOwn = strtoupper(trim((string)($dm['customer_assigned_to'] ?? '')));
+                    $qOwn = strtoupper(trim((string)($dm['query_assigned_to'] ?? '')));
+                    $resolvedAssigned = ($cOwn !== '' && $cOwn !== 'UNASSIGNED' && $cOwn !== 'NULL')
+                        ? trim((string)$dm['customer_assigned_to'])
+                        : (($qOwn !== '' && $qOwn !== 'UNASSIGNED' && $qOwn !== 'NULL') ? trim((string)$dm['query_assigned_to']) : null);
                     $newMessages[] = [
                         'id' => $uid,
                         'message_uid' => $uid,
@@ -203,7 +215,7 @@ while (true) {
                         'account_id' => $dm['account_id'] ?: 'account_1',
                         'received_on_number' => $dm['received_on_number'] ?? '',
                         'priority' => 'HIGH',
-                        'assigned_to' => 'UNASSIGNED',
+                        'assigned_to' => $resolvedAssigned,
                         'source' => $dm['source'] ?: 'REAL_WHATSAPP_LIVE',
                         'timestamp_epoch' => $epoch,
                         'received_at' => $dm['time_str'] ?: (!empty($dm['created_at']) ? date("h:i A", strtotime($dm['created_at'])) : date("h:i A")),
