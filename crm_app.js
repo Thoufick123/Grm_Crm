@@ -4252,10 +4252,14 @@ function handleInboundSimulationSubmit(event) {
   const priority = document.getElementById('sim-message-priority')?.value || 'HIGH';
   const slot = document.getElementById('sim-account-slot')?.value || 'account_1';
 
+  const simUid = 'sim_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
+  const cleanSimDigits = phone.replace(/[^0-9]/g, '');
   const simulatedPayload = {
+    id: simUid,
+    message_uid: simUid,
     sender_name: name,
     sender_phone: phone,
-    sender_jid: phone.replace(/[^0-9]/g, '') + '@s.whatsapp.net',
+    sender_jid: cleanSimDigits ? (cleanSimDigits + '@s.whatsapp.net') : '',
     message_text: text,
     type: type,
     media_url: null,
@@ -4263,8 +4267,8 @@ function handleInboundSimulationSubmit(event) {
     account_id: slot,
     received_on_number: (CRM_STATE?.whatsappAccount?.phoneNumber && !isStaffMobile(CRM_STATE.whatsappAccount.phoneNumber)) ? CRM_STATE.whatsappAccount.phoneNumber : '',
     priority: priority,
-    assigned_to: 'UNASSIGNED',
-    source: 'INBOUND_SIMULATOR',
+    assigned_to: null,
+    source: 'SIMULATOR',
     timestamp_epoch: Math.floor(Date.now() / 1000),
     received_at: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
   };
@@ -4272,12 +4276,23 @@ function handleInboundSimulationSubmit(event) {
   // Ingest locally
   ingestInboundMessage(simulatedPayload, false);
 
-  // Also post to backend api.php
+  // Persist to MySQL with error reporting (shared message_uid prevents duplicate after refresh)
   fetch('api.php?action=receive_message', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(simulatedPayload)
-  }).catch(() => { });
+  })
+    .then(r => r.json().catch(() => null).then(d => ({ ok: r.ok, data: d })))
+    .then(({ ok, data }) => {
+      if (!ok || !data || data.status !== 'success') {
+        console.error('[Simulator] Failed to persist message:', data);
+        alert((data && data.message) ? `Simulator save failed: ${data.message}` : 'Simulator message could not be saved to database.');
+      }
+    })
+    .catch(err => {
+      console.error('[Simulator] Network error:', err);
+      alert('Network error while saving simulated message.');
+    });
 
   closeModal('modal-inbound-simulator');
 }
@@ -18603,7 +18618,7 @@ window.handleResetDemoData = async function () {
 
 function openInboundSimulatorModal() {
   const phoneLabel = document.getElementById('sim-target-phone');
-  if (phoneLabel) phoneLabel.innerText = CRM_STATE.whatsappAccount.phoneNumber;
+  if (phoneLabel) phoneLabel.innerText = CRM_STATE?.whatsappAccount?.phoneNumber || '';
   openModal('modal-inbound-sim');
 }
 
@@ -18628,22 +18643,61 @@ function applySimPreset(preset) {
 
 function handleSimulateInbound(event) {
   event.preventDefault();
-  const name = document.getElementById('sim-name').value.trim();
-  const phone = document.getElementById('sim-phone').value.trim();
-  const messageText = document.getElementById('sim-message').value.trim();
-  const priority = document.getElementById('sim-priority').value;
-  const assignTo = document.getElementById('sim-assign').value;
+  const name = (document.getElementById('sim-name')?.value || '').trim() || 'New Customer';
+  const phone = (document.getElementById('sim-phone')?.value || '').trim();
+  const messageText = (document.getElementById('sim-message')?.value || '').trim();
+  const priority = document.getElementById('sim-priority')?.value || 'HIGH';
+  const assignTo = document.getElementById('sim-assign')?.value || '';
 
-  ingestInboundMessage({
+  if (!phone || !messageText) {
+    alert('Please enter both phone number and message text.');
+    return;
+  }
+
+  const simUid = 'sim_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
+  const cleanSimDigits = phone.replace(/[^0-9]/g, '');
+  const simAccountId = (typeof ACTIVE_SEND_ACCOUNT_ID !== 'undefined' && ACTIVE_SEND_ACCOUNT_ID && ACTIVE_SEND_ACCOUNT_ID !== 'all')
+    ? ACTIVE_SEND_ACCOUNT_ID
+    : 'account_1';
+  const assignedOwner = (assignTo && String(assignTo).toUpperCase() !== 'UNASSIGNED') ? assignTo : null;
+
+  const simPayload = {
+    id: simUid,
+    message_uid: simUid,
     sender_name: name,
     sender_phone: phone,
+    sender_jid: cleanSimDigits ? (cleanSimDigits + '@s.whatsapp.net') : '',
     message_text: messageText,
+    type: 'text',
+    account_id: simAccountId,
     priority: priority,
-    assigned_to: assignTo,
-    source: 'SIMULATOR'
-  });
+    assigned_to: assignedOwner,
+    source: 'SIMULATOR',
+    timestamp_epoch: Math.floor(Date.now() / 1000),
+    received_at: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  };
 
+  // Close modal immediately and ingest in UI
   closeModal('modal-inbound-sim');
+  ingestInboundMessage(simPayload, false);
+
+  // Persist to MySQL so the simulated chat survives refresh and syncs across staff/devices
+  fetch('api.php?action=receive_message', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(simPayload)
+  })
+    .then(r => r.json().catch(() => null).then(d => ({ ok: r.ok, data: d })))
+    .then(({ ok, data }) => {
+      if (!ok || !data || data.status !== 'success') {
+        console.error('[Simulator] Failed to persist message:', data);
+        alert((data && data.message) ? `Simulator save failed: ${data.message}` : 'Simulator message could not be saved to database.');
+      }
+    })
+    .catch(err => {
+      console.error('[Simulator] Network error:', err);
+      alert('Network error while saving simulated message.');
+    });
 }
 
 // =========================================================================
