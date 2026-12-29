@@ -1166,7 +1166,9 @@ async function callCrmApi(action, postData) {
             if (BRIDGE_RECEIPT_SECRET) {
                 headers['X-Bridge-Secret'] = BRIDGE_RECEIPT_SECRET;
             }
-            const timeoutMs = (base === _lastWorkingCrmBase || i === 0) ? 3500 : 1500;
+            // Heavy session/backup/media transfers (2.38MB+ JSON on live Hostinger) need a longer timeout
+            const isHeavyAction = (action === 'get_auth_session' || action === 'save_auth_session' || action === 'receive_message');
+            const timeoutMs = isHeavyAction ? 25000 : ((base === _lastWorkingCrmBase || i === 0) ? 8000 : 4000);
             const resp = await fetch(`${base}/api.php?action=${action}`, {
                 method: isGet ? 'GET' : 'POST',
                 headers,
