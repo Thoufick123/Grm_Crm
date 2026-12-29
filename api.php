@@ -373,7 +373,7 @@ function recordAssignmentHistory($pdo, $customerId, $queryId, $accountId, $prevS
 }
 
 function getStaffWorkloadCounts($pdo) {
-    $staffStmt = $pdo->query("SELECT `id`, `name`, `username`, `role`, `status` FROM `users` WHERE (`status` IS NULL OR UPPER(`status`) = 'ACTIVE') AND LOWER(COALESCE(`role`, '')) NOT IN ('admin', 'super admin', 'superadmin') ORDER BY `id` ASC");
+    $staffStmt = $pdo->query("SELECT `id`, `name`, `username`, `role`, `status` FROM `users` WHERE (`status` IS NULL OR UPPER(`status`) = 'ACTIVE') AND LOWER(COALESCE(`role`, '')) NOT IN ('admin', 'super admin', 'superadmin', 'sub admin', 'sub_admin', 'subadmin') ORDER BY `id` ASC");
     $staffRows = $staffStmt ? $staffStmt->fetchAll(PDO::FETCH_ASSOC) : [];
     $loadMap = [];
     $nameMap = [];

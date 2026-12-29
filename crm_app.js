@@ -394,6 +394,24 @@ const DEFAULT_ROLE_PERMISSIONS = {
     backup: { view: true, create: true, edit: true, delete: true },
     masking: { view: true, create: true, edit: true, delete: true },
     'packing-slip-config': { view: true, create: true, edit: true, delete: true }
+  },
+  'Sub Admin': {
+    dashboard: { view: true, create: false, edit: false, delete: false },
+    'bulk-assign': { view: true, create: true, edit: true, delete: false },
+    inbox: { view: true, create: true, edit: true, delete: false },
+    enquiries: { view: true, create: true, edit: true, delete: false },
+    followups: { view: true, create: true, edit: true, delete: false },
+    catalog: { view: true, create: true, edit: true, delete: false },
+    orders: { view: true, create: true, edit: true, delete: false },
+    customers: { view: true, create: true, edit: true, delete: false },
+    dnd: { view: true, create: true, edit: true, delete: false },
+    staff: { view: true, create: false, edit: false, delete: false },
+    analytics: { view: true, create: false, edit: false, delete: false },
+    audit: { view: true, create: false, edit: false, delete: false },
+    settings: { view: true, create: false, edit: false, delete: false },
+    backup: { view: true, create: false, edit: false, delete: false },
+    masking: { view: true, create: false, edit: false, delete: false },
+    'packing-slip-config': { view: true, create: false, edit: false, delete: false }
   }
 };
 window.DEFAULT_ROLE_PERMISSIONS = DEFAULT_ROLE_PERMISSIONS;
@@ -435,9 +453,12 @@ function initRolePermissionsState() {
     try { localStorage.removeItem('CRM_ROLE_PERMISSIONS'); } catch (e) { }
   }
 
-  // Ensure Super Admin always exists with full access
+  // Ensure Super Admin and built-in Sub Admin roles always exist
   if (!CRM_STATE.rolePermissions['Super Admin']) {
     CRM_STATE.rolePermissions['Super Admin'] = JSON.parse(JSON.stringify(DEFAULT_ROLE_PERMISSIONS['Super Admin']));
+  }
+  if (!CRM_STATE.rolePermissions['Sub Admin']) {
+    CRM_STATE.rolePermissions['Sub Admin'] = JSON.parse(JSON.stringify(DEFAULT_ROLE_PERMISSIONS['Sub Admin']));
   }
 
   // Strictly purge ALL legacy hardcoded demo roles from memory and persistent storage
@@ -482,10 +503,22 @@ function initRolePermissionsState() {
 }
 window.initRolePermissionsState = initRolePermissionsState;
 
+function isSubAdminUser(user) {
+  if (!user) user = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER) ? CURRENT_USER : (typeof window !== 'undefined' && window.CURRENT_USER ? window.CURRENT_USER : null);
+  if (!user) return false;
+  const r = String(user.role || user.role_name || '').trim().toLowerCase();
+  if (user.id === 'admin' || r === 'admin' || r === 'super admin') return false;
+  return r === 'sub admin' || r === 'sub_admin' || r === 'subadmin';
+}
+window.isSubAdminUser = isSubAdminUser;
+
 function getUserAssignedRoleName(user) {
   if (!user) user = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER) ? CURRENT_USER : (typeof window !== 'undefined' && window.CURRENT_USER ? window.CURRENT_USER : null);
   if (!user) return 'Super Admin';
 
+  if (isSubAdminUser(user)) {
+    return 'Sub Admin';
+  }
   if (user.role === 'admin' || user.id === 'admin' || user.role === 'Super Admin' || (user.title && user.title.includes('Admin Manager'))) {
     return 'Super Admin';
   }
@@ -523,7 +556,7 @@ function canUserPerformAction(moduleName, action) {
     return false;
   }
 
-  const isSuperAdmin = user.role === 'admin' || user.id === 'admin' || user.role === 'Super Admin' || user.name === 'Super Admin' || (user.title && user.title.includes('Admin'));
+  const isSuperAdmin = !isSubAdminUser(user) && (user.role === 'admin' || user.id === 'admin' || user.role === 'Super Admin' || user.name === 'Super Admin' || (user.title && user.title.includes('Admin')));
   if (isSuperAdmin) {
     return true;
   }
@@ -717,9 +750,9 @@ function enforceGranularActionPermissions() {
   const staffAssignSelect = document.getElementById('chat-staff-assign-select');
   if (staffAssignSelect) staffAssignSelect.disabled = !canInboxEdit;
 
-  // 5. Hide Add Line Footer from Phone Dropdown for Staff
+  // 5. Hide Add Line Footer from Phone Dropdown unless user has settings.edit permission (or is Super Admin)
   const addLineFooter = document.getElementById('phone-dropdown-add-line-footer');
-  if (addLineFooter) addLineFooter.style.display = isSuperAdmin ? '' : 'none';
+  if (addLineFooter) addLineFooter.style.display = (isSuperAdmin || canUserPerformAction('settings', 'edit')) ? '' : 'none';
 
   // 4. Catalog Actions
   const canCatView = isSuperAdmin || canUserPerformAction('catalog', 'view');
@@ -1541,15 +1574,16 @@ function getStaffFilterContext() {
     };
   }
 
-  const isAdmin = Boolean(user.role === 'admin' || user.id === 'admin' || user.staffId === 'admin' || user.role === 'Super Admin' || (user.title && user.title.includes('Admin Manager')));
+  const isAdmin = Boolean(isSubAdminUser(user) || user.role === 'admin' || user.id === 'admin' || user.staffId === 'admin' || user.role === 'Super Admin' || (user.title && user.title.includes('Admin Manager')));
 
   if (isAdmin) {
+    const isSubAdm = isSubAdminUser(user);
     return {
       isAdmin: true,
-      staffId: 'admin',
-      staffName: 'Super Admin',
-      staffRole: 'Super Admin',
-      username: 'admin',
+      staffId: isSubAdm ? String(user.id || 'sub_admin') : 'admin',
+      staffName: isSubAdm ? String(user.name || 'Sub Admin') : 'Super Admin',
+      staffRole: isSubAdm ? 'Sub Admin' : 'Super Admin',
+      username: isSubAdm ? String(user.username || 'sub_admin') : 'admin',
       isStaffMatch: () => true
     };
   }
@@ -1603,7 +1637,7 @@ function formatDisplayPhone(rawPhone, customerId = null, forceUnmask = false) {
   const isCallModuleActive = (typeof isCallAndMaskingEnabled === 'function') ? isCallAndMaskingEnabled() : true;
   const isGlobalMasked = CRM_STATE?.settings?.maskCustomerNumbers ?? false;
   const isRevealed = customerId && REVEALED_CUSTOMERS.has(customerId);
-  const isStaffRole = (ACTIVE_ROLE !== 'admin' && CURRENT_USER?.role !== 'admin');
+  const isStaffRole = (!isSubAdminUser(CURRENT_USER) && ACTIVE_ROLE !== 'admin' && CURRENT_USER?.role !== 'admin');
 
   // When master Call & Masking module is inactive, Admins always see unmasked numbers
   if (!isCallModuleActive && !isStaffRole) {
@@ -3310,7 +3344,7 @@ function ingestInboundMessage(payload, suppressChime = false) {
   // Resolve current workstation user & chat open status
   const curUser = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER) ? CURRENT_USER : ((typeof CRM_AUTH_SESSION !== 'undefined' && CRM_AUTH_SESSION) ? CRM_AUTH_SESSION : null);
   const currentUserId = curUser ? (curUser.id || curUser.staff_id || curUser.username || 'admin') : 'admin';
-  const isSuperAdminUser = curUser ? (curUser.role === 'admin' || curUser.id === 'admin' || curUser.role === 'Super Admin' || (curUser.title && curUser.title.includes('Admin Manager'))) : (ACTIVE_ROLE === 'admin');
+  const isSuperAdminUser = curUser ? (isSubAdminUser(curUser) || curUser.role === 'admin' || curUser.id === 'admin' || curUser.role === 'Super Admin' || (curUser.title && curUser.title.includes('Admin Manager'))) : (ACTIVE_ROLE === 'admin');
   const isAssignedToThisStaff = isSuperAdminUser || (
     customer.assignedTo && (
       String(customer.assignedTo).toLowerCase() === String(currentUserId).toLowerCase() ||
@@ -5769,9 +5803,8 @@ function getAvailableWhatsAppAccounts() {
 function handleHeaderAddNewWhatsAppLine() {
   closePhoneSwitcherDropdown();
   const currentUser = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER) ? CURRENT_USER : null;
-  const isSuperAdmin = currentUser ? (currentUser.role === 'admin' || currentUser.id === 'admin' || currentUser.role === 'Super Admin' || (currentUser.title && currentUser.title.includes('Admin Manager'))) : false;
-  if (!isSuperAdmin) {
-    
+  const isSuperAdmin = currentUser ? (!isSubAdminUser(currentUser) && (currentUser.role === 'admin' || currentUser.id === 'admin' || currentUser.role === 'Super Admin' || (currentUser.title && currentUser.title.includes('Admin Manager')))) : false;
+  if (!isSuperAdmin && !canUserPerformAction('settings', 'edit')) {
     return;
   }
   if (typeof switchView === 'function') {
@@ -6168,7 +6201,7 @@ function formatPhoneNumberPretty(phone) {
 function isCurrentUserStaff() {
   const user = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER) ? CURRENT_USER : (typeof window !== 'undefined' && window.CURRENT_USER ? window.CURRENT_USER : null);
   if (!user) return false;
-  return Boolean(user.role !== 'admin' && user.id !== 'admin' && user.staffId !== 'admin' && user.role !== 'Super Admin' && !(user.title && user.title.includes('Admin Manager')));
+  return Boolean(!isSubAdminUser(user) && user.role !== 'admin' && user.id !== 'admin' && user.staffId !== 'admin' && user.role !== 'Super Admin' && !(user.title && user.title.includes('Admin Manager')));
 }
 
 // Get the mobile number given by admin when creating/editing the staff member
@@ -7739,7 +7772,7 @@ function applyRoleBasedAccessControl(user) {
   CRM_AUTH_SESSION = user;
   ACTIVE_ROLE = user.role || 'admin';
 
-  const isAdmin = (user.role === 'admin' || user.id === 'admin' || user.role === 'Super Admin' || (user.title && user.title.includes('Admin Manager')));
+  const isAdmin = (isSubAdminUser(user) || user.role === 'admin' || user.id === 'admin' || user.role === 'Super Admin' || (user.title && user.title.includes('Admin Manager')));
 
   const roleBadge = document.getElementById('current-role-badge');
   const avatarInitials = document.getElementById('user-avatar-initials');
@@ -8517,7 +8550,7 @@ function renderInboxConversationList() {
     ? CURRENT_USER
     : ((typeof CRM_AUTH_SESSION !== 'undefined' && CRM_AUTH_SESSION) ? CRM_AUTH_SESSION : null);
   const isSuperAdminUser = currentUser
-    ? (currentUser.role === 'admin' || currentUser.id === 'admin' || currentUser.role === 'Super Admin' || (currentUser.title && currentUser.title.includes('Admin Manager')))
+    ? (isSubAdminUser(currentUser) || currentUser.role === 'admin' || currentUser.id === 'admin' || currentUser.role === 'Super Admin' || (currentUser.title && currentUser.title.includes('Admin Manager')))
     : (ACTIVE_ROLE === 'admin');
   const isStaffWorkstation = !isSuperAdminUser;
 
@@ -15045,7 +15078,7 @@ function renderCustomer360Panel() {
           <label class="text-[10px] text-slate-500 font-bold shrink-0">Quick Assign:</label>
           <select onchange="quickReassignQueryStaff('${query ? query.id : ('Q-' + customer.id)}', this.value)" class="flex-1 min-w-0 max-w-full bg-slate-50 border border-slate-200 rounded-lg p-1.5 text-xs font-bold text-slate-800 focus:ring-1 focus:ring-brand-wa truncate">
             <option value="UNASSIGNED" ${(!staff || query?.assignedTo === 'UNASSIGNED') ? 'selected' : ''}>-- Unassigned --</option>
-            ${(CRM_STATE.staffList || []).map(s => `
+            ${(CRM_STATE.staffList || []).filter(s => !isSubAdminUser(s)).map(s => `
               <option value="${s.id}" ${query?.assignedTo === s.id ? 'selected' : ''}>${s.name} (${s.specialization || s.role.split('(')[0]})</option>
             `).join('')}
           </select>
@@ -18142,7 +18175,7 @@ function openStaffAssignModal(queryId) {
 
   const optionsContainer = document.getElementById('assign-staff-options');
   if (optionsContainer) {
-    const staffList = Array.isArray(CRM_STATE?.staffList) ? CRM_STATE.staffList : [];
+    const staffList = (Array.isArray(CRM_STATE?.staffList) ? CRM_STATE.staffList : []).filter(s => !isSubAdminUser(s));
     optionsContainer.innerHTML = staffList.map(staff => `
       <label class="flex items-center justify-between p-3 rounded-xl border border-slate-200 hover:bg-slate-50 cursor-pointer transition">
         <div class="flex items-center gap-3">
@@ -39527,7 +39560,7 @@ window.computeAlignedInboxCounts = function () {
   ].filter(Boolean).map(s => String(s).toLowerCase());
 
   const isSuperAdmin = uCurr
-    ? (uCurr.role === 'admin' || uCurr.id === 'admin' || uCurr.role === 'Super Admin' || (uCurr.title && uCurr.title.includes('Admin Manager')))
+    ? (isSubAdminUser(uCurr) || uCurr.role === 'admin' || uCurr.id === 'admin' || uCurr.role === 'Super Admin' || (uCurr.title && uCurr.title.includes('Admin Manager')))
     : (ACTIVE_ROLE === 'admin');
 
   const dndSet = new Set();

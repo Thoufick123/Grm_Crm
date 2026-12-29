@@ -75,16 +75,34 @@ if (!function_exists('isSuperAdmin')) {
     }
 }
 
+if (!function_exists('isSubAdmin')) {
+    /**
+     * Checks if the user holds the role-based Sub Admin tier:
+     * sees ALL CRM data like Super Admin, while still obeying the Role Permissions matrix.
+     */
+    function isSubAdmin(?array $user = null): bool {
+        $u = $user ?? getCurrentUser();
+        if ($u === null) {
+            return false;
+        }
+        if (isSuperAdmin($u)) {
+            return false;
+        }
+        $role = strtolower(trim((string)($u['role'] ?? '')));
+        return in_array($role, ['sub admin', 'sub_admin', 'subadmin'], true);
+    }
+}
+
 if (!function_exists('isAdmin')) {
     /**
-     * Checks if the user holds Admin or Super Admin privileges.
+     * Checks if the user holds Admin, Sub Admin, or Super Admin data-scope privileges.
      */
     function isAdmin(?array $user = null): bool {
         $u = $user ?? getCurrentUser();
         if ($u === null) {
             return false;
         }
-        if (isSuperAdmin($u)) {
+        if (isSuperAdmin($u) || isSubAdmin($u)) {
             return true;
         }
         $role = strtolower(trim((string)($u['role'] ?? '')));
