@@ -1121,6 +1121,7 @@ async function flushPendingReceipt(accountId, whatsappMsgId) {
 }
 
 let _lastWorkingCrmBase = null;
+let _lastApiError = null;
 async function callCrmApi(action, postData) {
     const isRemoteEnv = Boolean(process.env.REMOTE_BRIDGE || process.env.RENDER || process.env.HOSTINGER || __dirname.includes('hostingersite'));
     let localHtdocsUrl = null;
@@ -1162,7 +1163,10 @@ async function callCrmApi(action, postData) {
         const base = candidateUrls[i];
         try {
             const isGet = !postData || Object.keys(postData).length === 0;
-            const headers = { 'Content-Type': 'application/json' };
+            const headers = {
+                'Content-Type': 'application/json',
+                'Accept-Encoding': 'gzip, br, deflate'
+            };
             if (BRIDGE_RECEIPT_SECRET) {
                 headers['X-Bridge-Secret'] = BRIDGE_RECEIPT_SECRET;
             }
@@ -1177,18 +1181,22 @@ async function callCrmApi(action, postData) {
             });
             if (resp.status === 401) {
                 _lastWorkingCrmBase = base;
+                _lastApiError = { action, status: 401, message: 'UNAUTHORIZED', at: new Date().toISOString() };
                 return { status: 'error', code: 'UNAUTHORIZED', httpStatus: 401 };
             }
             if (resp.ok) {
                 _lastWorkingCrmBase = base;
                 const data = await resp.json().catch(() => null);
+                if (data) _lastApiError = null;
                 if (data && !firstSuccess) {
                     firstSuccess = data;
                 }
                 // Stop immediately after first healthy backend responds (prevents spraying 404s to bare http://localhost/api.php)
                 return data;
             }
+            _lastApiError = { action, status: resp.status, message: `HTTP ${resp.status}`, base, at: new Date().toISOString() };
         } catch (e) {
+            _lastApiError = { action, status: 0, message: e?.message || String(e), base, at: new Date().toISOString() };
             if (base === _lastWorkingCrmBase) {
                 _lastWorkingCrmBase = null;
             }
@@ -1507,7 +1515,7 @@ async function acquireAccountLock(accountId, ttlSeconds = 90) {
 }
 
 const sessionBackupTimers = new Map();
-function scheduleDebouncedSessionBackup(accountId, sessionDir, delayMs = 1500) {
+function scheduleDebouncedSessionBackup(accountId, sessionDir, delayMs = 15000) {
     if (isShuttingDown) return;
     if (sessionBackupTimers.has(accountId)) {
         clearTimeout(sessionBackupTimers.get(accountId));
@@ -1721,7 +1729,7 @@ async function initAccountSession(accountId, label = 'WhatsApp Account', options
         sock.ev.on('creds.update', async () => {
             try {
                 await saveCreds();
-                scheduleDebouncedSessionBackup(accountId, sessionDir, 1500);
+                scheduleDebouncedSessionBackup(accountId, sessionDir, 15000);
             } catch (e) {
                 console.warn(`[Creds Save Notice for ${accountId}]:`, e.message);
             }
@@ -4645,6 +4653,7 @@ app.get('/api/health', (req, res) => {
         connected_accounts: connectedAccounts.length,
         receipt_secret_configured: Boolean(BRIDGE_RECEIPT_SECRET),
         crm_api_base: CRM_BASE_URL,
+        last_api_error: _lastApiError,
         accounts: summary.map(a => ({ id: a.id, status: a.status, phone: a.connected_number })),
         timestamp: new Date().toISOString()
     });
