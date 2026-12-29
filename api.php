@@ -9501,6 +9501,7 @@ if ($action === 'assign_query' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     $input = file_get_contents('php://input');
     $q = json_decode($input, true);
     $queryId = $q['id'] ?? ($q['query_id'] ?? null);
+    $allowUnassign = !empty($q['explicit_unassign']) || !empty($q['allow_unassign']);
     $assignedTo = trim((string)($q['assigned_to'] ?? ($q['staff_id'] ?? 'UNASSIGNED')));
     if ($assignedTo === '') {
         $assignedTo = 'UNASSIGNED';
@@ -9597,14 +9598,35 @@ if ($action === 'assign_query' && $_SERVER['REQUEST_METHOD'] === 'POST') {
             // 2. Resolve or Create Query in MySQL
             $existingQ = null;
             if ($queryId) {
-                $qCheck = $pdo->prepare("SELECT `id`, `customer_id` FROM `queries` WHERE `id` = ?");
+                $qCheck = $pdo->prepare("SELECT `id`, `customer_id`, `assigned_to` FROM `queries` WHERE `id` = ?");
                 $qCheck->execute([$queryId]);
                 $existingQ = $qCheck->fetch(PDO::FETCH_ASSOC);
             }
             if (!$existingQ && $cid) {
-                $qCheck = $pdo->prepare("SELECT `id`, `customer_id` FROM `queries` WHERE `customer_id` = ? LIMIT 1");
+                $qCheck = $pdo->prepare("SELECT `id`, `customer_id`, `assigned_to` FROM `queries` WHERE `customer_id` = ? ORDER BY (CASE WHEN `assigned_to` IS NOT NULL AND `assigned_to` != '' AND UPPER(`assigned_to`) != 'UNASSIGNED' THEN 0 ELSE 1 END) LIMIT 1");
                 $qCheck->execute([$cid]);
                 $existingQ = $qCheck->fetch(PDO::FETCH_ASSOC);
+            }
+
+            // Guard: NEVER let a status update silently overwrite an existing staff owner back to UNASSIGNED
+            $lockedPrevOwner = 'UNASSIGNED';
+            $custAccountId = null;
+            if ($cid) {
+                $lockCStmt = $pdo->prepare("SELECT `assigned_to`, `account_id` FROM `customers` WHERE `id` = ? FOR UPDATE");
+                $lockCStmt->execute([$cid]);
+                $lockCRow = $lockCStmt->fetch(PDO::FETCH_ASSOC);
+                if ($lockCRow) {
+                    if (!isUnassignedValue($lockCRow['assigned_to'] ?? '')) {
+                        $lockedPrevOwner = trim((string)$lockCRow['assigned_to']);
+                    }
+                    $custAccountId = $lockCRow['account_id'] ?? null;
+                }
+            }
+            if (isUnassignedValue($lockedPrevOwner) && $existingQ && !isUnassignedValue($existingQ['assigned_to'] ?? '')) {
+                $lockedPrevOwner = trim((string)$existingQ['assigned_to']);
+            }
+            if (isUnassignedValue($assignedTo) && !$allowUnassign && !isUnassignedValue($lockedPrevOwner)) {
+                $assignedTo = $lockedPrevOwner;
             }
 
             if (!$existingQ) {
@@ -9644,16 +9666,8 @@ if ($action === 'assign_query' && $_SERVER['REQUEST_METHOD'] === 'POST') {
             }
 
             // Sync both customer and all queries for this customer atomically + record assignment history
-            $prevOwner = 'UNASSIGNED';
-            $custAccountId = null;
+            $prevOwner = $lockedPrevOwner;
             if ($cid) {
-                $prevStmt = $pdo->prepare("SELECT `assigned_to`, `account_id` FROM `customers` WHERE `id` = ? FOR UPDATE");
-                $prevStmt->execute([$cid]);
-                $prevRow = $prevStmt->fetch(PDO::FETCH_ASSOC);
-                if ($prevRow) {
-                    $prevOwner = !isUnassignedValue($prevRow['assigned_to'] ?? '') ? $prevRow['assigned_to'] : 'UNASSIGNED';
-                    $custAccountId = $prevRow['account_id'] ?? null;
-                }
                 $pdo->prepare("UPDATE `customers` SET `assigned_to` = ? WHERE `id` = ?")->execute([$assignedTo, $cid]);
                 $pdo->prepare("UPDATE `queries` SET `assigned_to` = ?, `status` = ? WHERE `customer_id` = ?")->execute([$assignedTo, $status, $cid]);
                 // Also sync any duplicate customer/query rows sharing the same 10-digit phone number

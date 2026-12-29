@@ -11281,7 +11281,7 @@ function updateCustomerQueryStatus(queryId, newStatus, notes = '', paymentData =
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         id: query.id,
-        assigned_to: query.assignedTo || 'UNASSIGNED',
+        assigned_to: resolveAssignedOwner(query.assignedTo, query.assigned_to, customer?.assignedTo, customer?.assigned_to),
         status: newStatus,
         notes: notes || query.statusNotes || '',
         user: staffName,
@@ -11987,9 +11987,13 @@ function quickReassignQueryStaff(queryId, newStaffId) {
   if (!query) return;
 
   const staff = CRM_STATE.staffList.find(s => s.id === newStaffId || s.name === newStaffId);
+  const oldStaff = resolveAssignedOwner(query.assignedTo, query.assigned_to, customer?.assignedTo, customer?.assigned_to);
+  const oldStatus = query.status;
   query.assignedTo = newStaffId;
+  query.assigned_to = newStaffId;
   if (customer) {
     customer.assignedTo = newStaffId;
+    customer.assigned_to = newStaffId;
   }
   if (query.status === 'NEW' && newStaffId !== 'UNASSIGNED') {
     query.status = 'IN_PROGRESS';
@@ -11998,7 +12002,7 @@ function quickReassignQueryStaff(queryId, newStaffId) {
   logAudit('STAFF_ASSIGNMENT', 'INBOX_PANEL', `Query ${query.id} assigned to ${staff ? staff.name : 'Unassigned'}`);
 
   const qCust = customer || CRM_STATE.customers.find(c => c.id === query.customerId || c.id === query.customer_id);
-  // Asynchronously sync query assignment to MySQL Database
+  // Sync query assignment to MySQL Database and verify confirmation (never swallow failures silently)
   fetch('api.php?action=assign_query', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -12007,10 +12011,44 @@ function quickReassignQueryStaff(queryId, newStaffId) {
       customer_id: query.customerId,
       phone: qCust ? (qCust.whatsapp || qCust.phone) : '',
       assigned_to: newStaffId,
+      explicit_unassign: (String(newStaffId).toUpperCase() === 'UNASSIGNED'),
       status: query.status,
       user: CURRENT_USER?.name || 'Admin'
     })
-  }).catch(() => { });
+  })
+    .then(r => r.json().catch(() => null).then(d => ({ ok: r.ok, data: d })))
+    .then(({ ok, data }) => {
+      if (!ok || !data || data.status !== 'success') {
+        console.error('[quickReassignQueryStaff] Failed to save assignment:', data);
+        query.assignedTo = oldStaff;
+        query.assigned_to = oldStaff;
+        query.status = oldStatus;
+        if (customer) {
+          customer.assignedTo = oldStaff;
+          customer.assigned_to = oldStaff;
+        }
+        saveCRMState();
+        window._FORCE_CONV_LIST_RENDER = true;
+        renderInbox();
+        renderCustomer360Panel();
+        alert((data && data.message) ? `Assignment failed: ${data.message}` : 'Assignment could not be saved to database. Please try again.');
+      }
+    })
+    .catch(err => {
+      console.error('[quickReassignQueryStaff] Network error:', err);
+      query.assignedTo = oldStaff;
+      query.assigned_to = oldStaff;
+      query.status = oldStatus;
+      if (customer) {
+        customer.assignedTo = oldStaff;
+        customer.assigned_to = oldStaff;
+      }
+      saveCRMState();
+      window._FORCE_CONV_LIST_RENDER = true;
+      renderInbox();
+      renderCustomer360Panel();
+      alert('Network error while saving assignment. Please check your connection and try again.');
+    });
 
   saveCRMState();
   renderInbox();
@@ -15269,7 +15307,7 @@ function saveDynamicCustomerFollowup(customerId) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         id: qry.id,
-        assigned_to: staffVal || qry.assignedTo || 'UNASSIGNED',
+        assigned_to: resolveAssignedOwner(staffVal, qry.assignedTo, qry.assigned_to),
         status: 'FOLLOW_UP',
         notes: qry.statusNotes,
         user: authorName
@@ -15359,7 +15397,7 @@ function saveInlineRescheduledFollowup(customerId, followupId) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           id: qry.id,
-          assigned_to: qry.assignedTo || fu.assignedTo || 'UNASSIGNED',
+          assigned_to: resolveAssignedOwner(qry.assignedTo, qry.assigned_to, fu.assignedTo),
           status: 'FOLLOW_UP',
           notes: auditNote,
           user: authorName
