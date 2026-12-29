@@ -6783,18 +6783,14 @@ if ($action === 'receive_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
 
     // Priority Resolution: Prioritize genuine phone numbers; never let an unmapped Privacy LID override a real phone number
     $rawSenderDigits = preg_replace('/[^0-9]/', '', $senderPhone);
-    $hasRealSenderPhone = (!empty($senderPhone) && 
-                           !str_contains($senderPhone, '@lid') && 
-                           strlen($rawSenderDigits) >= 10 && 
-                           strlen($rawSenderDigits) <= 13 &&
-                           preg_match('/^(?:91)?[6-9]\d{9}$/', $rawSenderDigits));
+    $isRealIndianPhone = (strlen($rawSenderDigits) >= 10 && strlen($rawSenderDigits) <= 13 && preg_match('/^(?:91)?[6-9]\d{9}$/', $rawSenderDigits));
+    $isRealIntlPhone = (!str_contains($senderPhone, '@lid') && !str_contains($senderJid, '@lid') && strlen($rawSenderDigits) >= 11 && strlen($rawSenderDigits) <= 13 && preg_match('/^(?:94|60|65|971|966|974|965|968|973|44|1|61|64|49|33)/', $rawSenderDigits));
+    $hasRealSenderPhone = (!empty($senderPhone) && !str_contains($senderPhone, '@lid') && ($isRealIndianPhone || $isRealIntlPhone));
 
     $rawJidDigits = preg_replace('/[^0-9]/', '', $senderJid);
-    $hasRealSenderJid = (!empty($senderJid) && 
-                         !str_contains($senderJid, '@lid') && 
-                         strlen($rawJidDigits) >= 10 && 
-                         strlen($rawJidDigits) <= 13 &&
-                         preg_match('/^(?:91)?[6-9]\d{9}$/', $rawJidDigits));
+    $isRealIndianJid = (strlen($rawJidDigits) >= 10 && strlen($rawJidDigits) <= 13 && preg_match('/^(?:91)?[6-9]\d{9}$/', $rawJidDigits));
+    $isRealIntlJid = (!str_contains($senderJid, '@lid') && strlen($rawJidDigits) >= 11 && strlen($rawJidDigits) <= 13 && preg_match('/^(?:94|60|65|971|966|974|965|968|973|44|1|61|64|49|33)/', $rawJidDigits));
+    $hasRealSenderJid = (!empty($senderJid) && !str_contains($senderJid, '@lid') && ($isRealIndianJid || $isRealIntlJid));
 
     if ($hasRealSenderPhone) {
         $targetPhone = $senderPhone;
@@ -6996,11 +6992,14 @@ if ($action === 'receive_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
                     $custNeedUpdate = false;
                     $updatedCustName = $existingCust['name'];
                     $updatedCustPhone = $existingCust['phone'];
-                    if (preg_match('/^(WhatsApp Business|Primary Line|Primary WhatsApp|Line \d|account_\d)/i', $existingCust['name'])) {
+                    $existingNameTrim = trim((string)($existingCust['name'] ?? ''));
+                    $isExistingGenericName = ($existingNameTrim === '' || preg_match('/^(Customer|WhatsApp Customer|Customer \(\d+\)|Customer \d+|WhatsApp Business|Primary Line|Primary WhatsApp|Line \d|account_\d)/i', $existingNameTrim));
+                    $isIncomingRealName = (!empty($senderName) && !preg_match('/^(Customer|WhatsApp Customer|Customer \(\d+\)|Customer \d+|WhatsApp Business|Primary Line|Primary WhatsApp|Line \d|account_\d)/i', trim($senderName)));
+                    if ($isExistingGenericName && $isIncomingRealName) {
                         $updatedCustName = $senderName;
                         $custNeedUpdate = true;
                     }
-                    if (!empty($senderPhone) && preg_match('/[0-9]{11,}/', preg_replace('/[^0-9]/', '', $existingCust['phone']))) {
+                    if (!empty($senderPhone) && (empty($existingCust['phone']) || strlen(preg_replace('/[^0-9]/', '', $existingCust['phone'])) >= 14)) {
                         $updatedCustPhone = $senderPhone;
                         $custNeedUpdate = true;
                     }
@@ -7008,6 +7007,8 @@ if ($action === 'receive_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
                         try {
                             $pdo->prepare("UPDATE `customers` SET `name` = ?, `phone` = ?, `whatsapp` = ? WHERE `id` = ?")
                                 ->execute([$updatedCustName, $updatedCustPhone, $updatedCustPhone, $custId]);
+                            $pdo->prepare("UPDATE `queries` SET `customer_name` = ?, `customer_phone` = COALESCE(NULLIF(?, ''), `customer_phone`) WHERE `customer_id` = ?")
+                                ->execute([$updatedCustName, $updatedCustPhone, $custId]);
                         } catch (Exception $eUpdC) {}
                     }
                 }
