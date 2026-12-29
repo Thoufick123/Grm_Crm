@@ -20,17 +20,57 @@ header("Pragma: no-cache");
 header("Expires: Sat, 26 Jul 1997 05:00:00 GMT");
 require_once __DIR__ . '/config/db.php';
 
-// Server-Side Authentication Verification
+$pdo = getDBConnection();
+
+// Server-Side Authentication Verification (opaque hashed remember_tokens only; reject forgeable Base64 cookies)
 if (empty($_SESSION['user'])) {
-    if (!empty($_COOKIE['GRM_REMEMBER_USER'])) {
-        $cookieData = json_decode(base64_decode($_COOKIE['GRM_REMEMBER_USER']), true);
-        if ($cookieData) {
-            $_SESSION['user'] = $cookieData;
-        } else {
-            header("Location: login.php");
-            exit;
+    $authenticatedViaToken = false;
+    if (!empty($_COOKIE['GRM_REMEMBER_USER']) && $pdo) {
+        $rawToken = trim((string)$_COOKIE['GRM_REMEMBER_USER']);
+        if (preg_match('/^[a-f0-9]{64}$/i', $rawToken)) {
+            try {
+                $tokenHash = hash('sha256', $rawToken);
+                $rtStmt = $pdo->prepare("
+                    SELECT u.*
+                    FROM `remember_tokens` rt
+                    INNER JOIN `users` u ON u.id = rt.user_id
+                    WHERE rt.token_hash = ?
+                      AND rt.revoked_at IS NULL
+                      AND rt.expires_at > NOW()
+                    LIMIT 1
+                ");
+                $rtStmt->execute([$tokenHash]);
+                $dbUser = $rtStmt->fetch(PDO::FETCH_ASSOC);
+                if ($dbUser && !in_array(strtolower(trim((string)($dbUser['status'] ?? 'active'))), ['disabled', 'inactive', 'deleted', 'suspended', 'blocked'], true)) {
+                    session_regenerate_id(true);
+                    $_SESSION['user'] = [
+                        'id' => $dbUser['id'],
+                        'username' => $dbUser['username'],
+                        'name' => $dbUser['name'],
+                        'role' => ($dbUser['id'] === 'admin' || $dbUser['role'] === 'admin') ? 'admin' : $dbUser['id'],
+                        'title' => $dbUser['role'],
+                        'avatar' => !empty($dbUser['avatar']) ? $dbUser['avatar'] : strtoupper(substr((string)$dbUser['name'], 0, 2)),
+                        'staff_id' => $dbUser['id'],
+                        'email' => $dbUser['email'] ?? null,
+                        'phone' => $dbUser['phone'] ?? null,
+                        'status' => $dbUser['status'] ?? 'active'
+                    ];
+                    $authenticatedViaToken = true;
+                }
+            } catch (Exception $e) {
+                error_log("Remember-me validation error in index.php: " . $e->getMessage());
+            }
         }
-    } else {
+        if (!$authenticatedViaToken) {
+            setcookie('GRM_REMEMBER_USER', '', [
+                'expires' => time() - 3600,
+                'path' => '/',
+                'httponly' => true,
+                'samesite' => 'Lax'
+            ]);
+        }
+    }
+    if (!$authenticatedViaToken) {
         header("Location: login.php");
         exit;
     }
@@ -52,7 +92,6 @@ if (file_exists($configFile)) {
     }
 }
 
-$pdo = getDBConnection();
 if ($pdo) {
     try {
         $stmt = $pdo->query("SELECT * FROM `whatsapp_accounts` WHERE `account_slot` = 'account_1' LIMIT 1");
@@ -67,9 +106,22 @@ if ($pdo) {
 // Load the complete HTML application from index.html (single source of truth for full UI, sidebar, headers & modals)
 $html = file_get_contents(__DIR__ . '/index.html');
 
-// Cache bust crm_app.js dynamically so browser always gets latest version without caching
-$jsVer = file_exists(__DIR__ . '/crm_app.js') ? filemtime(__DIR__ . '/crm_app.js') : time();
-$html = preg_replace('/crm_app\.js(\?v=[^\"]*)?/', 'crm_app.js?v=' . $jsVer, $html);
+// Cache-bust versioned frontend assets using filemtime so browsers cache unchanged files (304 / instant load)
+// yet immediately fetch updates whenever any file changes.
+$assetPaths = [
+    'crm_app.js',
+    'css/style.min.css',
+    'assets/js/voice-recorder.js',
+    'assets/js/crm-voice.js',
+];
+foreach ($assetPaths as $relPath) {
+    $fullPath = __DIR__ . '/' . $relPath;
+    $ver = file_exists($fullPath) ? filemtime($fullPath) : time();
+    $updatedHtml = preg_replace('#' . preg_quote($relPath, '#') . '(\?v=[^"\']*)?#', $relPath . '?v=' . $ver, $html);
+    if ($updatedHtml !== null) {
+        $html = $updatedHtml;
+    }
+}
 
 // Inject the server-side authentication session script and URLs directly from .env (single source of truth) into <head>
 $bridgeUrl = defined('BRIDGE_URL') ? rtrim(BRIDGE_URL, '/') : '';

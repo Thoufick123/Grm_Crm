@@ -16,10 +16,10 @@ services:
     container_name: grm_crm_mariadb
     restart: always
     environment:
-      MYSQL_ROOT_PASSWORD: root_crm_password_2026
-      MYSQL_DATABASE: grm_crm_db
-      MYSQL_USER: crm_user
-      MYSQL_PASSWORD: crm_password_2026
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root_crm_password_2026}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-grm_crm_db}
+      MYSQL_USER: ${MYSQL_USER:-crm_user}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-crm_password_2026}
     ports:
       - "3306:3306"
     volumes:
@@ -44,12 +44,13 @@ services:
     environment:
       NODE_ENV: production
       PORT: 3000
+      BRIDGE_RECEIPT_SECRET: ${BRIDGE_RECEIPT_SECRET:-}
     ports:
       - "3000:3000"
     volumes:
       - ./bridge/auth_sessions:/app/auth_sessions
       - ./whatsapp_account_config.json:/app/whatsapp_account_config.json
-      - ./live_messages_queue.json:/app/live_messages_queue.json
+      - ./lid_mappings.json:/app/lid_mappings.json
     networks:
       - crm_network
 
@@ -65,16 +66,17 @@ services:
       DB_PORT: 3306
       DB_NAME: grm_crm_db
       DB_USER: root
-      DB_PASS: root_crm_password_2026
+      DB_PASS: ${MYSQL_ROOT_PASSWORD:-root_crm_password_2026}
       APP_URL: http://localhost:8080
       BRIDGE_URL: http://crm-bridge:3000
+      BRIDGE_RECEIPT_SECRET: ${BRIDGE_RECEIPT_SECRET:-}
     ports:
       - "8080:80"
     volumes:
       - ./uploads:/var/www/html/uploads
       - ./logs:/var/www/html/logs
       - ./whatsapp_account_config.json:/var/www/html/whatsapp_account_config.json
-      - ./live_messages_queue.json:/var/www/html/live_messages_queue.json
+      - ./lid_mappings.json:/var/www/html/lid_mappings.json
     depends_on:
       crm-db:
         condition: service_healthy

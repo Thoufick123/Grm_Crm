@@ -236,6 +236,10 @@ function ensureAutoAssignSchema($pdo) {
     static $schemaEnsured = false;
     if ($schemaEnsured || !$pdo) return;
     $schemaEnsured = true;
+    // Skip repeated DDL on normal traffic once initial schema migration is complete
+    if (!isset($_GET['migrate']) && file_exists(__DIR__ . '/config/.db_migrated')) {
+        return;
+    }
     try {
         $pdo->exec("
             CREATE TABLE IF NOT EXISTS `auto_assign_settings` (
@@ -308,14 +312,15 @@ function saveAutoAssignSettings($pdo, $enabled, $lowThreshold, $updatedBy = 'adm
                 `updated_at` = NOW()
         ")->execute([$enabledInt, $threshInt, (string)$updatedBy]);
     }
-    // Broadcast setting change to all connected admin tabs via SSE
-    $sseSettingsFile = __DIR__ . '/live_auto_assign_settings.json';
-    @file_put_contents($sseSettingsFile, json_encode([
-        'enabled' => (bool)$enabledInt,
-        'low_threshold' => $threshInt,
-        'updated_by' => (string)$updatedBy,
-        'ts' => time()
-    ]), LOCK_EX);
+    // Broadcast setting change to all connected admin tabs via MySQL realtime outbox (SSE)
+    if (function_exists('publishRealtimeEvent')) {
+        publishRealtimeEvent($pdo, 'auto_assign_settings_updated', [
+            'enabled' => (bool)$enabledInt,
+            'low_threshold' => $threshInt,
+            'updated_by' => (string)$updatedBy,
+            'ts' => time()
+        ]);
+    }
 
     return ['enabled' => (bool)$enabledInt, 'low_threshold' => $threshInt, 'updated_by' => (string)$updatedBy];
 }
@@ -527,6 +532,10 @@ if (isset($_GET['action'])) {
         exit;
     }
     if ($act === 'stream_audio' || $act === 'play_audio') {
+        if (empty($_SESSION['user']) || empty($_SESSION['user']['id'])) {
+            http_response_code(401);
+            exit('Authentication required');
+        }
         $reqFile = trim($_GET['file'] ?? $_GET['path'] ?? '');
         if (empty($reqFile) || strpos($reqFile, '..') !== false) {
             http_response_code(400);
@@ -734,31 +743,22 @@ if (!headers_sent() && session_status() === PHP_SESSION_NONE) {
 }
 
 $pdo = getDBConnection();
-if ($pdo) {
-    try {
-        $pdo->exec("ALTER TABLE `users` ADD COLUMN `permissions` TEXT NULL DEFAULT NULL");
-    } catch (Exception $pe) {}
-    try {
-        $pdo->exec("ALTER TABLE `whatsapp_accounts` ADD COLUMN `qr_code` MEDIUMTEXT NULL AFTER `status`");
-    } catch (Exception $qe) {}
-    try {
-        $pdo->exec("ALTER TABLE `whatsapp_accounts` ADD COLUMN `account_slot` VARCHAR(50) DEFAULT 'account_1'");
-    } catch (Exception $se) {}
-    try {
-        $pdo->exec("ALTER TABLE `whatsapp_accounts` ADD COLUMN `last_connected_at` DATETIME NULL");
-    } catch (Exception $lce) {}
-    try {
-        $pdo->exec("ALTER TABLE `whatsapp_accounts` ADD COLUMN `last_disconnected_at` DATETIME NULL");
-    } catch (Exception $lde) {}
-    try {
-        $pdo->exec("ALTER TABLE `whatsapp_accounts` ADD COLUMN `last_disconnect_reason` VARCHAR(150) NULL");
-    } catch (Exception $re) {}
-    try {
-        $pdo->exec("ALTER TABLE `whatsapp_accounts` ADD COLUMN `reconnect_attempts` INT DEFAULT 0");
-    } catch (Exception $rae) {}
-    try {
-        $pdo->exec("ALTER TABLE `bulk_price_requests` ADD COLUMN `staff_phone` VARCHAR(50) NULL AFTER `staff_name`");
-    } catch (Exception $bpre) {}
+// One-time runtime DDL helper: true only on explicit ?migrate=1 or before initial migration flag exists.
+function shouldRunRuntimeDDL(): bool {
+    return isset($_GET['migrate']) || !file_exists(__DIR__ . '/config/.db_migrated');
+}
+
+// One-time schema safety guard: NEVER run ALTER TABLE / CREATE TABLE DDL on every HTTP request.
+// Run only when explicitly requested with ?migrate=1 or when config/.db_migrated is missing.
+if ($pdo && shouldRunRuntimeDDL()) {
+    try { $pdo->exec("ALTER TABLE `users` ADD COLUMN `permissions` TEXT NULL DEFAULT NULL"); } catch (Exception $pe) {}
+    try { $pdo->exec("ALTER TABLE `whatsapp_accounts` ADD COLUMN `qr_code` MEDIUMTEXT NULL AFTER `status`"); } catch (Exception $qe) {}
+    try { $pdo->exec("ALTER TABLE `whatsapp_accounts` ADD COLUMN `account_slot` VARCHAR(50) DEFAULT 'account_1'"); } catch (Exception $se) {}
+    try { $pdo->exec("ALTER TABLE `whatsapp_accounts` ADD COLUMN `last_connected_at` DATETIME NULL"); } catch (Exception $lce) {}
+    try { $pdo->exec("ALTER TABLE `whatsapp_accounts` ADD COLUMN `last_disconnected_at` DATETIME NULL"); } catch (Exception $lde) {}
+    try { $pdo->exec("ALTER TABLE `whatsapp_accounts` ADD COLUMN `last_disconnect_reason` VARCHAR(150) NULL"); } catch (Exception $re) {}
+    try { $pdo->exec("ALTER TABLE `whatsapp_accounts` ADD COLUMN `reconnect_attempts` INT DEFAULT 0"); } catch (Exception $rae) {}
+    try { $pdo->exec("ALTER TABLE `bulk_price_requests` ADD COLUMN `staff_phone` VARCHAR(50) NULL AFTER `staff_name`"); } catch (Exception $bpre) {}
     try {
         $pdo->exec("CREATE TABLE IF NOT EXISTS `whatsapp_auth_sessions` (
             `account_slot` VARCHAR(50) NOT NULL,
@@ -768,61 +768,28 @@ if ($pdo) {
             PRIMARY KEY (`account_slot`, `file_id`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
     } catch (Exception $wse) {}
-}
-if (isset($_GET['action']) && $_GET['action'] === 'reset_customer_payment') {
-    $raw = file_get_contents('php://input');
-    $d = json_decode($raw, true) ?: $_POST;
-    $cId = trim($d['customer_id'] ?? '');
-    $fuId = trim($d['followup_id'] ?? '');
-    $qId = trim($d['query_id'] ?? '');
-    if ($pdo) {
-        if (!empty($cId)) {
-            $pdo->prepare("UPDATE `queries` SET `is_payment_pending` = 0, `payment_amount` = 0, `shipping_amount` = 0, `advance_payment` = 0, `payment_due_date` = '', `payment_notes` = '', `quoted_items` = '' WHERE `customer_id` = ?")->execute([$cId]);
-            $pdo->prepare("UPDATE `followups` SET `is_payment_pending` = 0, `payment_amount` = 0, `shipping_amount` = 0, `advance_payment` = 0, `payment_due_date` = '', `payment_notes` = '', `quoted_items` = '' WHERE `customer_id` = ?")->execute([$cId]);
-        }
-        if (!empty($fuId)) {
-            $pdo->prepare("UPDATE `followups` SET `is_payment_pending` = 0, `payment_amount` = 0, `shipping_amount` = 0, `advance_payment` = 0, `payment_due_date` = '', `payment_notes` = '', `quoted_items` = '' WHERE `id` = ?")->execute([$fuId]);
-        }
-        if (!empty($qId)) {
-            $pdo->prepare("UPDATE `queries` SET `is_payment_pending` = 0, `payment_amount` = 0, `shipping_amount` = 0, `advance_payment` = 0, `payment_due_date` = '', `payment_notes` = '', `quoted_items` = '' WHERE `id` = ?")->execute([$qId]);
-        }
-    }
-    header('Content-Type: application/json');
-    echo json_encode(['success' => true]);
-    exit;
+    try { $pdo->exec("ALTER TABLE `messages` ADD INDEX `idx_messages_wa_account_dir` (`whatsapp_msg_id`, `account_id`, `direction`)"); } catch (Exception $me) {}
+    try {
+        $pdo->exec("CREATE TABLE IF NOT EXISTS `crm_realtime_events` (
+            `id` BIGINT AUTO_INCREMENT PRIMARY KEY,
+            `event_type` VARCHAR(50) NOT NULL,
+            `payload_json` MEDIUMTEXT NOT NULL,
+            `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            INDEX `idx_rte_type_id` (`event_type`, `id`),
+            INDEX `idx_rte_created` (`created_at`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+    } catch (Exception $rte) {}
+    @touch(__DIR__ . '/config/.db_migrated');
 }
 
 $configFile = __DIR__ . '/whatsapp_account_config.json';
 $messagesFile = __DIR__ . '/live_messages_queue.json';
 
 /**
- * High-Speed 60-Second Query/Config Cache Helper (APCu / Fast File-backed)
+ * Database-Only Direct Config Loader (file/APCu caching disabled so MySQL is the single source of truth)
  */
 function getCachedConfigItem($cacheKey, $fetchCallback, $ttlSeconds = 60) {
-    if (function_exists('apcu_fetch')) {
-        $success = false;
-        $val = apcu_fetch('grm_crm_' . $cacheKey, $success);
-        if ($success && $val !== false) {
-            return $val;
-        }
-        $fresh = $fetchCallback();
-        apcu_store('grm_crm_' . $cacheKey, $fresh, $ttlSeconds);
-        return $fresh;
-    }
-    $cacheDir = __DIR__ . '/uploads/cache';
-    if (!is_dir($cacheDir)) {
-        @mkdir($cacheDir, 0755, true);
-    }
-    $cacheFile = $cacheDir . '/' . md5($cacheKey) . '.json';
-    if (file_exists($cacheFile) && (time() - filemtime($cacheFile)) < $ttlSeconds) {
-        $cached = json_decode(@file_get_contents($cacheFile), true);
-        if ($cached !== null) {
-            return $cached;
-        }
-    }
-    $fresh = $fetchCallback();
-    @file_put_contents($cacheFile, json_encode($fresh));
-    return $fresh;
+    return $fetchCallback();
 }
 
 function invalidateConfigCache($cacheKey = null) {
@@ -1064,25 +1031,8 @@ $publicActions = [
     'login',
     'check_session',
     'webhook',
-    'receive_message',
-    'record_outbound_message',
-    'mark_customer_read',
-    'get_unread_counts',
-    'get_customer_messages',
     'get_whatsapp_accounts',
-    'get_config',
-    'get_autoreply',
-    'approve_bulk_price_request',
-    'reject_bulk_price_request',
-    'get_bulk_price_requests',
-    'get_products',
-    'get_catalog_meta',
-    'media_proxy',
     'verify_voice_room',
-    'get_call_recording_stream',
-    'stream_recording',
-    'stream_audio',
-    'play_audio',
     'bulk_link_action',
     'verify_backup_download',
     'verify_backup_request'
@@ -1092,7 +1042,7 @@ if (!in_array($action, $publicActions)) {
     // 1. Verify active PHP Session
     $isAuthenticated = !empty($_SESSION['user']) && !empty($_SESSION['user']['id']);
 
-    // 1b. Server-to-server secret auth for authorized Bridge session, lock, status, and receipt actions
+    // 1b. Server-to-server secret auth for authorized Bridge session, lock, status, message, and receipt actions
     $bridgeAuthorizedActions = [
         'verify_bridge_auth',
         'update_message_status',
@@ -1106,7 +1056,17 @@ if (!in_array($action, $publicActions)) {
         'sync_account_status',
         'get_bridge_commands',
         'disconnect_account',
-        'add_account_slot'
+        'add_account_slot',
+        'receive_message',
+        'record_outbound_message',
+        'mark_customer_read',
+        'approve_bulk_price_request',
+        'reject_bulk_price_request',
+        'get_autoreply',
+        'simulate_incoming_call',
+        'dismiss_call',
+        'webhook_message_revoke',
+        'get_whatsapp_accounts'
     ];
     if (!$isAuthenticated && in_array($action, $bridgeAuthorizedActions, true)) {
         $configuredSecret = (string)(getenv('BRIDGE_RECEIPT_SECRET') ?: (getenv('BRIDGE_INTERNAL_SECRET') ?: ($_ENV['BRIDGE_RECEIPT_SECRET'] ?? ($_ENV['BRIDGE_INTERNAL_SECRET'] ?? ''))));
@@ -1153,6 +1113,35 @@ if (!in_array($action, $publicActions)) {
         ]);
         exit;
     }
+}
+
+// Release PHP file session lock immediately for all actions that don't mutate $_SESSION,
+// preventing parallel API fetches from the same browser tab/device from queueing serially.
+if ($action !== 'save_user_preference' && session_status() === PHP_SESSION_ACTIVE) {
+    session_write_close();
+}
+
+// Authenticated payment reset endpoint (moved behind auth gate to fix critical unauthenticated wipe vulnerability)
+if ($action === 'reset_customer_payment') {
+    $raw = file_get_contents('php://input');
+    $d = json_decode($raw, true) ?: $_POST;
+    $cId = trim($d['customer_id'] ?? '');
+    $fuId = trim($d['followup_id'] ?? '');
+    $qId = trim($d['query_id'] ?? '');
+    if ($pdo) {
+        if (!empty($cId)) {
+            $pdo->prepare("UPDATE `queries` SET `is_payment_pending` = 0, `payment_amount` = 0, `shipping_amount` = 0, `advance_payment` = 0, `payment_due_date` = '', `payment_notes` = '', `quoted_items` = '' WHERE `customer_id` = ?")->execute([$cId]);
+            $pdo->prepare("UPDATE `followups` SET `is_payment_pending` = 0, `payment_amount` = 0, `shipping_amount` = 0, `advance_payment` = 0, `payment_due_date` = '', `payment_notes` = '', `quoted_items` = '' WHERE `customer_id` = ?")->execute([$cId]);
+        }
+        if (!empty($fuId)) {
+            $pdo->prepare("UPDATE `followups` SET `is_payment_pending` = 0, `payment_amount` = 0, `shipping_amount` = 0, `advance_payment` = 0, `payment_due_date` = '', `payment_notes` = '', `quoted_items` = '' WHERE `id` = ?")->execute([$fuId]);
+        }
+        if (!empty($qId)) {
+            $pdo->prepare("UPDATE `queries` SET `is_payment_pending` = 0, `payment_amount` = 0, `shipping_amount` = 0, `advance_payment` = 0, `payment_due_date` = '', `payment_notes` = '', `quoted_items` = '' WHERE `id` = ?")->execute([$qId]);
+        }
+    }
+    echo json_encode(['success' => true]);
+    exit;
 }
 
 // Fast Dedicated Multi-WhatsApp Accounts Status Endpoint (< 5ms response, zero overhead)
@@ -1214,13 +1203,9 @@ if ($action === 'get_state' || $action === 'get_all') {
             } catch (Exception $eCRS) {}
         }
 
-        // DB Maintenance Rate-Limiting: Gate heavy schema and cleanup writes during GET read requests
-        $maintLockFile = sys_get_temp_dir() . '/.grm_crm_maint_lock';
-        $shouldRunDbMaintenance = (isset($_GET['heal']) && $_GET['heal'] === '1') ||
-            (!file_exists($maintLockFile) || (time() - @filemtime($maintLockFile) > 600));
-        if ($shouldRunDbMaintenance) {
-            @touch($maintLockFile);
-        }
+        // Heavy DB Maintenance MUST NEVER run automatically during normal GET read requests.
+        // Trigger explicitly with ?heal=1 when maintenance is needed.
+        $shouldRunDbMaintenance = (isset($_GET['heal']) && $_GET['heal'] === '1');
 
         // 1. WhatsApp Account Config
         $waAccounts = [];
@@ -1764,32 +1749,33 @@ if ($action === 'get_state' || $action === 'get_all') {
             $customers[] = $c;
         }
 
-        // 5. Queries (SQL-level RBAC staff isolation — staff see only their own assigned queries)
+        // 5. Queries (SQL-level RBAC staff isolation + pagination limit unless ?limit=all or ?export=1)
+        $queriesLimitSql = ($limitParam === 'all' || !empty($_GET['export'])) ? '' : ' LIMIT 500';
         if ($hasAccountFilter && $isRbacAdmin) {
-            $qStmt = $pdo->prepare("SELECT * FROM `queries` WHERE `account_id` = ? ORDER BY `created_at` DESC");
+            $qStmt = $pdo->prepare("SELECT * FROM `queries` WHERE `account_id` = ? ORDER BY `created_at` DESC{$queriesLimitSql}");
             $qStmt->bindValue(1, $accountFilter, PDO::PARAM_STR);
         } elseif ($hasAccountFilter && !$isRbacAdmin) {
             if ($staffMatchUsername !== '' && strtolower($staffMatchUsername) !== strtolower($currentUserId)) {
-                $qStmt = $pdo->prepare("SELECT * FROM `queries` WHERE `account_id` = ? AND (LOWER(TRIM(`assigned_to`)) = LOWER(?) OR LOWER(TRIM(`assigned_to`)) = LOWER(?)) ORDER BY `created_at` DESC");
+                $qStmt = $pdo->prepare("SELECT * FROM `queries` WHERE `account_id` = ? AND (LOWER(TRIM(`assigned_to`)) = LOWER(?) OR LOWER(TRIM(`assigned_to`)) = LOWER(?)) ORDER BY `created_at` DESC{$queriesLimitSql}");
                 $qStmt->bindValue(1, $accountFilter, PDO::PARAM_STR);
                 $qStmt->bindValue(2, $currentUserId, PDO::PARAM_STR);
                 $qStmt->bindValue(3, $staffMatchUsername, PDO::PARAM_STR);
             } else {
-                $qStmt = $pdo->prepare("SELECT * FROM `queries` WHERE `account_id` = ? AND LOWER(TRIM(`assigned_to`)) = LOWER(?) ORDER BY `created_at` DESC");
+                $qStmt = $pdo->prepare("SELECT * FROM `queries` WHERE `account_id` = ? AND LOWER(TRIM(`assigned_to`)) = LOWER(?) ORDER BY `created_at` DESC{$queriesLimitSql}");
                 $qStmt->bindValue(1, $accountFilter, PDO::PARAM_STR);
                 $qStmt->bindValue(2, $currentUserId, PDO::PARAM_STR);
             }
         } elseif (!$isRbacAdmin) {
             if ($staffMatchUsername !== '' && strtolower($staffMatchUsername) !== strtolower($currentUserId)) {
-                $qStmt = $pdo->prepare("SELECT * FROM `queries` WHERE (LOWER(TRIM(`assigned_to`)) = LOWER(?) OR LOWER(TRIM(`assigned_to`)) = LOWER(?)) ORDER BY `created_at` DESC");
+                $qStmt = $pdo->prepare("SELECT * FROM `queries` WHERE (LOWER(TRIM(`assigned_to`)) = LOWER(?) OR LOWER(TRIM(`assigned_to`)) = LOWER(?)) ORDER BY `created_at` DESC{$queriesLimitSql}");
                 $qStmt->bindValue(1, $currentUserId, PDO::PARAM_STR);
                 $qStmt->bindValue(2, $staffMatchUsername, PDO::PARAM_STR);
             } else {
-                $qStmt = $pdo->prepare("SELECT * FROM `queries` WHERE LOWER(TRIM(`assigned_to`)) = LOWER(?) ORDER BY `created_at` DESC");
+                $qStmt = $pdo->prepare("SELECT * FROM `queries` WHERE LOWER(TRIM(`assigned_to`)) = LOWER(?) ORDER BY `created_at` DESC{$queriesLimitSql}");
                 $qStmt->bindValue(1, $currentUserId, PDO::PARAM_STR);
             }
         } else {
-            $qStmt = $pdo->prepare("SELECT * FROM `queries` ORDER BY `created_at` DESC");
+            $qStmt = $pdo->prepare("SELECT * FROM `queries` ORDER BY `created_at` DESC{$queriesLimitSql}");
         }
         $qStmt->execute();
         $rawQueries = $qStmt->fetchAll();
@@ -1955,6 +1941,12 @@ if ($action === 'get_state' || $action === 'get_all') {
                     if (!isset($conversations[$cid])) {
                         $conversations[$cid] = [];
                     }
+                    $rawMediaUrl = $msg['media_url'];
+                    $hasMedia = !empty($rawMediaUrl);
+                    // Avoid bloating initial get_state payload with huge inline base64 media blobs (>32 KB); keep file URLs intact
+                    if (is_string($rawMediaUrl) && str_starts_with($rawMediaUrl, 'data:') && strlen($rawMediaUrl) > 32768 && empty($_GET['include_blobs'])) {
+                        $rawMediaUrl = '';
+                    }
                     $conversations[$cid][] = [
                     'id' => (string)($msg['message_uid'] ?: $msg['id']),
                     'message_uid' => (string)($msg['message_uid'] ?: $msg['id']),
@@ -1977,9 +1969,10 @@ if ($action === 'get_state' || $action === 'get_all') {
                     'type' => $msg['media_type'] ?: 'text',
                     'media_type' => $msg['media_type'],
                     'mediaType' => $msg['media_type'],
-                    'media_url' => $msg['media_url'],
-                    'mediaUrl' => $msg['media_url'],
-                    'media_urls' => (count($mList = extractMediaUrlsList($msg['media_url'])) > 1) ? $mList : null,
+                    'has_media' => $hasMedia,
+                    'media_url' => $rawMediaUrl,
+                    'mediaUrl' => $rawMediaUrl,
+                    'media_urls' => (count($mList = extractMediaUrlsList($rawMediaUrl)) > 1) ? $mList : null,
                     'duration' => (float)($msg['audio_duration'] ?: 8),
                     'audio_duration' => $msg['audio_duration'],
                     'audioDuration' => $msg['audio_duration'],
@@ -1995,19 +1988,27 @@ if ($action === 'get_state' || $action === 'get_all') {
             }
         }
 
-        // 7. Orders (SQL-level RBAC staff isolation — staff see only their own orders)
+        // 7. Orders (SQL-level RBAC staff isolation + pagination limit & large inline base64 screenshot guard)
         $orders = [];
         if (!$isInboxScope) {
+            $ordersLimitSql = ($limitParam === 'all' || !empty($_GET['export'])) ? '' : ' LIMIT 250';
             if ($isRbacAdmin) {
-                $oStmt = $pdo->query("SELECT * FROM `orders` ORDER BY CAST(SUBSTRING(`id`, 2) AS UNSIGNED) DESC, `created_at` DESC");
+                $oStmt = $pdo->query("SELECT * FROM `orders` ORDER BY `created_at` DESC, `id` DESC{$ordersLimitSql}");
             } else {
-                $oStmt = $pdo->prepare("SELECT * FROM `orders` WHERE `staff_id` = ? ORDER BY CAST(SUBSTRING(`id`, 2) AS UNSIGNED) DESC, `created_at` DESC");
+                $oStmt = $pdo->prepare("SELECT * FROM `orders` WHERE `staff_id` = ? ORDER BY `created_at` DESC, `id` DESC{$ordersLimitSql}");
                 $oStmt->execute([$currentUserId]);
             }
             $orders = $oStmt->fetchAll();
             foreach ($orders as &$o) {
                 if (!empty($o['items_json']) && is_string($o['items_json'])) {
                     $o['items'] = json_decode($o['items_json'], true) ?: [];
+                }
+                $rawShot = (string)($o['payment_screenshot'] ?? '');
+                $o['has_payment_screenshot'] = ($rawShot !== '');
+                // Avoid bloating initial get_state payload with huge inline base64 screenshots (keep file paths intact)
+                if ($rawShot !== '' && str_starts_with($rawShot, 'data:') && strlen($rawShot) > 16384 && empty($_GET['include_blobs'])) {
+                    $o['payment_screenshot'] = '';
+                    $rawShot = '';
                 }
                 $o['queryId'] = $o['query_id'] ?? '';
                 $o['customerId'] = $o['customer_id'] ?? '';
@@ -2024,7 +2025,7 @@ if ($action === 'get_state' || $action === 'get_all') {
                 $o['paymentMethod'] = $o['payment_method'] ?? 'COD';
                 $o['paymentStatus'] = $o['payment_status'] ?? 'PENDING';
                 $o['upiTransactionId'] = $o['upi_transaction_id'] ?? '';
-                $o['paymentScreenshot'] = $o['payment_screenshot'] ?? '';
+                $o['paymentScreenshot'] = $rawShot;
                 $o['orderStatus'] = $o['order_status'] ?? 'PLACED';
                 $o['staffId'] = $o['staff_id'] ?? ($o['created_by'] ?? 'staff_01');
                 $o['staffName'] = $o['staff_name'] ?? ($o['created_by'] ?? 'Super Admin');
@@ -2725,6 +2726,7 @@ if ($action === 'update_message_status' && $_SERVER['REQUEST_METHOD'] === 'POST'
     $postData = json_decode($rawInput, true) ?: $_POST;
 
     $messageUid = trim((string)($postData['message_uid'] ?? ''));
+    $tempClientId = trim((string)($postData['temp_client_id'] ?? ''));
     $whatsappMsgId = trim((string)($postData['whatsapp_msg_id'] ?? ''));
     $lookupId = $whatsappMsgId !== '' ? $whatsappMsgId : $messageUid;
     $newStatus = strtoupper(trim((string)($postData['status'] ?? '')));
@@ -2732,7 +2734,7 @@ if ($action === 'update_message_status' && $_SERVER['REQUEST_METHOD'] === 'POST'
     $remoteJid = trim((string)($postData['remote_jid'] ?? ''));
 
     $allowedStatuses = ['SENDING', 'SENT', 'DELIVERED', 'READ', 'PLAYED', 'FAILED', 'UNKNOWN'];
-    if (($messageUid === '' && $whatsappMsgId === '') || $accountId === '' || !in_array($newStatus, $allowedStatuses, true)) {
+    if (($messageUid === '' && $whatsappMsgId === '' && $tempClientId === '') || $accountId === '' || !in_array($newStatus, $allowedStatuses, true)) {
         http_response_code(400);
         echo json_encode([
             "status" => "error",
@@ -2757,14 +2759,14 @@ if ($action === 'update_message_status' && $_SERVER['REQUEST_METHOD'] === 'POST'
         $curStmt = $pdo->prepare("
             SELECT `id`, `message_uid`, `whatsapp_msg_id`, `remote_jid`, `status`
             FROM `messages`
-            WHERE (`whatsapp_msg_id` = ? OR `message_uid` = ? OR `whatsapp_msg_id` = ? OR `message_uid` = ?)
+            WHERE (`whatsapp_msg_id` = ? OR `message_uid` = ? OR `whatsapp_msg_id` = ? OR `message_uid` = ? OR (`temp_client_id` IS NOT NULL AND `temp_client_id` != '' AND `temp_client_id` = ?))
               AND `account_id` = ?
               AND `direction` = 'outbound'
             ORDER BY `id` DESC
             LIMIT 1
             FOR UPDATE
         ");
-        $curStmt->execute([$lookupId, $lookupId, $messageUid ?: $lookupId, $whatsappMsgId ?: $lookupId, $accountId]);
+        $curStmt->execute([$lookupId, $lookupId, $messageUid ?: $lookupId, $whatsappMsgId ?: $lookupId, $tempClientId ?: $messageUid, $accountId]);
         $row = $curStmt->fetch(PDO::FETCH_ASSOC);
 
         if ($row) {
@@ -2795,34 +2797,15 @@ if ($action === 'update_message_status' && $_SERVER['REQUEST_METHOD'] === 'POST'
         }
         $pdo->commit();
 
-        if ($resultCode === 'updated') {
-            // Atomic read-modify-write publish to live_status_updates.json for SSE broadcast
-            $statusQueueFile = __DIR__ . '/live_status_updates.json';
-            $fp = @fopen($statusQueueFile, 'c+');
-            if ($fp) {
-                if (@flock($fp, LOCK_EX)) {
-                    $rawQ = stream_get_contents($fp);
-                    $statusQueue = $rawQ ? (json_decode($rawQ, true) ?: []) : [];
-                    if (!is_array($statusQueue)) $statusQueue = [];
-                    $statusQueue[] = [
-                        'message_uid' => $canonicalUid,
-                        'whatsapp_msg_id' => $canonicalWaId,
-                        'account_id' => $accountId,
-                        'remote_jid' => $remoteJid !== '' ? $remoteJid : ($row['remote_jid'] ?? null),
-                        'status' => $finalStatus,
-                        'timestamp_epoch' => time()
-                    ];
-                    if (count($statusQueue) > 200) {
-                        $statusQueue = array_slice($statusQueue, -200);
-                    }
-                    ftruncate($fp, 0);
-                    rewind($fp);
-                    fwrite($fp, json_encode($statusQueue));
-                    fflush($fp);
-                    @flock($fp, LOCK_UN);
-                }
-                fclose($fp);
-            }
+        if ($resultCode === 'updated' && function_exists('publishRealtimeEvent')) {
+            publishRealtimeEvent($pdo, 'message_status_update', [
+                'message_uid' => $canonicalUid,
+                'whatsapp_msg_id' => $canonicalWaId,
+                'account_id' => $accountId,
+                'remote_jid' => $remoteJid !== '' ? $remoteJid : ($row['remote_jid'] ?? null),
+                'status' => $finalStatus,
+                'timestamp_epoch' => time()
+            ]);
         }
 
         echo json_encode([
@@ -3181,16 +3164,17 @@ if ($action === 'sync_account_status' && $_SERVER['REQUEST_METHOD'] === 'POST') 
         } catch (Exception $e) {}
     }
 
-    // 3. Touch live_account_updates.json to notify SSE across multiple tabs & browsers instantly
-    $updatesFile = __DIR__ . '/live_account_updates.json';
-    @file_put_contents($updatesFile, json_encode([
-        'action' => 'status_sync',
-        'account_slot' => $slotId,
-        'status' => $status,
-        'phone_number' => $phoneNumber,
-        'has_qr' => !empty($qrCode),
-        'timestamp' => time()
-    ]));
+    // 3. Publish account status update to MySQL realtime outbox
+    if (function_exists('publishRealtimeEvent')) {
+        publishRealtimeEvent($pdo, 'accounts_updated', [
+            'action' => 'status_sync',
+            'account_slot' => $slotId,
+            'status' => $status,
+            'phone_number' => $phoneNumber,
+            'has_qr' => !empty($qrCode),
+            'timestamp' => time()
+        ]);
+    }
 
     echo json_encode(["status" => "success", "message" => "Account $slotId status synced: $status"]);
     exit;
@@ -3322,6 +3306,9 @@ function ensureAccountLocksTable(PDO $pdo): void {
     static $done = false;
     if ($done) return;
     $done = true;
+    if (!isset($_GET['migrate']) && file_exists(__DIR__ . '/config/.db_migrated')) {
+        return;
+    }
     $pdo->exec("CREATE TABLE IF NOT EXISTS `whatsapp_account_locks` (
         `account_slot` VARCHAR(50) PRIMARY KEY,
         `owner_id` VARCHAR(120) NOT NULL,
@@ -3426,6 +3413,9 @@ function ensureAuthSessionsVersionColumns(PDO $pdo): void {
     static $done = false;
     if ($done) return;
     $done = true;
+    if (!isset($_GET['migrate']) && file_exists(__DIR__ . '/config/.db_migrated')) {
+        return;
+    }
     try {
         $cols = $pdo->query("SHOW COLUMNS FROM `whatsapp_auth_sessions`")->fetchAll(PDO::FETCH_COLUMN) ?: [];
         $lower = array_map('strtolower', $cols);
@@ -3529,7 +3519,15 @@ if ($action === 'get_auth_session') {
         echo json_encode(["status" => "error", "code" => "DB_UNAVAILABLE", "message" => "Database unavailable"]);
         exit;
     }
-    $slotId = $_GET['account_slot'] ?? $_GET['account_id'] ?? ($_POST['account_slot'] ?? 'account_1');
+    $rawJson = file_get_contents('php://input');
+    $jsonBody = $rawJson ? (json_decode($rawJson, true) ?: []) : [];
+    // NEVER default a missing slot to 'account_1' — doing so clones account_1's WhatsApp session into other slots!
+    $slotId = trim((string)($_GET['account_slot'] ?? $_GET['account_id'] ?? ($jsonBody['account_slot'] ?? ($jsonBody['account_id'] ?? ($_POST['account_slot'] ?? ($_POST['account_id'] ?? ''))))));
+    if ($slotId === '') {
+        http_response_code(400);
+        echo json_encode(["status" => "error", "code" => "MISSING_SLOT", "message" => "account_slot is required"]);
+        exit;
+    }
     $filesMap = [];
     $sessionVersion = 0;
     try {
@@ -3804,14 +3802,15 @@ if ($action === 'disconnect_account' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         } catch (Exception $e) {}
     }
 
-    // Touch live_account_updates.json to notify SSE stream across all open tabs & browsers
-    $updatesFile = __DIR__ . '/live_account_updates.json';
-    @file_put_contents($updatesFile, json_encode([
-        'action' => 'disconnect',
-        'account_slot' => $accountId,
-        'status' => 'DISCONNECTED',
-        'timestamp' => time()
-    ]));
+    // Publish account disconnect to MySQL realtime outbox
+    if (function_exists('publishRealtimeEvent')) {
+        publishRealtimeEvent($pdo, 'accounts_updated', [
+            'action' => 'disconnect',
+            'account_slot' => $accountId,
+            'status' => 'DISCONNECTED',
+            'timestamp' => time()
+        ]);
+    }
 
     // Forward disconnect request directly to Baileys bridge to unlink session on mobile phone
     try {
@@ -3889,15 +3888,16 @@ if ($action === 'add_account_slot' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         } catch (Exception $e) {}
     }
 
-    // Touch live_account_updates.json
-    $updatesFile = __DIR__ . '/live_account_updates.json';
-    @file_put_contents($updatesFile, json_encode([
-        'action' => 'add_slot',
-        'account_slot' => $accountId,
-        'label' => $label,
-        'status' => 'DISCONNECTED',
-        'timestamp' => time()
-    ]));
+    // Publish add_slot event to MySQL realtime outbox
+    if (function_exists('publishRealtimeEvent')) {
+        publishRealtimeEvent($pdo, 'accounts_updated', [
+            'action' => 'add_slot',
+            'account_slot' => $accountId,
+            'label' => $label,
+            'status' => 'DISCONNECTED',
+            'timestamp' => time()
+        ]);
+    }
 
     echo json_encode([
         "status" => "success",
@@ -3933,13 +3933,14 @@ if ($action === 'delete_account_slot' && $_SERVER['REQUEST_METHOD'] === 'POST') 
             } catch (Exception $e) {}
         }
 
-        // Touch live_account_updates.json
-        $updatesFile = __DIR__ . '/live_account_updates.json';
-        @file_put_contents($updatesFile, json_encode([
-            'action' => 'delete_slot',
-            'account_slot' => $accountId,
-            'timestamp' => time()
-        ]));
+        // Publish delete_slot event to MySQL realtime outbox
+        if (function_exists('publishRealtimeEvent')) {
+            publishRealtimeEvent($pdo, 'accounts_updated', [
+                'action' => 'delete_slot',
+                'account_slot' => $accountId,
+                'timestamp' => time()
+            ]);
+        }
 
         echo json_encode(["status" => "success", "message" => "Account slot $accountId deleted successfully"]);
         exit;
@@ -3991,16 +3992,18 @@ if ($action === 'save_customer' && $_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if ($pdo) {
         try {
-            // Ensure `updated_at` exists on `customers` (live DBs migrated before it was added may lack it)
-            $hasCUpdatedAt = false;
-            try {
-                $hasCUpdatedAt = (bool)$pdo->query("SHOW COLUMNS FROM `customers` LIKE 'updated_at'")->fetch();
-                if (!$hasCUpdatedAt) {
-                    $pdo->exec("ALTER TABLE `customers` ADD COLUMN `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP");
-                    $hasCUpdatedAt = true;
+            // Assume `updated_at` exists after initial migration; check/alter only during ?migrate=1 or before flag
+            $hasCUpdatedAt = true;
+            if (shouldRunRuntimeDDL()) {
+                try {
+                    $hasCUpdatedAt = (bool)$pdo->query("SHOW COLUMNS FROM `customers` LIKE 'updated_at'")->fetch();
+                    if (!$hasCUpdatedAt) {
+                        $pdo->exec("ALTER TABLE `customers` ADD COLUMN `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP");
+                        $hasCUpdatedAt = true;
+                    }
+                } catch (Exception $eCol) {
+                    $hasCUpdatedAt = false;
                 }
-            } catch (Exception $eCol) {
-                $hasCUpdatedAt = false;
             }
             $updatedAtSet = $hasCUpdatedAt ? ", `updated_at` = NOW()" : "";
 
@@ -4124,37 +4127,26 @@ if ($action === 'save_customer' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         }
     }
 
-    // Atomic write to customer updates queue for instantaneous multi-user SSE broadcast (<50ms)
+    // Publish customer profile update to MySQL realtime outbox
     try {
-        $cUpdatesFile = __DIR__ . '/live_customer_updates.json';
-        $cPayload = [
-            'id' => $data['id'],
-            'name' => $data['name'] ?? '',
-            'phone' => $phoneToSave,
-            'whatsapp' => $phoneToSave,
-            'alt_phone' => $altPhoneToSave,
-            'altPhone' => $altPhoneToSave,
-            'email' => $data['email'] ?? null,
-            'gender' => $data['gender'] ?? null,
-            'age' => $data['age'] ?? null,
-            'address' => $data['address'] ?? '',
-            'alt_address' => $data['alt_address'] ?? ($data['altAddress'] ?? ''),
-            'altAddress' => $data['alt_address'] ?? ($data['altAddress'] ?? ''),
-            'notes' => $data['notes'] ?? null,
-            'updated_at' => date('Y-m-d H:i:s'),
-            'timestamp_epoch' => time()
-        ];
-        $existingQ = [];
-        if (file_exists($cUpdatesFile)) {
-            $raw = @file_get_contents($cUpdatesFile);
-            $existingQ = $raw ? (json_decode($raw, true) ?: []) : [];
-        }
-        $existingQ[] = $cPayload;
-        if (count($existingQ) > 50) $existingQ = array_slice($existingQ, -50);
-        if (function_exists('atomicWriteJson')) {
-            atomicWriteJson($cUpdatesFile, $existingQ);
-        } else {
-            @file_put_contents($cUpdatesFile, json_encode($existingQ, JSON_UNESCAPED_UNICODE));
+        if (function_exists('publishRealtimeEvent')) {
+            publishRealtimeEvent($pdo, 'customer_updated', [
+                'id' => $data['id'],
+                'name' => $data['name'] ?? '',
+                'phone' => $phoneToSave,
+                'whatsapp' => $phoneToSave,
+                'alt_phone' => $altPhoneToSave,
+                'altPhone' => $altPhoneToSave,
+                'email' => $data['email'] ?? null,
+                'gender' => $data['gender'] ?? null,
+                'age' => $data['age'] ?? null,
+                'address' => $data['address'] ?? '',
+                'alt_address' => $data['alt_address'] ?? ($data['altAddress'] ?? ''),
+                'altAddress' => $data['alt_address'] ?? ($data['altAddress'] ?? ''),
+                'notes' => $data['notes'] ?? null,
+                'updated_at' => date('Y-m-d H:i:s'),
+                'timestamp_epoch' => time()
+            ]);
         }
     } catch (Exception $e) {}
 
@@ -5654,17 +5646,14 @@ if ($action === 'edit_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     try {
-        $pdo->exec("CREATE TABLE IF NOT EXISTS `message_edit_history` (`id` INT AUTO_INCREMENT PRIMARY KEY, `message_id` INT NOT NULL, `message_uid` VARCHAR(100) NULL, `old_text` TEXT NULL, `new_text` TEXT NOT NULL, `edited_by` VARCHAR(50) NULL, `operation_uid` VARCHAR(100) NULL, `edited_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP, INDEX(`message_id`), INDEX(`message_uid`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
-        $pdo->exec("CREATE TABLE IF NOT EXISTS `message_operations` (`id` INT AUTO_INCREMENT PRIMARY KEY, `operation_uid` VARCHAR(100) NOT NULL UNIQUE, `message_id` INT NOT NULL, `message_uid` VARCHAR(100) NULL, `operation_type` ENUM('edit', 'delete') NOT NULL, `status` ENUM('pending', 'processing', 'confirmed', 'failed', 'unknown') NOT NULL DEFAULT 'pending', `account_id` VARCHAR(50) NULL, `remote_jid` VARCHAR(150) NULL, `error_message` TEXT NULL, `requested_by` VARCHAR(50) NULL, `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP, `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, `completed_at` DATETIME NULL, INDEX(`message_id`), INDEX(`status`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
-        try { $pdo->exec("ALTER TABLE `message_operations` ADD COLUMN `completed_at` DATETIME NULL"); } catch (Exception $e) {}
-        foreach (['whatsapp_msg_id' => 'VARCHAR(128) NULL', 'whatsapp_key_json' => 'TEXT NULL', 'remote_jid' => 'VARCHAR(150) NULL'] as $col => $def) {
-            if (!$pdo->query("SHOW COLUMNS FROM `messages` LIKE '$col'")->fetch()) {
-                $pdo->exec("ALTER TABLE `messages` ADD COLUMN `$col` $def");
-            }
-        }
-        foreach (['is_edited' => 'TINYINT(1) NOT NULL DEFAULT 0', 'edited_at' => 'DATETIME NULL', 'edited_by' => 'VARCHAR(50) NULL', 'is_deleted' => 'TINYINT(1) NOT NULL DEFAULT 0', 'deleted_at' => 'DATETIME NULL', 'deleted_by' => 'VARCHAR(50) NULL', 'whatsapp_msg_id' => 'VARCHAR(128) NULL', 'whatsapp_key_json' => 'TEXT NULL', 'remote_jid' => 'VARCHAR(150) NULL', 'temp_client_id' => 'VARCHAR(100) NULL'] as $col => $def) {
-            if (!$pdo->query("SHOW COLUMNS FROM `messages` LIKE '$col'")->fetch()) {
-                $pdo->exec("ALTER TABLE `messages` ADD COLUMN `$col` $def");
+        if (shouldRunRuntimeDDL()) {
+            $pdo->exec("CREATE TABLE IF NOT EXISTS `message_edit_history` (`id` INT AUTO_INCREMENT PRIMARY KEY, `message_id` INT NOT NULL, `message_uid` VARCHAR(100) NULL, `old_text` TEXT NULL, `new_text` TEXT NOT NULL, `edited_by` VARCHAR(50) NULL, `operation_uid` VARCHAR(100) NULL, `edited_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP, INDEX(`message_id`), INDEX(`message_uid`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+            $pdo->exec("CREATE TABLE IF NOT EXISTS `message_operations` (`id` INT AUTO_INCREMENT PRIMARY KEY, `operation_uid` VARCHAR(100) NOT NULL UNIQUE, `message_id` INT NOT NULL, `message_uid` VARCHAR(100) NULL, `operation_type` ENUM('edit', 'delete') NOT NULL, `status` ENUM('pending', 'processing', 'confirmed', 'failed', 'unknown') NOT NULL DEFAULT 'pending', `account_id` VARCHAR(50) NULL, `remote_jid` VARCHAR(150) NULL, `error_message` TEXT NULL, `requested_by` VARCHAR(50) NULL, `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP, `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, `completed_at` DATETIME NULL, INDEX(`message_id`), INDEX(`status`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+            try { $pdo->exec("ALTER TABLE `message_operations` ADD COLUMN `completed_at` DATETIME NULL"); } catch (Exception $e) {}
+            foreach (['is_edited' => 'TINYINT(1) NOT NULL DEFAULT 0', 'edited_at' => 'DATETIME NULL', 'edited_by' => 'VARCHAR(50) NULL', 'is_deleted' => 'TINYINT(1) NOT NULL DEFAULT 0', 'deleted_at' => 'DATETIME NULL', 'deleted_by' => 'VARCHAR(50) NULL', 'whatsapp_msg_id' => 'VARCHAR(128) NULL', 'whatsapp_key_json' => 'TEXT NULL', 'remote_jid' => 'VARCHAR(150) NULL', 'temp_client_id' => 'VARCHAR(100) NULL'] as $col => $def) {
+                if (!$pdo->query("SHOW COLUMNS FROM `messages` LIKE '$col'")->fetch()) {
+                    $pdo->exec("ALTER TABLE `messages` ADD COLUMN `$col` $def");
+                }
             }
         }
         $altUid = trim((string)($data['message_uid'] ?? ''));
@@ -6092,12 +6081,14 @@ if ($action === 'delete_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     try {
-        $pdo->exec("CREATE TABLE IF NOT EXISTS `message_deletion_history` (`id` INT AUTO_INCREMENT PRIMARY KEY, `message_id` INT NOT NULL, `message_uid` VARCHAR(100) NULL, `original_text` TEXT NULL, `deleted_by` VARCHAR(50) NULL, `operation_uid` VARCHAR(100) NULL, `deleted_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP, INDEX(`message_id`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
-        $pdo->exec("CREATE TABLE IF NOT EXISTS `message_operations` (`id` INT AUTO_INCREMENT PRIMARY KEY, `operation_uid` VARCHAR(100) NOT NULL UNIQUE, `message_id` INT NOT NULL, `message_uid` VARCHAR(100) NULL, `operation_type` ENUM('edit', 'delete') NOT NULL, `status` ENUM('pending', 'processing', 'confirmed', 'failed', 'unknown') NOT NULL DEFAULT 'pending', `account_id` VARCHAR(50) NULL, `remote_jid` VARCHAR(150) NULL, `error_message` TEXT NULL, `requested_by` VARCHAR(50) NULL, `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP, `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, `completed_at` DATETIME NULL, INDEX(`message_id`), INDEX(`status`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
-        try { $pdo->exec("ALTER TABLE `message_operations` ADD COLUMN `completed_at` DATETIME NULL"); } catch (Exception $e) {}
-        foreach (['whatsapp_msg_id' => 'VARCHAR(128) NULL', 'whatsapp_key_json' => 'TEXT NULL', 'remote_jid' => 'VARCHAR(150) NULL', 'temp_client_id' => 'VARCHAR(100) NULL'] as $col => $def) {
-            if (!$pdo->query("SHOW COLUMNS FROM `messages` LIKE '$col'")->fetch()) {
-                $pdo->exec("ALTER TABLE `messages` ADD COLUMN `$col` $def");
+        if (shouldRunRuntimeDDL()) {
+            $pdo->exec("CREATE TABLE IF NOT EXISTS `message_deletion_history` (`id` INT AUTO_INCREMENT PRIMARY KEY, `message_id` INT NOT NULL, `message_uid` VARCHAR(100) NULL, `original_text` TEXT NULL, `deleted_by` VARCHAR(50) NULL, `operation_uid` VARCHAR(100) NULL, `deleted_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP, INDEX(`message_id`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+            $pdo->exec("CREATE TABLE IF NOT EXISTS `message_operations` (`id` INT AUTO_INCREMENT PRIMARY KEY, `operation_uid` VARCHAR(100) NOT NULL UNIQUE, `message_id` INT NOT NULL, `message_uid` VARCHAR(100) NULL, `operation_type` ENUM('edit', 'delete') NOT NULL, `status` ENUM('pending', 'processing', 'confirmed', 'failed', 'unknown') NOT NULL DEFAULT 'pending', `account_id` VARCHAR(50) NULL, `remote_jid` VARCHAR(150) NULL, `error_message` TEXT NULL, `requested_by` VARCHAR(50) NULL, `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP, `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, `completed_at` DATETIME NULL, INDEX(`message_id`), INDEX(`status`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+            try { $pdo->exec("ALTER TABLE `message_operations` ADD COLUMN `completed_at` DATETIME NULL"); } catch (Exception $e) {}
+            foreach (['whatsapp_msg_id' => 'VARCHAR(128) NULL', 'whatsapp_key_json' => 'TEXT NULL', 'remote_jid' => 'VARCHAR(150) NULL', 'temp_client_id' => 'VARCHAR(100) NULL'] as $col => $def) {
+                if (!$pdo->query("SHOW COLUMNS FROM `messages` LIKE '$col'")->fetch()) {
+                    $pdo->exec("ALTER TABLE `messages` ADD COLUMN `$col` $def");
+                }
             }
         }
         $altUid = trim((string)($data['message_uid'] ?? ''));
@@ -6130,36 +6121,7 @@ if ($action === 'delete_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 $delStmt = $pdo->prepare("DELETE FROM `messages` WHERE `id` = ? OR (message_uid IS NOT NULL AND message_uid != '' AND message_uid = ?) OR (whatsapp_msg_id IS NOT NULL AND whatsapp_msg_id != '' AND whatsapp_msg_id = ?)");
                 $delStmt->execute([$msgRow['id'], (string)($msgRow['message_uid'] ?? ''), (string)($msgRow['whatsapp_msg_id'] ?? '')]);
             }
-            // Purge from live_messages_queue.json so it never reappears on refresh or sync
-            $qFile = __DIR__ . '/live_messages_queue.json';
-            if (file_exists($qFile)) {
-                $qItems = json_decode(@file_get_contents($qFile), true);
-                if (is_array($qItems)) {
-                    $mIdStr = (string)($msgRow['id'] ?? $msgId);
-                    $mUidStr = (string)($msgRow['message_uid'] ?? $altUid);
-                    $mWaStr = (string)($msgRow['whatsapp_msg_id'] ?? $altWaId);
-                    $p10 = !empty($phone) ? substr(preg_replace('/[^0-9]/', '', $phone), -10) : '';
-                    $newQ = array_values(array_filter($qItems, function ($it) use ($mIdStr, $mUidStr, $mWaStr, $custIdFallback, $p10, $textFallback) {
-                        if (!is_array($it)) return false;
-                        $iId = (string)($it['id'] ?? '');
-                        $iUid = (string)($it['message_uid'] ?? '');
-                        $iWa = (string)($it['whatsapp_msg_id'] ?? '');
-                        if ($mIdStr !== '' && ($iId === $mIdStr || $iUid === $mIdStr || $iWa === $mIdStr)) return false;
-                        if ($mUidStr !== '' && ($iId === $mUidStr || $iUid === $mUidStr || $iWa === $mUidStr)) return false;
-                        if ($mWaStr !== '' && ($iId === $mWaStr || $iUid === $mWaStr || $iWa === $mWaStr)) return false;
-                        $iTxt = trim((string)($it['text'] ?? ($it['message_text'] ?? '')));
-                        if ($textFallback !== '' && $iTxt === $textFallback) {
-                            $iCust = (string)($it['customer_id'] ?? '');
-                            $iP10 = !empty($it['phone']) ? substr(preg_replace('/[^0-9]/', '', $it['phone']), -10) : '';
-                            if (($custIdFallback !== '' && $iCust === $custIdFallback) || ($p10 !== '' && $iP10 === $p10)) return false;
-                        }
-                        return true;
-                    }));
-                    if (count($newQ) !== count($qItems)) {
-                        @file_put_contents($qFile, json_encode($newQ, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE), LOCK_EX);
-                    }
-                }
-            }
+            // DB-only deletion (legacy live_messages_queue.json purge removed)
             echo json_encode(['status' => 'success', 'mode' => 'me', 'message' => 'Message deleted for you (CRM only)']);
             exit;
         }
@@ -6399,17 +6361,24 @@ if ($action === 'send_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 $remoteJid = $decRes['remote_jid'] ?? ($decRes['jid'] ?? $cleanBridgeJid);
                 $permanentUid = $msgUid ?: ('msg_out_' . bin2hex(random_bytes(8)));
 
-                // Check if already persisted by record_outbound_message to PREVENT duplicate rows!
+                // Check if already persisted by record_outbound_message (match message_uid OR temp_client_id) to PREVENT duplicate rows!
                 $existingMsgId = null;
-                if (!empty($msgUid)) {
-                    $checkStmt = $pdo->prepare("SELECT `id` FROM `messages` WHERE `message_uid` = ? LIMIT 1");
-                    $checkStmt->execute([$msgUid]);
-                    foreach (['whatsapp_msg_id' => 'VARCHAR(128) NULL', 'whatsapp_key_json' => 'TEXT NULL', 'remote_jid' => 'VARCHAR(150) NULL', 'temp_client_id' => 'VARCHAR(100) NULL'] as $col => $def) {
-                    if (!$pdo->query("SHOW COLUMNS FROM `messages` LIKE '$col'")->fetch()) {
-                        $pdo->exec("ALTER TABLE `messages` ADD COLUMN `$col` $def");
+                $sendTempClientId = trim((string)($postData['temp_client_id'] ?? ($msgUid ?: '')));
+                if (!empty($msgUid) || !empty($sendTempClientId)) {
+                    $checkStmt = $pdo->prepare("SELECT `id`, `message_uid` FROM `messages` WHERE `message_uid` = ? OR (`temp_client_id` IS NOT NULL AND `temp_client_id` != '' AND `temp_client_id` = ?) ORDER BY `id` DESC LIMIT 1");
+                    $checkStmt->execute([$msgUid ?: $sendTempClientId, $sendTempClientId ?: $msgUid]);
+                    $foundExisting = $checkStmt->fetch(PDO::FETCH_ASSOC);
+                    $existingMsgId = $foundExisting ? (int)$foundExisting['id'] : null;
+                    if ($foundExisting && !empty($foundExisting['message_uid'])) {
+                        $permanentUid = $foundExisting['message_uid'];
                     }
-                }
-                $existingMsgId = $checkStmt->fetchColumn();
+                    if (shouldRunRuntimeDDL()) {
+                        foreach (['whatsapp_msg_id' => 'VARCHAR(128) NULL', 'whatsapp_key_json' => 'TEXT NULL', 'remote_jid' => 'VARCHAR(150) NULL', 'temp_client_id' => 'VARCHAR(100) NULL'] as $col => $def) {
+                            if (!$pdo->query("SHOW COLUMNS FROM `messages` LIKE '$col'")->fetch()) {
+                                $pdo->exec("ALTER TABLE `messages` ADD COLUMN `$col` $def");
+                            }
+                        }
+                    }
                 }
 
                 if ($existingMsgId) {
@@ -6625,9 +6594,11 @@ if ($action === 'record_outbound_message' && $_SERVER['REQUEST_METHOD'] === 'POS
             }
 
             if (!empty($effectiveCustId)) {
-                foreach (['whatsapp_msg_id' => 'VARCHAR(128) NULL', 'whatsapp_key_json' => 'TEXT NULL', 'remote_jid' => 'VARCHAR(150) NULL', 'temp_client_id' => 'VARCHAR(100) NULL'] as $col => $def) {
-                    if (!$pdo->query("SHOW COLUMNS FROM `messages` LIKE '$col'")->fetch()) {
-                        $pdo->exec("ALTER TABLE `messages` ADD COLUMN `$col` $def");
+                if (shouldRunRuntimeDDL()) {
+                    foreach (['whatsapp_msg_id' => 'VARCHAR(128) NULL', 'whatsapp_key_json' => 'TEXT NULL', 'remote_jid' => 'VARCHAR(150) NULL', 'temp_client_id' => 'VARCHAR(100) NULL'] as $col => $def) {
+                        if (!$pdo->query("SHOW COLUMNS FROM `messages` LIKE '$col'")->fetch()) {
+                            $pdo->exec("ALTER TABLE `messages` ADD COLUMN `$col` $def");
+                        }
                     }
                 }
                 $checkStmt = $pdo->prepare("SELECT `id`, `message_uid` FROM `messages` WHERE `message_uid` = ? OR (`temp_client_id` IS NOT NULL AND `temp_client_id` != '' AND `temp_client_id` = ?) ORDER BY `id` DESC LIMIT 1");
@@ -6688,43 +6659,9 @@ if ($action === 'record_outbound_message' && $_SERVER['REQUEST_METHOD'] === 'POS
                     $savedMysqlId = (int)$existingMsgId;
                 }
 
-                // Update customer & query last message
+                // Update customer & query last message (DB-only; legacy live_messages_queue.json append removed)
                 $pdo->prepare("UPDATE `customers` SET `last_message` = ?, `last_message_at` = NOW() WHERE `id` = ?")->execute([$text, $effectiveCustId]);
                 $pdo->prepare("UPDATE `queries` SET `last_message` = ? WHERE `customer_id` = ?")->execute([$text, $effectiveCustId]);
-
-                // Also append to live queue file for real-time SSE & polling catch-up
-                if (file_exists($messagesFile)) {
-                    $rawQueue = file_get_contents($messagesFile);
-                    $queue = json_decode($rawQueue, true) ?: [];
-                    $queue[] = [
-                        "id" => $msgUid,
-                        "message_uid" => $msgUid,
-                        "customer_id" => $effectiveCustId,
-                        "customer_name" => $recipientName ?: null,
-                        "recipient_name" => $recipientName ?: null,
-                        "sender" => "staff",
-                        "sender_name" => $senderName,
-                        "sender_phone" => $phone,
-                        "sender_jid" => $payload['jid'] ?? null,
-                        "message_text" => $text,
-                        "text" => $text,
-                        "type" => $mediaType ?: "text",
-                        "media_url" => $mediaUrl,
-                        "media_urls" => (count($savedMediaList) > 1) ? $savedMediaList : null,
-                        "account_id" => $accSlot,
-                        "direction" => "outbound",
-                        "is_outbound" => true,
-                        "source" => $payload['source'] ?? "CRM_OUTBOUND",
-                        "timestamp_epoch" => time(),
-                        "received_at" => date("h:i A"),
-                        "time" => date("h:i A"),
-                        "status" => $outStatus
-                    ];
-                    if (count($queue) > 50) {
-                        $queue = array_slice($queue, -50);
-                    }
-                    atomicWriteJson($messagesFile, $queue);
-                }
             }
         } catch (Exception $e) {
             error_log("Error in record_outbound_message: " . $e->getMessage());
@@ -6998,7 +6935,7 @@ if ($action === 'receive_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         $quotedMsgData = !empty($payload['quoted_message_data'])
             ? (is_string($payload['quoted_message_data']) ? $payload['quoted_message_data'] : json_encode($payload['quoted_message_data']))
             : null;
-        if ($quotedMsgId || $quotedMsgData) {
+        if (($quotedMsgId || $quotedMsgData) && shouldRunRuntimeDDL()) {
             try {
                 $pdo->exec("ALTER TABLE `messages` ADD COLUMN IF NOT EXISTS `quoted_message_id` VARCHAR(100) NULL AFTER `media_url`");
                 $pdo->exec("ALTER TABLE `messages` ADD COLUMN IF NOT EXISTS `quoted_message_data` TEXT NULL AFTER `quoted_message_id`");
@@ -7469,27 +7406,8 @@ if ($action === 'get_inbound_messages') {
     $since = isset($_GET['since']) ? (int)$_GET['since'] : 0;
     $newMessages = [];
 
-    // 1. Inbound and outbound messages from live queue JSON file
+    // Authoritative MySQL-only delta sync (legacy live_messages_queue.json read removed)
     $seenQueueIds = [];
-    if (file_exists($messagesFile)) {
-        $rawQueue = file_get_contents($messagesFile);
-        $queue = json_decode($rawQueue, true) ?: [];
-        $cleanedQueue = false;
-        foreach ($queue as &$item) {
-            if (!empty($item['media_url']) && (is_array($item['media_url']) || (is_string($item['media_url']) && (strpos($item['media_url'], 'data:') === 0 || strpos(trim($item['media_url']), '[') === 0)))) {
-                saveBase64MediaIfPresent($item['media_url'], $item['type'] ?? null);
-                $cleanedQueue = true;
-            }
-            if ((int)($item['timestamp_epoch'] ?? 0) > $since) {
-                $newMessages[] = $item;
-                $uid = (string)($item['message_uid'] ?? ($item['id'] ?? ''));
-                if ($uid) $seenQueueIds[$uid] = true;
-            }
-        }
-        if ($cleanedQueue) {
-            atomicWriteJson($messagesFile, $queue);
-        }
-    }
 
     // 1.1 Authoritative MySQL Delta sync for any outbound/inbound messages across browsers
     if ($pdo && $since > 0) {
@@ -7635,18 +7553,8 @@ if ($action === 'get_inbound_messages') {
         }
     }
 
-    // Delta query for updated customer profiles
+    // Delta query for updated customer profiles (MySQL-only; flat live_customer_updates.json removed)
     $updatedCustomers = [];
-    $cUpdatesFile = __DIR__ . '/live_customer_updates.json';
-    if (file_exists($cUpdatesFile)) {
-        $cRaw = @file_get_contents($cUpdatesFile);
-        $cQueue = $cRaw ? (json_decode($cRaw, true) ?: []) : [];
-        foreach ($cQueue as $cItem) {
-            if ((int)($cItem['timestamp_epoch'] ?? 0) > $since) {
-                $updatedCustomers[] = $cItem;
-            }
-        }
-    }
     if ($pdo && $since > 0) {
         try {
             $custStmt = $pdo->prepare("
@@ -7657,13 +7565,10 @@ if ($action === 'get_inbound_messages') {
             ");
             $custStmt->execute([':since' => $since]);
             $dbCustUpdates = $custStmt->fetchAll(PDO::FETCH_ASSOC);
-            $seenCustIds = array_flip(array_column($updatedCustomers, 'id'));
             foreach ($dbCustUpdates as $dcu) {
-                if (!isset($seenCustIds[$dcu['id']])) {
-                    $dcu['altPhone'] = $dcu['alt_phone'] ?? '';
-                    $dcu['altAddress'] = $dcu['alt_address'] ?? '';
-                    $updatedCustomers[] = $dcu;
-                }
+                $dcu['altPhone'] = $dcu['alt_phone'] ?? '';
+                $dcu['altAddress'] = $dcu['alt_address'] ?? '';
+                $updatedCustomers[] = $dcu;
             }
         } catch (Exception $e) {}
     }
@@ -7695,7 +7600,7 @@ if ($action === 'save_product' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     $savedRows = [];
     $errors = [];
 
-    if ($pdo) {
+    if ($pdo && shouldRunRuntimeDDL()) {
         try {
             $pCols = $pdo->query("SHOW COLUMNS FROM `products`")->fetchAll(PDO::FETCH_COLUMN);
             if (!in_array('parent_sku', $pCols)) {
@@ -8523,12 +8428,17 @@ if (($action === 'upload_product_image' || $action === 'upload_media' || $action
 
         if (move_uploaded_file($file['tmp_name'], $targetPath)) {
             $url = 'uploads/' . $folderName . '/' . $fileName;
-            $scheme = (isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] === 'on') ? 'https' : 'http';
-            $envHost = parse_url(defined('PHP_API_BASE') ? PHP_API_BASE : (defined('APP_URL') ? APP_URL : 'http://localhost:8000'), PHP_URL_HOST);
-    $envPort = parse_url(defined('PHP_API_BASE') ? PHP_API_BASE : (defined('APP_URL') ? APP_URL : 'http://localhost:8000'), PHP_URL_PORT);
-    $defaultHost = $envHost ? ($envPort ? "{$envHost}:{$envPort}" : $envHost) : 'localhost:8000';
-    $host = $_SERVER['HTTP_HOST'] ?? $defaultHost;
-            $absoluteUrl = $scheme . '://' . $host . '/' . $url;
+            $scheme = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
+            $baseFallback = defined('PHP_API_BASE') ? PHP_API_BASE : (defined('APP_URL') ? APP_URL : 'http://localhost');
+            $envHost = parse_url($baseFallback, PHP_URL_HOST);
+            $envPort = parse_url($baseFallback, PHP_URL_PORT);
+            $defaultHost = $envHost ? ($envPort ? "{$envHost}:{$envPort}" : $envHost) : 'localhost';
+            $host = $_SERVER['HTTP_HOST'] ?? $defaultHost;
+            $scriptDir = rtrim(str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'] ?? '')), '/');
+            if ($scriptDir === '' || $scriptDir === '.') {
+                $scriptDir = rtrim((string)(parse_url($baseFallback, PHP_URL_PATH) ?? ''), '/');
+            }
+            $absoluteUrl = $scheme . '://' . $host . $scriptDir . '/' . $url;
             echo json_encode([
                 "status" => "success", 
                 "url" => $url, 
@@ -9062,7 +8972,7 @@ if ($action === 'get_orders') {
             echo json_encode(["status" => "success", "orders" => []]);
             exit;
         }
-        $stmt = $pdo->query("SELECT * FROM `orders` ORDER BY CAST(SUBSTRING(`id`, 2) AS UNSIGNED) DESC, `created_at` DESC");
+        $stmt = $pdo->query("SELECT * FROM `orders` ORDER BY `created_at` DESC, `id` DESC");
         $orders = $stmt->fetchAll();
         foreach ($orders as &$o) {
             if (!empty($o['items_json']) && is_string($o['items_json'])) {
@@ -9644,27 +9554,7 @@ if ($action === 'assign_query' && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 $pdo->commit();
             }
 
-            // Also synchronize live_messages_queue.json
-            $targetPhone = $phone ?: ($cData['phone'] ?? ($cData['whatsapp'] ?? ''));
-            if ($targetPhone && file_exists($messagesFile)) {
-                $rawQ = file_get_contents($messagesFile);
-                $qItems = json_decode($rawQ, true) ?: [];
-                $cleanT = preg_replace('/[^0-9]/', '', $targetPhone);
-                $clean10T = strlen($cleanT) >= 7 ? substr($cleanT, -10) : '';
-                $qChanged = false;
-                foreach ($qItems as &$it) {
-                    $itP = preg_replace('/[^0-9]/', '', $it['sender_phone'] ?? '');
-                    $nameMatches = (!empty($cData['name']) && !empty($it['sender_name']) && strtolower(trim($it['sender_name'])) === strtolower(trim($cData['name'])))
-                        || (!empty($customerName) && !empty($it['sender_name']) && strtolower(trim($it['sender_name'])) === strtolower(trim($customerName)));
-                    if (($clean10T && strlen($itP) >= 7 && str_ends_with($itP, $clean10T)) || $nameMatches) {
-                        $it['assigned_to'] = $assignedTo;
-                        $qChanged = true;
-                    }
-                }
-                if ($qChanged) {
-                    atomicWriteJson($messagesFile, $qItems);
-                }
-            }
+            // Real-time assignment sync handled strictly via MySQL crm_realtime_events (live_messages_queue.json sync removed)
 
             // 3. Synchronize customer DND fields and dedicated dnd_records table in MySQL
             if ($cid) {
@@ -9780,28 +9670,22 @@ if ($action === 'assign_query' && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 VALUES (?, 'QUERY_STATUS_UPDATED', 'QUERIES', ?, ?)
             ")->execute([$user, $details, date("h:i A")]);
 
-            // Real-Time Push: Append single-chat assignment / reassignment to live_assignments_queue.json for silent SSE broadcast
+            // Real-Time Push via MySQL realtime outbox
             try {
-                $assignsQueueFile = __DIR__ . '/live_assignments_queue.json';
-                $existingAsgns = [];
-                if (file_exists($assignsQueueFile)) {
-                    $existingAsgns = json_decode(@file_get_contents($assignsQueueFile), true) ?: [];
+                if (function_exists('publishRealtimeEvent')) {
+                    publishRealtimeEvent($pdo, 'assignment_updated', [
+                        'id' => 'asgn_' . uniqid(),
+                        'query_id' => $queryId,
+                        'customer_id' => $cid,
+                        'customer_name' => $cData['name'] ?? ($customerName ?: 'Customer'),
+                        'customer_phone' => $cData['phone'] ?? ($cData['whatsapp'] ?? ($phone ?: '')),
+                        'account_id' => $q['account_id'] ?? ($q['accountId'] ?? 'account_1'),
+                        'assigned_to' => $assignedTo,
+                        'status' => $status,
+                        'timestamp_epoch' => time(),
+                        'created_at' => date('Y-m-d H:i:s')
+                    ]);
                 }
-                $nowEpoch = time();
-                $asgnEvent = [
-                    'id' => 'asgn_' . uniqid(),
-                    'query_id' => $queryId,
-                    'customer_id' => $cid,
-                    'customer_name' => $cData['name'] ?? ($customerName ?: 'Customer'),
-                    'customer_phone' => $cData['phone'] ?? ($cData['whatsapp'] ?? ($phone ?: '')),
-                    'account_id' => $q['account_id'] ?? ($q['accountId'] ?? 'account_1'),
-                    'assigned_to' => $assignedTo,
-                    'status' => $status,
-                    'timestamp_epoch' => $nowEpoch,
-                    'created_at' => date('Y-m-d H:i:s')
-                ];
-                $mergedQueue = array_slice(array_merge([$asgnEvent], $existingAsgns), 0, 100);
-                atomicWriteJson($assignsQueueFile, $mergedQueue);
             } catch (Exception $eAsgnPush) {}
 
             echo json_encode(["status" => "success", "message" => "Query status and DND records successfully updated in MySQL", "notes" => $notes]);
@@ -9825,6 +9709,9 @@ function ensureBulkAssignmentsTable($pdo) {
     static $alreadyRan = false;
     if ($alreadyRan) return;
     $alreadyRan = true;
+    if (!isset($_GET['migrate']) && file_exists(__DIR__ . '/config/.db_migrated')) {
+        return;
+    }
 
     // Rate-limit heavy DDL schema inspection and cleanup writes to once per 10 minutes
     $lockFile = sys_get_temp_dir() . '/.grm_bulk_assign_maint_lock';
@@ -10489,33 +10376,27 @@ if ($action === 'execute_bulk_assign' && $_SERVER['REQUEST_METHOD'] === 'POST') 
             throw $eTx;
         }
 
-        // Real-Time Push: Append to live_assignments_queue.json for sub-50ms SSE broadcast to Staff Workstations
+        // Real-Time Push via MySQL realtime outbox
         try {
-            $assignsQueueFile = __DIR__ . '/live_assignments_queue.json';
-            $existingAsgns = [];
-            if (file_exists($assignsQueueFile)) {
-                $existingAsgns = json_decode(@file_get_contents($assignsQueueFile), true) ?: [];
+            if (function_exists('publishRealtimeEvent')) {
+                $nowEpoch = time();
+                foreach ($candidates as $cand) {
+                    publishRealtimeEvent($pdo, 'assignment_updated', [
+                        'id' => 'asgn_' . uniqid(),
+                        'batch_code' => $batchCode,
+                        'query_id' => $cand['id'],
+                        'customer_id' => $cand['customer_id'],
+                        'customer_name' => $cand['customer_name'] ?? 'Customer',
+                        'customer_phone' => $cand['customer_phone'] ?? '',
+                        'account_id' => $cand['account_id'] ?? $accountId,
+                        'assigned_to' => $staffId,
+                        'status' => 'ASSIGNED',
+                        'timestamp_epoch' => $nowEpoch,
+                        'created_at' => date('Y-m-d H:i:s')
+                    ]);
+                }
+                publishRealtimeEvent($pdo, 'accounts_updated', ['last_update' => $nowEpoch]);
             }
-            $nowEpoch = time();
-            $newQueueItems = [];
-            foreach ($candidates as $cand) {
-                $newQueueItems[] = [
-                    'id' => 'asgn_' . uniqid(),
-                    'batch_code' => $batchCode,
-                    'query_id' => $cand['id'],
-                    'customer_id' => $cand['customer_id'],
-                    'customer_name' => $cand['customer_name'] ?? 'Customer',
-                    'customer_phone' => $cand['customer_phone'] ?? '',
-                    'account_id' => $cand['account_id'] ?? $accountId,
-                    'assigned_to' => $staffId,
-                    'status' => 'ASSIGNED',
-                    'timestamp_epoch' => $nowEpoch,
-                    'created_at' => date('Y-m-d H:i:s')
-                ];
-            }
-            $mergedQueue = array_slice(array_merge($newQueueItems, $existingAsgns), 0, 100);
-            atomicWriteJson($assignsQueueFile, $mergedQueue);
-            atomicWriteJson(__DIR__ . '/live_account_updates.json', ['last_update' => time()]);
         } catch (Exception $eQueue) {}
 
         echo json_encode([
@@ -10778,7 +10659,9 @@ if ($action === 'edit_bulk_assignment') {
 
         $pdo->commit();
 
-        @file_put_contents(__DIR__ . '/live_account_updates.json', json_encode(['last_update' => time()]));
+        if (function_exists('publishRealtimeEvent')) {
+            publishRealtimeEvent($pdo, 'accounts_updated', ['last_update' => time(), 'batch_id' => $batch['id']]);
+        }
 
         echo json_encode([
             "status" => "success",
@@ -10854,18 +10737,7 @@ if ($action === 'delete_bulk_assignment') {
         $delStmt = $pdo->prepare("DELETE FROM `bulk_assignments` WHERE `id` = ?");
         $delStmt->execute([$batch['id']]);
 
-        // 5. Clean live_assignments_queue.json so staff workstations no longer see these assignments
-        try {
-            $assignsQueueFile = __DIR__ . '/live_assignments_queue.json';
-            if (file_exists($assignsQueueFile)) {
-                $queue = json_decode(@file_get_contents($assignsQueueFile), true) ?: [];
-                $bCode = $batch['batch_code'];
-                $filtered = array_values(array_filter($queue, function($item) use ($bCode) {
-                    return ($item['batch_code'] ?? '') !== $bCode;
-                }));
-                @file_put_contents($assignsQueueFile, json_encode($filtered, JSON_UNESCAPED_UNICODE));
-            }
-        } catch (Exception $eQueueClean) {}
+        // 5. Real-time removal handled via crm_realtime_events (no flat live_assignments_queue.json file)
 
         // 6. Audit log
         $user = $_SESSION['user']['name'] ?? $_SESSION['user']['username'] ?? 'Super Admin';
@@ -10879,7 +10751,9 @@ if ($action === 'delete_bulk_assignment') {
 
         $pdo->commit();
 
-        @file_put_contents(__DIR__ . '/live_account_updates.json', json_encode(['last_update' => time()]));
+        if (function_exists('publishRealtimeEvent')) {
+            publishRealtimeEvent($pdo, 'accounts_updated', ['last_update' => time(), 'batch_id' => $batch['id']]);
+        }
 
         echo json_encode([
             "status" => "success",
@@ -12691,26 +12565,28 @@ if ($action === 'get_masking_settings') {
     header('Content-Type: application/json');
     try {
         if (!$pdo) throw new Exception("Database connection unavailable");
-        $pdo->exec("CREATE TABLE IF NOT EXISTS `masking_settings` (
-            `id` INT PRIMARY KEY DEFAULT 1,
-            `call_module_enabled` TINYINT(1) DEFAULT 1,
-            `call_masking_enabled` TINYINT(1) DEFAULT 1,
-            `chat_masking_enabled` TINYINT(1) DEFAULT 1,
-            `call_timeout_seconds` INT DEFAULT 30,
-            `fallback_strategy` VARCHAR(50) DEFAULT 'RETURN_TO_POOL',
-            `virtual_company_number` VARCHAR(30) DEFAULT '+91 97896 60115',
-            `eligible_staff_ids` TEXT,
-            `recording_enabled` TINYINT(1) DEFAULT 1,
-            `simultaneous_ring_limit` INT DEFAULT 5,
-            `updated_by` VARCHAR(100) DEFAULT 'Super Admin',
-            `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
-        try {
-            $colCheck = $pdo->query("SHOW COLUMNS FROM `masking_settings` LIKE 'call_module_enabled'")->fetch();
-            if (!$colCheck) {
-                $pdo->exec("ALTER TABLE `masking_settings` ADD COLUMN `call_module_enabled` TINYINT(1) DEFAULT 1 AFTER `id`");
-            }
-        } catch (Exception $ce) {}
+        if (shouldRunRuntimeDDL()) {
+            $pdo->exec("CREATE TABLE IF NOT EXISTS `masking_settings` (
+                `id` INT PRIMARY KEY DEFAULT 1,
+                `call_module_enabled` TINYINT(1) DEFAULT 1,
+                `call_masking_enabled` TINYINT(1) DEFAULT 1,
+                `chat_masking_enabled` TINYINT(1) DEFAULT 1,
+                `call_timeout_seconds` INT DEFAULT 30,
+                `fallback_strategy` VARCHAR(50) DEFAULT 'RETURN_TO_POOL',
+                `virtual_company_number` VARCHAR(30) DEFAULT '+91 97896 60115',
+                `eligible_staff_ids` TEXT,
+                `recording_enabled` TINYINT(1) DEFAULT 1,
+                `simultaneous_ring_limit` INT DEFAULT 5,
+                `updated_by` VARCHAR(100) DEFAULT 'Super Admin',
+                `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+            try {
+                $colCheck = $pdo->query("SHOW COLUMNS FROM `masking_settings` LIKE 'call_module_enabled'")->fetch();
+                if (!$colCheck) {
+                    $pdo->exec("ALTER TABLE `masking_settings` ADD COLUMN `call_module_enabled` TINYINT(1) DEFAULT 1 AFTER `id`");
+                }
+            } catch (Exception $ce) {}
+        }
         $stmt = $pdo->query("SELECT * FROM `masking_settings` ORDER BY `id` ASC LIMIT 1");
         $settings = $stmt->fetch(PDO::FETCH_ASSOC);
         if (!$settings) {
@@ -12793,26 +12669,28 @@ if ($action === 'save_masking_settings' && $_SERVER['REQUEST_METHOD'] === 'POST'
     $data = json_decode($input, true) ?? [];
     try {
         if (!$pdo) throw new Exception("Database connection unavailable");
-        $pdo->exec("CREATE TABLE IF NOT EXISTS `masking_settings` (
-            `id` INT PRIMARY KEY DEFAULT 1,
-            `call_module_enabled` TINYINT(1) DEFAULT 1,
-            `call_masking_enabled` TINYINT(1) DEFAULT 1,
-            `chat_masking_enabled` TINYINT(1) DEFAULT 1,
-            `call_timeout_seconds` INT DEFAULT 30,
-            `fallback_strategy` VARCHAR(50) DEFAULT 'RETURN_TO_POOL',
-            `virtual_company_number` VARCHAR(30) DEFAULT '+91 97896 60115',
-            `eligible_staff_ids` TEXT,
-            `recording_enabled` TINYINT(1) DEFAULT 1,
-            `simultaneous_ring_limit` INT DEFAULT 5,
-            `updated_by` VARCHAR(100) DEFAULT 'Super Admin',
-            `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
-        try {
-            $colCheck = $pdo->query("SHOW COLUMNS FROM `masking_settings` LIKE 'call_module_enabled'")->fetch();
-            if (!$colCheck) {
-                $pdo->exec("ALTER TABLE `masking_settings` ADD COLUMN `call_module_enabled` TINYINT(1) DEFAULT 1 AFTER `id`");
-            }
-        } catch (Exception $ce) {}
+        if (shouldRunRuntimeDDL()) {
+            $pdo->exec("CREATE TABLE IF NOT EXISTS `masking_settings` (
+                `id` INT PRIMARY KEY DEFAULT 1,
+                `call_module_enabled` TINYINT(1) DEFAULT 1,
+                `call_masking_enabled` TINYINT(1) DEFAULT 1,
+                `chat_masking_enabled` TINYINT(1) DEFAULT 1,
+                `call_timeout_seconds` INT DEFAULT 30,
+                `fallback_strategy` VARCHAR(50) DEFAULT 'RETURN_TO_POOL',
+                `virtual_company_number` VARCHAR(30) DEFAULT '+91 97896 60115',
+                `eligible_staff_ids` TEXT,
+                `recording_enabled` TINYINT(1) DEFAULT 1,
+                `simultaneous_ring_limit` INT DEFAULT 5,
+                `updated_by` VARCHAR(100) DEFAULT 'Super Admin',
+                `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+            try {
+                $colCheck = $pdo->query("SHOW COLUMNS FROM `masking_settings` LIKE 'call_module_enabled'")->fetch();
+                if (!$colCheck) {
+                    $pdo->exec("ALTER TABLE `masking_settings` ADD COLUMN `call_module_enabled` TINYINT(1) DEFAULT 1 AFTER `id`");
+                }
+            } catch (Exception $ce) {}
+        }
 
         $existing = $pdo->query("SELECT * FROM `masking_settings` WHERE `id` = 1")->fetch(PDO::FETCH_ASSOC) ?: [];
         $callModule = array_key_exists('call_module_enabled', $data) ? ($data['call_module_enabled'] ? 1 : 0) : (isset($existing['call_module_enabled']) ? (int)$existing['call_module_enabled'] : 1);
@@ -12898,27 +12776,7 @@ if ($action === 'get_incoming_calls') {
         }
     } catch (Exception $e) {}
 
-    // Fallback and augment with live_incoming_calls.json
-    $callsFile = __DIR__ . '/live_incoming_calls.json';
-    if (file_exists($callsFile)) {
-        $fileCalls = json_decode(file_get_contents($callsFile), true) ?: [];
-        $validFileCalls = array_values(array_filter($fileCalls, function($c) {
-            $t = isset($c['started_at']) ? strtotime($c['started_at']) : time();
-            return (time() - $t) < 45 && ($c['status'] ?? '') === 'RINGING';
-        }));
-        foreach ($validFileCalls as $fc) {
-            $found = false;
-            foreach ($calls as $c) {
-                if ($c['id'] === $fc['id']) { $found = true; break; }
-            }
-            if (!$found) {
-                $fc['call_id'] = $fc['id'];
-                $fc['epoch'] = isset($fc['started_at']) ? strtotime($fc['started_at']) : time();
-                $calls[] = $fc;
-            }
-        }
-    }
-
+    // DB-only incoming calls (flat live_incoming_calls.json fallback removed)
     echo json_encode([
         "status" => "success",
         "incoming_calls" => $calls,

@@ -8,7 +8,6 @@ header("Content-Type: application/json");
 header("Access-Control-Allow-Origin: *");
 
 $configFile = __DIR__ . '/whatsapp_account_config.json';
-$messagesFile = __DIR__ . '/live_messages_queue.json';
 $logsFile = __DIR__ . '/webhook_logs.json';
 
 // Fetch current configured account
@@ -81,9 +80,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $waMsgId = trim((string)($payload['whatsapp_msg_id'] ?? ''));
         $accountId = trim((string)($payload['account_id'] ?? ''));
         $newStatus = strtoupper(trim((string)($payload['status'] ?? '')));
+        $updated = false;
         if ($waMsgId !== '' && $accountId !== '' && in_array($newStatus, ['SENT', 'DELIVERED', 'READ', 'PLAYED'], true)) {
             require_once __DIR__ . '/config/db.php';
-            if (isset($pdo)) {
+            $pdo = function_exists('getDBConnection') ? getDBConnection() : null;
+            if ($pdo) {
                 $stmt = $pdo->prepare("
                     UPDATE `messages`
                     SET `status` = CASE
@@ -96,9 +97,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     WHERE `whatsapp_msg_id` = ? AND `account_id` = ? AND `direction` = 'outbound'
                 ");
                 $stmt->execute([$newStatus, $newStatus, $newStatus, $newStatus, $waMsgId, $accountId]);
+                $updated = ($stmt->rowCount() > 0);
+                if ($updated && function_exists('publishRealtimeEvent')) {
+                    publishRealtimeEvent($pdo, 'message_status_update', [
+                        'message_uid' => $waMsgId,
+                        'whatsapp_msg_id' => $waMsgId,
+                        'account_id' => $accountId,
+                        'remote_jid' => $payload['remote_jid'] ?? null,
+                        'status' => $newStatus,
+                        'timestamp_epoch' => time()
+                    ]);
+                }
             }
         }
-        echo json_encode(["status" => "success", "event" => "message_status"]);
+        echo json_encode(["status" => "success", "event" => "message_status", "updated" => $updated]);
         exit;
     }
 
@@ -159,22 +171,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
     }
 
-    // If parsed messages exist, append to live messages queue
+    // Publish parsed Meta webhook messages directly to MySQL realtime outbox (no flat live_*.json queue)
     if (!empty($parsedMessages)) {
-        $messages = [];
-        if (file_exists($messagesFile)) {
-            $messages = json_decode(file_get_contents($messagesFile), true) ?: [];
+        require_once __DIR__ . '/config/db.php';
+        $pdo = function_exists('getDBConnection') ? getDBConnection() : null;
+        if ($pdo && function_exists('publishRealtimeEvent')) {
+            foreach ($parsedMessages as $pm) {
+                publishRealtimeEvent($pdo, 'new_message', $pm);
+            }
         }
-
-        foreach ($parsedMessages as $pm) {
-            $messages[] = $pm;
-        }
-
-        if (count($messages) > 100) {
-            $messages = array_slice($messages, -100);
-        }
-
-        file_put_contents($messagesFile, json_encode($messages, JSON_PRETTY_PRINT));
     }
 
     http_response_code(200);

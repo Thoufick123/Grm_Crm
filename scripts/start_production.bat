@@ -30,15 +30,14 @@ if %ERRORLEVEL% equ 0 (
     )
 )
 
-:: 3. Start PHP Built-in Server on Port 8080 (if not already running)
+:: 3. Verify XAMPP Apache Web Server on Port 80 (multi-threaded; do NOT use single-threaded php -S with SSE)
 echo.
-echo [2/4] Verifying PHP Web Server (Port 8080)...
-netstat -an | find "8080" | find "LISTENING" >nul
+echo [2/4] Verifying XAMPP Apache Web Server (Port 80)...
+netstat -an | find ":80 " | find "LISTENING" >nul
 if %ERRORLEVEL% equ 0 (
-    echo       [OK] PHP Web Server already listening on Port 8080.
+    echo       [OK] Apache Web Server is listening on Port 80.
 ) else (
-    echo       [STARTING] Launching PHP server on http://localhost:8080...
-    start "GRM WhatsApp CRM — PHP Server (Port 8080)" cmd /k "php -S 0.0.0.0:8080"
+    echo       [NOTICE] Apache not detected on Port 80. Please start Apache in XAMPP Control Panel.
 )
 
 :: 4. Start WhatsApp Bridge via PM2 or Node fallback
@@ -64,14 +63,14 @@ echo.
 echo [4/4] System Ready! Opening CRM Dashboard...
 timeout /t 2 >nul
 
-start http://localhost:8080/index.html
+start http://localhost/crm-mekha/Grm_Crm/index.php
 start http://localhost:3000/api/health
 
 echo.
 echo =========================================================================
-echo   CRM Web Workstation: http://localhost:8080/index.html
+echo   CRM Web Workstation: http://localhost/crm-mekha/Grm_Crm/index.php
 echo   Node Baileys Bridge: http://localhost:3000/api/health
-echo   REST Health Check:   http://localhost:8080/api.php?action=health_check
+echo   REST Health Check:   http://localhost/crm-mekha/Grm_Crm/api.php?action=get_whatsapp_accounts
 echo =========================================================================
 echo.
 pause

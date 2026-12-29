@@ -74,15 +74,11 @@ AddType audio/wav .wav
     </IfModule>
 </FilesMatch>
 
-# Override for Core Application Script: Always revalidate to guarantee real-time updates across desktop and mobile
+# Override for Core Application Script: Allow ETag/304 conditional caching with revalidation
+# (eliminates re-downloading 2.39MB on every page load while still guaranteeing instant updates via ?v=filemtime)
 <FilesMatch "^crm_app\.js$">
     <IfModule mod_headers.c>
-        Header set Cache-Control "no-store, no-cache, must-revalidate, max-age=0, post-check=0, pre-check=0"
-        Header set Pragma "no-cache"
-        Header set Expires "0"
-    </IfModule>
-    <IfModule mod_expires.c>
-        ExpiresActive Off
+        Header set Cache-Control "public, max-age=0, must-revalidate"
     </IfModule>
 </FilesMatch>
 

@@ -28,8 +28,8 @@ RUN mkdir -p /var/www/html/uploads/products /var/www/html/logs \
     && chown -R www-data:www-data /var/www/html \
     && chmod -R 755 /var/www/html \
     && chmod -R 777 /var/www/html/uploads /var/www/html/logs \
-    && touch /var/www/html/live_messages_queue.json /var/www/html/whatsapp_account_config.json \
-    && chmod 666 /var/www/html/live_messages_queue.json /var/www/html/whatsapp_account_config.json
+    && touch /var/www/html/whatsapp_account_config.json \
+    && chmod 666 /var/www/html/whatsapp_account_config.json
 
 EXPOSE 80
 

@@ -2570,6 +2570,8 @@ function initSocketIO() {
     SOCKET_IO.on('connect', () => {
       console.log('⚡ Socket.IO Connected to Bridge (ID: ' + SOCKET_IO.id + ')');
       updateSocketConnectionStatusUI('connected');
+      // Release PHP/Apache sse.php worker while Socket.IO is active (0 Apache workers held per tab)
+      if (typeof closeSSEStream === 'function') closeSSEStream();
 
       const curUser = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER) ? CURRENT_USER : ((typeof CRM_AUTH_SESSION !== 'undefined' && CRM_AUTH_SESSION) ? CRM_AUTH_SESSION : null);
       const currentUserId = curUser ? (curUser.id || curUser.staff_id || curUser.username || 'admin') : 'admin';
@@ -2728,14 +2730,8 @@ function initSocketIO() {
           payload.source === 'STAFF_OUTBOUND')
       );
       if (isOutboundEcho) return;
-      // Double-guard: Forward from browser directly to CRM API to guarantee 100% database persistence across page refreshes
-      try {
-        fetch('api.php?action=receive_message', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload)
-        }).catch(err => console.warn('[Inbound Sync] API persist check:', err));
-      } catch (e) {}
+      // Bridge server (forwardToCRM) is the single authoritative writer to api.php?action=receive_message.
+      // Do NOT re-POST from every connected browser tab (eliminates N-tab duplicate DB write amplification).
     });
 
     // Real-time Auto-Reply Rules Sync from Bridge
@@ -2886,11 +2882,14 @@ function initSocketIO() {
     SOCKET_IO.on('disconnect', (reason) => {
       console.warn('⚠️ Socket.IO Disconnected from Bridge:', reason);
       updateSocketConnectionStatusUI('disconnected');
+      // Automatic fallback to PHP SSE only when Socket.IO drops
+      if (typeof initSSEStream === 'function') initSSEStream();
     });
 
     SOCKET_IO.on('connect_error', (err) => {
       console.warn('⚠️ Socket.IO Connection Error:', err ? err.message : err);
       updateSocketConnectionStatusUI('disconnected');
+      if (typeof initSSEStream === 'function') initSSEStream();
     });
 
   } catch (e) {
@@ -3064,11 +3063,18 @@ function ingestInboundMessage(payload, suppressChime = false) {
       if (!m || m.sender !== 'staff') return false;
       if (payloadTempId && m.temp_client_id && String(m.temp_client_id) === payloadTempId) return true;
       if (payloadWaId && m.whatsapp_msg_id && String(m.whatsapp_msg_id) === payloadWaId) return true;
+      // CRITICAL: If both messages carry distinct confirmed WhatsApp/server IDs, they are SEPARATE messages (e.g. user sent "hi" twice). Never collapse them!
+      if (payloadWaId && m.whatsapp_msg_id && String(m.whatsapp_msg_id) !== payloadWaId) return false;
+      if (payloadUid && m.message_uid && String(m.message_uid) !== payloadUid &&
+          !String(m.message_uid).startsWith('tmp_') && !String(payloadUid).startsWith('tmp_') &&
+          !String(m.message_uid).startsWith('temp_') && !String(payloadUid).startsWith('temp_')) {
+        return false;
+      }
       const dt = Math.abs(msgTimestamp - Number(m.timestamp || 0));
       if (isMediaOutbound) {
         const mUrls = parseMessageMediaUrls(m);
         if (mUrls.length > 0 && payloadMediaUrls.length > 0) {
-          if (String(mUrls[0]).slice(-30) === String(payloadMediaUrls[0]).slice(-30) && mUrls.length === payloadMediaUrls.length) {
+          if (String(mUrls[0]).slice(-30) === String(payloadMediaUrls[0]).slice(-30) && mUrls.length === payloadMediaUrls.length && dt < 60000) {
             return true;
           }
           // Fallback 1: same non-generic caption (e.g. Stock & Share product details) within 60s
@@ -3085,21 +3091,32 @@ function ingestInboundMessage(payload, suppressChime = false) {
         }
         return false;
       }
-      return String(m.text || '') === String(messageText) && dt < 120000;
+      // Text fallback ONLY for matching an unconfirmed optimistic local bubble (no server/WA ID yet) within 15s
+      const mHasConfirmedId = Boolean(m.whatsapp_msg_id || (m.message_uid && String(m.message_uid).startsWith('msg_out_')));
+      const pHasConfirmedId = Boolean(payloadWaId || (payloadUid && payloadUid.startsWith('msg_out_')));
+      if (mHasConfirmedId && pHasConfirmedId) return false;
+      if (mHasConfirmedId && !pHasConfirmedId) return false;
+      return String(m.text || '') === String(messageText) && dt < 15000;
     });
   }
 
   if (!matchingMessage && !isOutboundMsg) {
     isDuplicate = existingMsgs.some(m => {
+      if (!m) return false;
       if (payload.id && m.id && String(m.id) === String(payload.id)) return true;
       if (payloadUid && m.message_uid && String(m.message_uid) === String(payloadUid)) return true;
+      if (payloadWaId && m.whatsapp_msg_id && String(m.whatsapp_msg_id) === String(payloadWaId)) return true;
+      // CRITICAL: Two inbound messages with distinct confirmed IDs are SEPARATE messages (e.g. customer sent "Hi" twice). Never collapse by text!
+      const mHasId = Boolean(m.whatsapp_msg_id || m.message_uid || (m.id && !/^\d{13}$/.test(String(m.id))));
+      const pHasId = Boolean(payloadWaId || payloadUid);
+      if (mHasId && pHasId) return false;
       // For media/image messages: DO NOT deduplicate by generic text "[Photo Attachment]"!
       const isMediaMsg = Boolean(msgType === 'image' || msgType === 'audio' || msgType === 'video' || msgType === 'document' || mediaUrl);
       if (isMediaMsg) {
         if (mediaUrl && m.media_url && String(m.media_url).slice(-30) === String(mediaUrl).slice(-30)) return true;
         return false;
       }
-      return (m.sender === msgSender && m.text === messageText && (m.time === timeStr || Math.abs(msgTimestamp - (m.timestamp || 0)) < 15000));
+      return (m.sender === msgSender && m.text === messageText && Math.abs(msgTimestamp - (m.timestamp || 0)) < 5000);
     });
     if (isDuplicate) matchingMessage = true;
   }
@@ -3787,9 +3804,22 @@ function syncInboundMessagesNow(isInitial = false) {
 window.CRM_SSE_INSTANCE = null;
 window.IS_SSE_STREAM_ACTIVE = false;
 
+function closeSSEStream() {
+  if (window.CRM_SSE_INSTANCE) {
+    try { window.CRM_SSE_INSTANCE.close(); } catch (e) {}
+    window.CRM_SSE_INSTANCE = null;
+  }
+  window.IS_SSE_STREAM_ACTIVE = false;
+}
+
 function initSSEStream() {
   if (typeof EventSource === 'undefined') {
     console.warn('⚠️ [SSE]: Browser does not support EventSource; continuing with delta polling');
+    return false;
+  }
+  // Skip holding a PHP/Apache worker when Node.js Socket.IO is actively connected
+  if (typeof SOCKET_IO !== 'undefined' && SOCKET_IO && SOCKET_IO.connected) {
+    closeSSEStream();
     return false;
   }
 
@@ -3807,7 +3837,7 @@ function initSSEStream() {
     window.CRM_SSE_INSTANCE = null;
   }
 
-  const sseUrl = `sse.php?since=${LAST_POLL_EPOCH || 0}`;
+  const sseUrl = `sse.php?since=${LAST_POLL_EPOCH || 0}&last_event_id=${window.LAST_SSE_EVENT_ID || 0}`;
   try {
     const es = new EventSource(sseUrl);
     window.CRM_SSE_INSTANCE = es;
@@ -3823,6 +3853,9 @@ function initSSEStream() {
       if (!event || !event.data) return;
       try {
         const parsed = JSON.parse(event.data);
+        if (parsed && typeof parsed.last_event_id === 'number' && parsed.last_event_id > (window.LAST_SSE_EVENT_ID || 0)) {
+          window.LAST_SSE_EVENT_ID = parsed.last_event_id;
+        }
         if (typeof window.applyWhatsAppMessageStatus === 'function') {
           window.applyWhatsAppMessageStatus(parsed);
         }
@@ -3851,6 +3884,9 @@ function initSSEStream() {
       try {
         const res = JSON.parse(event.data);
         if (res && res.status === 'success') {
+          if (typeof res.last_event_id === 'number' && res.last_event_id > (window.LAST_SSE_EVENT_ID || 0)) {
+            window.LAST_SSE_EVENT_ID = res.last_event_id;
+          }
           let hasMsgUpdates = false;
           if (Array.isArray(res.messages) && res.messages.length > 0) {
             res.messages.forEach(msg => ingestInboundMessage(msg, false));
@@ -4059,8 +4095,11 @@ function startRealtimeMessageSync() {
     if (typeof document !== 'undefined' && document.hidden) return;
     pollTicker++;
 
-    // Ensure SSE stream is kept open if browser closed it
-    if (!window.IS_SSE_STREAM_ACTIVE && (!window.CRM_SSE_INSTANCE || window.CRM_SSE_INSTANCE.readyState === (typeof EventSource !== 'undefined' ? EventSource.CLOSED : 2))) {
+    // Ensure fallback SSE stream is kept open ONLY when Socket.IO is offline
+    const isSocketLive = (typeof SOCKET_IO !== 'undefined' && SOCKET_IO && SOCKET_IO.connected);
+    if (isSocketLive) {
+      if (window.CRM_SSE_INSTANCE) closeSSEStream();
+    } else if (!window.IS_SSE_STREAM_ACTIVE && (!window.CRM_SSE_INSTANCE || window.CRM_SSE_INSTANCE.readyState === (typeof EventSource !== 'undefined' ? EventSource.CLOSED : 2))) {
       initSSEStream();
     }
 
@@ -4086,10 +4125,7 @@ function startRealtimeMessageSync() {
   }
 }
 
-// Inbound Simulator Modal Controllers
-function openInboundSimulatorModal() {
-  openModal('modal-inbound-simulator');
-}
+// Inbound Simulator Modal Controllers (active modal handler defined further below)
 
 function handleInboundSimulationSubmit(event) {
   event.preventDefault();
@@ -5528,23 +5564,8 @@ function saveCRMState(immediate = false) {
 window.saveCRMState = saveCRMState;
 window.saveStateToStorage = saveCRMState;
 
-// 5 Connected WhatsApp Business Numbers Engine
+// 5 Connected WhatsApp Business Numbers Engine (DB-only single source of truth; no stale localStorage fallback)
 function getAvailableWhatsAppAccounts() {
-  // Instant 0ms memory fallback from storage before network returns
-  if ((!Array.isArray(CRM_STATE?.whatsappLines) || CRM_STATE.whatsappLines.length === 0) && typeof localStorage !== 'undefined') {
-    try {
-      const stored = localStorage.getItem('GRM_WHATSAPP_LINES') || (typeof sessionStorage !== 'undefined' ? sessionStorage.getItem('GRM_WHATSAPP_LINES') : null);
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          const clean = parsed.filter(a => !isPhantomWhatsAppAccount(a));
-          if (CRM_STATE) CRM_STATE.whatsappLines = clean;
-          MULTI_ACCOUNTS_STATE = clean;
-        }
-      }
-    } catch (e) {}
-  }
-
   const defaultAccounts = [
     {
       id: 'account_1',
@@ -11684,8 +11705,8 @@ function renderDndModule() {
   }).join('');
 }
 
-// Update all sidebar & header badge counters dynamically across all modules
-function updateBadgeCounters() {
+// Legacy shadowed badge counter helper retained only for reference (active definition is below)
+function updateBadgeCounters_legacy() {
   if (!CRM_STATE) return;
   
 
@@ -15323,6 +15344,27 @@ window.reconcileOutboundMessageIdentity = function (customerId, tempId, serverDa
   }
 };
 
+// Update an existing outbound message row's status (e.g. FAILED) on the backend without creating duplicate rows
+function updateMessageStatusOnBackend(msgUid, status, accountId = null, tempClientId = null) {
+  const uid = msgUid ? String(msgUid).trim() : '';
+  const tmpId = tempClientId ? String(tempClientId).trim() : (uid && /^\d{13}$/.test(uid) ? uid : '');
+  const accId = (accountId && accountId !== 'all') ? String(accountId) : ((typeof ACTIVE_SEND_ACCOUNT_ID !== 'undefined' && ACTIVE_SEND_ACCOUNT_ID && ACTIVE_SEND_ACCOUNT_ID !== 'all') ? String(ACTIVE_SEND_ACCOUNT_ID) : 'account_1');
+  if (!uid && !tmpId) return;
+  try {
+    fetch('api.php?action=update_message_status', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        message_uid: uid,
+        temp_client_id: tmpId,
+        account_id: accId,
+        status: String(status || 'FAILED').toUpperCase()
+      })
+    }).catch(() => {});
+  } catch (e) {}
+}
+window.updateMessageStatusOnBackend = updateMessageStatusOnBackend;
+
 function persistOutboundMessageToBackend(params) {
   if (!params || (!params.phone && !params.customer_id)) return;
   window._recentOutboundKeys = window._recentOutboundKeys || new Set();
@@ -15547,7 +15589,7 @@ async function dispatchWhatsAppOutbound(phone, text, msgRef, jid = null, account
     if (socketDelivered === true) return true;
     if (socketDelivered === 'NO_ACCOUNT') {
       if (msgRef) msgRef.status = 'FAILED';
-      if (typeof updateMessageStatusOnBackend === 'function') updateMessageStatusOnBackend(msgUid, 'FAILED');
+      updateMessageStatusOnBackend((msgRef && msgRef.message_uid) || msgUid, 'FAILED', targetAccId, (msgRef && msgRef.temp_client_id) || msgUid);
       if (typeof renderChatMessages === 'function') renderChatMessages();
       if (!silent) {
         
@@ -15595,7 +15637,7 @@ async function dispatchWhatsAppOutbound(phone, text, msgRef, jid = null, account
       console.warn('[Bridge Send Notice]:', result);
       if (result && result.message && (result.message.includes('No WhatsApp account') || result.message.includes('scan QR code'))) {
         if (msgRef) msgRef.status = 'FAILED';
-        if (typeof updateMessageStatusOnBackend === 'function') updateMessageStatusOnBackend(msgUid, 'FAILED');
+        updateMessageStatusOnBackend((msgRef && msgRef.message_uid) || msgUid, 'FAILED', targetAccId, (msgRef && msgRef.temp_client_id) || msgUid);
         if (typeof renderChatMessages === 'function') renderChatMessages();
         if (!silent) {
           
@@ -15650,7 +15692,7 @@ async function dispatchWhatsAppOutbound(phone, text, msgRef, jid = null, account
   }
 
   if (msgRef) msgRef.status = 'FAILED';
-  if (typeof updateMessageStatusOnBackend === 'function') updateMessageStatusOnBackend(msgUid, 'FAILED');
+  updateMessageStatusOnBackend((msgRef && msgRef.message_uid) || msgUid, 'FAILED', targetAccId, (msgRef && msgRef.temp_client_id) || msgUid);
   if (typeof renderChatMessages === 'function') renderChatMessages();
   if (!silent) {
     
@@ -34980,16 +35022,6 @@ function refreshOrdersFromDB(btnEl) {
     });
 }
 window.refreshOrdersFromDB = refreshOrdersFromDB;
-
-function renderFollowupsCards() {
-  if (typeof updateFollowupsKPICounters === 'function') updateFollowupsKPICounters();
-  if (typeof updatePaymentPendingKPICounters === 'function') updatePaymentPendingKPICounters();
-  if (typeof ACTIVE_FOLLOWUP_HUB_MODE !== 'undefined' && ACTIVE_FOLLOWUP_HUB_MODE === 'PAYMENT_PENDING') {
-    if (typeof filterPaymentPendingCards === 'function') filterPaymentPendingCards();
-  } else {
-    if (typeof filterFollowupsCards === 'function') filterFollowupsCards();
-  }
-}
 
 var CURRENT_CUSTOMER_SEARCH_QUERY = '';
 

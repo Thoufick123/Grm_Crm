@@ -2659,10 +2659,11 @@ function seedDefaultDataIfEmpty($pdo) {
             INSERT INTO `users` (`id`, `username`, `password`, `name`, `role`, `email`, `phone`, `specialization`, `avatar`, `status`, `preferred_language`)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ");
+        $defaultAdminPass = getenv('DEFAULT_ADMIN_PASSWORD') ?: 'admin123';
         $stmt->execute([
             'admin',
             'admin',
-            password_hash('admin123', PASSWORD_BCRYPT),
+            password_hash($defaultAdminPass, PASSWORD_BCRYPT),
             'Super Admin',
             'Admin Manager (Full Control)',
             'admin@grmgarments.com',
@@ -2738,6 +2739,53 @@ function seedDefaultDataIfEmpty($pdo) {
             }
         }
     } catch (Exception $eProdSeed) {}
+}
+
+/**
+ * Publish a real-time event to the MySQL `crm_realtime_events` monotonic outbox table.
+ * Replaces flat live_*.json files with a single authoritative DB-only event cursor
+ * that stays consistent across local, live, Docker, and multi-device clients.
+ */
+function publishRealtimeEvent($pdo, string $eventType, array $payload): int {
+    if (!$pdo) return 0;
+    $json = json_encode($payload, JSON_UNESCAPED_UNICODE);
+    if ($json === false) return 0;
+    try {
+        $stmt = $pdo->prepare("INSERT INTO `crm_realtime_events` (`event_type`, `payload_json`) VALUES (?, ?)");
+        $stmt->execute([$eventType, $json]);
+        $eventId = (int)$pdo->lastInsertId();
+    } catch (\Throwable $e) {
+        // Lazily create table only if it doesn't exist yet (never runs DDL on normal traffic)
+        $msg = $e->getMessage();
+        if (stripos($msg, 'crm_realtime_events') !== false || stripos($msg, "doesn't exist") !== false || stripos($msg, '42S02') !== false) {
+            try {
+                $pdo->exec("
+                    CREATE TABLE IF NOT EXISTS `crm_realtime_events` (
+                        `id` BIGINT AUTO_INCREMENT PRIMARY KEY,
+                        `event_type` VARCHAR(50) NOT NULL,
+                        `payload_json` MEDIUMTEXT NOT NULL,
+                        `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                        INDEX `idx_rte_type_id` (`event_type`, `id`),
+                        INDEX `idx_rte_created` (`created_at`)
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+                ");
+                $stmt = $pdo->prepare("INSERT INTO `crm_realtime_events` (`event_type`, `payload_json`) VALUES (?, ?)");
+                $stmt->execute([$eventType, $json]);
+                $eventId = (int)$pdo->lastInsertId();
+            } catch (\Throwable $eCreate) {
+                return 0;
+            }
+        } else {
+            return 0;
+        }
+    }
+    // Lightweight probabilistic cleanup (1% of writes) to keep table compact & indexed
+    if ($eventId > 0 && mt_rand(1, 100) === 1) {
+        try {
+            $pdo->exec("DELETE FROM `crm_realtime_events` WHERE `created_at` < DATE_SUB(NOW(), INTERVAL 24 HOUR) LIMIT 500");
+        } catch (\Throwable $ePrune) {}
+    }
+    return $eventId;
 }
 
 

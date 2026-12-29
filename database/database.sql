@@ -52,6 +52,7 @@ CREATE TABLE IF NOT EXISTS `whatsapp_accounts` (
     `waba_id` VARCHAR(100) NULL,
     `provider` VARCHAR(50) DEFAULT 'META_CLOUD_API',
     `status` VARCHAR(50) DEFAULT 'CONNECTED',
+    `qr_code` MEDIUMTEXT NULL,
     `webhook_url` VARCHAR(255) NULL,
     `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     INDEX(`account_slot`),
@@ -89,11 +90,13 @@ CREATE TABLE IF NOT EXISTS `customers` (
     `dnd_timestamp` VARCHAR(50) NULL,
     `notes` TEXT NULL,
     `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     INDEX(`phone`),
     INDEX(`whatsapp`),
     INDEX(`assigned_to`),
     INDEX(`account_id`),
     INDEX(`is_dnd`),
+    INDEX(`updated_at`),
     INDEX(`phone`, `account_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
@@ -125,11 +128,13 @@ CREATE TABLE IF NOT EXISTS `queries` (
     `account_id` VARCHAR(50) DEFAULT 'account_1',
     `account_slot` VARCHAR(50) DEFAULT 'account_1',
     `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     INDEX(`customer_id`),
     INDEX(`assigned_to`),
     INDEX(`status`),
     INDEX(`account_id`),
     INDEX(`created_at`),
+    INDEX(`updated_at`),
     INDEX(`customer_id`, `assigned_to`, `status`),
     INDEX(`account_id`, `created_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -140,6 +145,8 @@ CREATE TABLE IF NOT EXISTS `queries` (
 CREATE TABLE IF NOT EXISTS `messages` (
     `id` INT AUTO_INCREMENT PRIMARY KEY,
     `message_uid` VARCHAR(100) UNIQUE NULL,
+    `whatsapp_msg_id` VARCHAR(150) NULL,
+    `remote_jid` VARCHAR(150) NULL,
     `customer_id` VARCHAR(50) NOT NULL,
     `sender` VARCHAR(50) NOT NULL DEFAULT 'customer',
     `sender_name` VARCHAR(150) NULL,
@@ -161,10 +168,13 @@ CREATE TABLE IF NOT EXISTS `messages` (
     `timestamp_epoch` BIGINT NULL,
     `status` VARCHAR(30) DEFAULT 'DELIVERED',
     `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     INDEX(`customer_id`),
     INDEX(`account_id`),
     INDEX(`timestamp_epoch`),
     INDEX(`created_at`),
+    INDEX(`updated_at`),
+    INDEX(`whatsapp_msg_id`, `account_id`, `direction`),
     INDEX(`customer_id`, `created_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
@@ -581,6 +591,19 @@ CREATE TABLE IF NOT EXISTS `bulk_assignments` (
     INDEX(`account_id`),
     INDEX(`staff_id`),
     INDEX(`created_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- =========================================================================
+-- 25. REALTIME EVENTS OUTBOX (DB-ONLY MONOTONIC CURSOR FOR SSE & MULTI-DEVICE SYNC)
+-- Replaces flat live_*.json queues with O(1) indexed auto-increment event IDs.
+-- =========================================================================
+CREATE TABLE IF NOT EXISTS `crm_realtime_events` (
+    `id` BIGINT AUTO_INCREMENT PRIMARY KEY,
+    `event_type` VARCHAR(50) NOT NULL,
+    `payload_json` MEDIUMTEXT NOT NULL,
+    `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    INDEX `idx_rte_type_id` (`event_type`, `id`),
+    INDEX `idx_rte_created` (`created_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- =========================================================================

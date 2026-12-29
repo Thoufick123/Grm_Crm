@@ -87,9 +87,42 @@ try {
 }
 
 const app = express();
-app.use(cors());
-app.use(express.json({ limit: '50mb' }));
-app.use(express.urlencoded({ extended: true, limit: '50mb' }));
+
+// Strict CORS allowlist (allows localhost/127.0.0.1, configured CRM/APP URLs, Hostinger domains, and ALLOWED_ORIGINS)
+const allowedOriginsList = (process.env.ALLOWED_ORIGINS || '')
+    .split(',')
+    .map(s => s.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+const configuredOrigins = [
+    process.env.APP_URL,
+    process.env.CRM_URL,
+    process.env.PHP_API_BASE
+].flatMap(v => String(v || '').split(',')).map(s => {
+    try { return new URL(s.trim()).origin; } catch (e) { return ''; }
+}).filter(Boolean);
+function isAllowedBridgeOrigin(origin, callback) {
+    if (!origin) return callback(null, true); // Server-to-server / curl / same-origin
+    try {
+        const clean = origin.replace(/\/+$/, '');
+        const u = new URL(clean);
+        const host = u.hostname.toLowerCase();
+        if (
+            host === 'localhost' ||
+            host === '127.0.0.1' ||
+            host === '::1' ||
+            host.endsWith('.hostingersite.com') ||
+            allowedOriginsList.includes(clean) ||
+            configuredOrigins.includes(clean)
+        ) {
+            return callback(null, true);
+        }
+    } catch (e) {}
+    return callback(null, false);
+}
+
+app.use(cors({ origin: isAllowedBridgeOrigin, credentials: true }));
+app.use(express.json({ limit: '15mb' }));
+app.use(express.urlencoded({ extended: true, limit: '15mb' }));
 // Security Hardening: Block direct static serving of application root (.env, .php, .sql, .json)
 app.use((req, res, next) => {
     const p = req.path.toLowerCase();
@@ -112,8 +145,9 @@ server.headersTimeout = 66000;
 
 const io = new Server(server, {
     cors: {
-        origin: "*",
-        methods: ["GET", "POST"]
+        origin: isAllowedBridgeOrigin,
+        methods: ["GET", "POST"],
+        credentials: true
     },
     transports: ['polling', 'websocket'],
     allowEIO3: true,
@@ -175,10 +209,12 @@ app.get(['/events', '/api/events'], (req, res) => {
 
 // Prevent unhandled Baileys network drops from crashing bridge process
 process.on('uncaughtException', (err) => {
-    console.warn('[Bridge Safe Catch - uncaughtException]:', err.message);
+    console.error('[Bridge FATAL - uncaughtException]:', err?.stack || err);
+    // Allow logs to flush, then exit so PM2/Docker restarts cleanly instead of leaving a zombie process
+    setTimeout(() => process.exit(1), 500);
 });
-process.on('unhandledRejection', (reason, promise) => {
-    console.warn('[Bridge Safe Catch - unhandledRejection]:', reason?.message || reason);
+process.on('unhandledRejection', (reason) => {
+    console.error('[Bridge ERROR - unhandledRejection]:', reason?.stack || reason);
 });
 
 const PORT = process.env.PORT || 3000;
@@ -213,6 +249,21 @@ function clearReconnectTimer(accountId) {
 }
 // Map phone/LID to destination JIDs
 const jidMap = new Map();
+
+// Bounded in-memory cache of real Baileys WAMessage payloads for retry/decryption handshakes
+const WA_MESSAGE_CACHE = new Map();
+const WA_MESSAGE_CACHE_MAX = 500;
+function cacheWaMessage(accountId, msgObj) {
+    const id = msgObj?.key?.id;
+    const message = msgObj?.message;
+    if (!id || !message) return;
+    const cacheKey = `${accountId}::${id}`;
+    WA_MESSAGE_CACHE.set(cacheKey, message);
+    if (WA_MESSAGE_CACHE.size > WA_MESSAGE_CACHE_MAX) {
+        const oldestKey = WA_MESSAGE_CACHE.keys().next().value;
+        if (oldestKey) WA_MESSAGE_CACHE.delete(oldestKey);
+    }
+}
 const LID_TO_PHONE_MAP = new Map();
 const PHONE_TO_LID_MAP = new Map();
 const CONTACTS_CACHE = new Map(); // JID or LID -> { id, name, notify, verifiedName, phone }
@@ -1023,8 +1074,9 @@ async function processOutboundReceiptEvent({ accountId, msgId, remoteJid = null,
                 break;
             }
             if (attemptResult && attemptResult.code === 'UNAUTHORIZED') {
-                console.error(`[RECEIPT AUTH REJECTED] account=${cleanAccId} msgId=${cleanMsgId} secretConfigured=${Boolean(BRIDGE_RECEIPT_SECRET)} crmBase=${CRM_BASE_URL}`);
-                return;
+                console.error(`[RECEIPT AUTH REJECTED] account=${cleanAccId} msgId=${cleanMsgId} secretConfigured=${Boolean(BRIDGE_RECEIPT_SECRET)} crmBase=${CRM_BASE_URL} — emitting live Socket.IO receipt anyway while DB auth needs fixing.`);
+                shouldStorePending = true;
+                break;
             }
         } catch (err) {
             if (attempt === 2) {
@@ -1068,6 +1120,7 @@ async function flushPendingReceipt(accountId, whatsappMsgId) {
     await processOutboundReceiptEvent(pending);
 }
 
+let _lastWorkingCrmBase = null;
 async function callCrmApi(action, postData) {
     const isRemoteEnv = Boolean(process.env.REMOTE_BRIDGE || process.env.RENDER || process.env.HOSTINGER || __dirname.includes('hostingersite'));
     let localHtdocsUrl = null;
@@ -1081,7 +1134,7 @@ async function callCrmApi(action, postData) {
         }
     } catch (e) {}
 
-    const candidateUrls = isRemoteEnv ? [
+    const rawCandidates = isRemoteEnv ? [
         normalizeEnvUrl(process.env.CRM_URL),
         normalizeEnvUrl(process.env.PHP_API_BASE),
         normalizeEnvUrl(process.env.APP_URL),
@@ -1089,43 +1142,54 @@ async function callCrmApi(action, postData) {
     ].filter(Boolean) : [
         normalizeEnvUrl(process.env.PHP_API_BASE),
         localHtdocsUrl,
-        'http://localhost',
-        'http://127.0.0.1',
-        'http://localhost:8080',
-        'http://127.0.0.1:8080',
-        'http://localhost:8000',
-        'http://127.0.0.1:8000'
+        localHtdocsUrl ? localHtdocsUrl.replace('://localhost/', '://127.0.0.1/') : null,
+        normalizeEnvUrl(process.env.APP_URL),
+        !localHtdocsUrl ? 'http://localhost' : null,
+        !localHtdocsUrl ? 'http://127.0.0.1' : null,
+        !localHtdocsUrl ? 'http://localhost:8080' : null,
+        !localHtdocsUrl ? 'http://127.0.0.1:8080' : null
     ].filter(Boolean);
 
+    // Deduplicate and try the last known working URL first to avoid 16-32s dead-port timeout loops
+    const candidateUrls = [];
+    if (_lastWorkingCrmBase) candidateUrls.push(_lastWorkingCrmBase);
+    for (const u of rawCandidates) {
+        if (!candidateUrls.includes(u)) candidateUrls.push(u);
+    }
+
     let firstSuccess = null;
-    for (const base of candidateUrls) {
+    for (let i = 0; i < candidateUrls.length; i++) {
+        const base = candidateUrls[i];
         try {
             const isGet = !postData || Object.keys(postData).length === 0;
             const headers = { 'Content-Type': 'application/json' };
             if (BRIDGE_RECEIPT_SECRET) {
                 headers['X-Bridge-Secret'] = BRIDGE_RECEIPT_SECRET;
             }
+            const timeoutMs = (base === _lastWorkingCrmBase || i === 0) ? 3500 : 1500;
             const resp = await fetch(`${base}/api.php?action=${action}`, {
                 method: isGet ? 'GET' : 'POST',
                 headers,
                 body: isGet ? undefined : JSON.stringify(postData),
-                signal: AbortSignal.timeout(4000)
+                signal: AbortSignal.timeout(timeoutMs)
             });
             if (resp.status === 401) {
+                _lastWorkingCrmBase = base;
                 return { status: 'error', code: 'UNAUTHORIZED', httpStatus: 401 };
             }
             if (resp.ok) {
+                _lastWorkingCrmBase = base;
                 const data = await resp.json().catch(() => null);
                 if (data && !firstSuccess) {
                     firstSuccess = data;
                 }
-                // For account status sync, notify both local and remote backends
-                if (action !== 'sync_account_status') {
-                    return data;
-                }
+                // Stop immediately after first healthy backend responds (prevents spraying 404s to bare http://localhost/api.php)
+                return data;
             }
         } catch (e) {
-            // try next candidate
+            if (base === _lastWorkingCrmBase) {
+                _lastWorkingCrmBase = null;
+            }
         }
     }
     return firstSuccess;
@@ -1362,27 +1426,23 @@ function resolveDestinationJid(phoneOrJid) {
             console.log(`[JID Resolver] Resolved LID ${lidDigits} -> Standard Phone JID: ${mappedPhone}@s.whatsapp.net`);
             return `${mappedPhone}@s.whatsapp.net`;
         }
-        // Check on-demand scan of session files
+        // O(1) direct reverse LID mapping file lookup (avoids blocking event loop with readdirSync over thousands of session files)
         try {
-            for (const [id, acc] of accounts.entries()) {
-                const sessionDir = path.join(SESSIONS_BASE_DIR, id);
-                if (fs.existsSync(sessionDir)) {
-                    const directPhoneFiles = fs.readdirSync(sessionDir).filter(f => f.startsWith('lid-mapping-') && !f.endsWith('_reverse.json'));
-                    for (const pf of directPhoneFiles) {
-                        try {
-                            const c = JSON.parse(fs.readFileSync(path.join(sessionDir, pf), 'utf8'));
-                            if (c && c.toString().replace(/[^0-9]/g, '') === lidDigits) {
-                                const ph = pf.replace('lid-mapping-', '').replace('.json', '');
-                                LID_TO_PHONE_MAP.set(lidDigits, ph);
-                                PHONE_TO_LID_MAP.set(ph, lidDigits);
-                                console.log(`[JID Resolver Disk Hit] Resolved LID ${lidDigits} -> ${ph}@s.whatsapp.net`);
-                                return `${ph}@s.whatsapp.net`;
-                            }
-                        } catch (e) { }
-                    }
+            for (const [id] of accounts.entries()) {
+                const reverseFile = path.join(SESSIONS_BASE_DIR, id, `lid-mapping-${lidDigits}_reverse.json`);
+                if (fs.existsSync(reverseFile)) {
+                    try {
+                        const rawPhone = JSON.parse(fs.readFileSync(reverseFile, 'utf8'));
+                        const ph = rawPhone ? String(rawPhone).replace(/[^0-9]/g, '') : '';
+                        if (ph && ph.length >= 10) {
+                            LID_TO_PHONE_MAP.set(lidDigits, ph);
+                            PHONE_TO_LID_MAP.set(ph, lidDigits);
+                            return `${ph}@s.whatsapp.net`;
+                        }
+                    } catch (e) {}
                 }
             }
-        } catch (e) { }
+        } catch (e) {}
         return `${lidDigits}@lid`;
     }
 
@@ -1590,6 +1650,31 @@ async function initAccountSession(accountId, label = 'WhatsApp Account', options
                 try { await saveCreds(); } catch (e) {}
             }
             const rawNum = state.creds.me.id.split(':')[0].split('@')[0];
+            const clean10 = rawNum.replace(/[^0-9]/g, '').slice(-10);
+
+            // PERMANENT PRE-CONNECT GUARD: Never open a second socket for a WhatsApp number already owned by another slot!
+            if (clean10.length === 10) {
+                for (const [otherId, otherObj] of accounts.entries()) {
+                    if (otherId !== accountId && !otherObj.intentionalLogout && otherObj.connectedNumber) {
+                        const other10 = String(otherObj.connectedNumber).replace(/[^0-9]/g, '').slice(-10);
+                        if (other10 === clean10 && (otherObj.status === 'CONNECTED' || otherObj.status === 'CONNECTING' || otherObj.status === 'RECONNECTING' || Boolean(otherObj.sock))) {
+                            console.warn(`[QR Bridge - ${accountId}] BLOCKED duplicate session for +${rawNum} (already owned by ${otherId}). Disabling auto-reconnect on ${accountId}.`);
+                            clearReconnectTimer(accountId);
+                            accountObj.intentionalLogout = true;
+                            accountObj.status = 'DISCONNECTED';
+                            accountObj.connectedNumber = null;
+                            accountObj.connectedName = null;
+                            accountObj.isStarting = false;
+                            lock.isConnecting = false;
+                            accountLocks.set(accountId, lock);
+                            releaseAccountLock(accountId).catch(() => {});
+                            broadcastAccountsUpdate();
+                            return accountObj;
+                        }
+                    }
+                }
+            }
+
             accountObj.connectedNumber = rawNum.startsWith('+') ? rawNum : ('+' + rawNum);
             accountObj.connectedName = state.creds.me.name || `${label} (${accountObj.connectedNumber})`;
         }
@@ -1624,7 +1709,8 @@ async function initAccountSession(accountId, label = 'WhatsApp Account', options
             retryRequestDelayMs: 500,
             markOnlineOnConnect: true,
             getMessage: async (key) => {
-                return { conversation: 'keepalive' };
+                if (!key?.id) return undefined;
+                return WA_MESSAGE_CACHE.get(`${accountId}::${key.id}`) || undefined;
             }
         });
 
@@ -1866,7 +1952,8 @@ async function initAccountSession(accountId, label = 'WhatsApp Account', options
                 console.log(`[QR Bridge - ${accountId}] Scheduling reconnection attempt #${currentLock.attempts} in ${reconnectDelay}ms (${reasonStr})`);
                 const timer = setTimeout(() => {
                     reconnectTimers.delete(accountId);
-                    initAccountSession(accountId, label, statusCode === 515 ? { forceQr: true } : {});
+                    // Always respect the distributed account lock (idempotent for same owner_id) to prevent 440 conflict loops
+                    initAccountSession(accountId, label, {});
                 }, reconnectDelay);
                 reconnectTimers.set(accountId, timer);
             } else if (connection === 'open') {
@@ -1889,10 +1976,16 @@ async function initAccountSession(accountId, label = 'WhatsApp Account', options
                         if (otherId !== accountId && otherObj.status === 'CONNECTED' && otherObj.connectedNumber) {
                             const other10 = String(otherObj.connectedNumber).replace(/[^0-9]/g, '').slice(-10);
                             if (other10 === cleanNum10) {
-                                console.warn(`[QR Bridge - ${accountId}] Duplicate session detected for ${cleanNum} (already active on ${otherId}). Closing duplicate socket.`);
+                                console.warn(`[QR Bridge - ${accountId}] Duplicate session detected for ${cleanNum} (already active on ${otherId}). Closing socket and disabling auto-reconnect.`);
+                                clearReconnectTimer(accountId);
+                                accountObj.intentionalLogout = true;
                                 accountObj.status = 'DISCONNECTED';
+                                accountObj.connectedNumber = null;
+                                accountObj.connectedName = null;
                                 accountObj.isStarting = false;
-                                try { sock.end(undefined); } catch (e) {}
+                                accountObj.sock = null;
+                                try { sock.ev.removeAllListeners(); sock.end(undefined); } catch (e) {}
+                                releaseAccountLock(accountId).catch(() => {});
                                 broadcastAccountsUpdate();
                                 return;
                             }
@@ -2301,6 +2394,11 @@ async function initAccountSession(accountId, label = 'WhatsApp Account', options
 
         // Listen for Real Inbound Customer Messages on this Account
         sock.ev.on('messages.upsert', async (m) => {
+            if (Array.isArray(m.messages)) {
+                for (const rawM of m.messages) {
+                    cacheWaMessage(accountId, rawM);
+                }
+            }
             if (m.type === 'notify') {
                 for (const msg of m.messages) {
                     if (!msg.key.fromMe) {
@@ -3495,6 +3593,9 @@ async function sendWhatsAppMessage(target, text, accountId = null, mediaUrl = nu
         console.log(`[Outbound Send via ${activeAcc.connectedNumber || activeAcc.id}] Dispatching to ${jid}: "${finalText}"`);
         sent = await activeAcc.sock.sendMessage(jid, { text: finalText });
     }
+    if (sent) {
+        cacheWaMessage(activeAcc.id, sent);
+    }
 
     const waKey = sent?.key ? {
         id: sent.key.id || null,
@@ -3714,7 +3815,10 @@ async function initializeAllSessions(retryAttempt = 0) {
             .filter(d => d.isDirectory())
             .map(d => d.name);
 
-        const registeredDirs = dirs.filter(dir => hasRegisteredSession(dir));
+        // Sort so primary slot (account_1) always claims ownership first if duplicate creds exist on disk
+        const registeredDirs = dirs
+            .filter(dir => hasRegisteredSession(dir))
+            .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
 
         console.log(`[Bridge Boot] Registered sessions detected on disk:`, registeredDirs.length > 0 ? registeredDirs.join(', ') : 'None (Awaiting Link)');
 
@@ -3722,9 +3826,29 @@ async function initializeAllSessions(retryAttempt = 0) {
             // Keep slots DISCONNECTED until user generates QR explicitly
             broadcastAccountsUpdate();
         } else {
+            const claimedNumbers10 = new Map();
             registeredDirs.forEach((dir, idx) => {
                 const def = DEFAULT_ACCOUNT_DEFINITIONS.find(d => d.id === dir);
                 const label = def ? def.label : (idx === 0 ? 'Primary WhatsApp' : `WhatsApp Business #${idx + 1}`);
+                let phone10 = '';
+                try {
+                    const creds = JSON.parse(fs.readFileSync(path.join(SESSIONS_BASE_DIR, dir, 'creds.json'), 'utf8'));
+                    const rawId = creds?.me?.id || '';
+                    if (rawId) phone10 = rawId.split(':')[0].split('@')[0].replace(/[^0-9]/g, '').slice(-10);
+                } catch (e) {}
+                if (phone10.length === 10 && claimedNumbers10.has(phone10)) {
+                    const ownerSlot = claimedNumbers10.get(phone10);
+                    console.warn(`[Bridge Boot] Skipping duplicate slot ${dir} (shares phone ending ${phone10.slice(-4)} with ${ownerSlot}).`);
+                    const dupObj = accounts.get(dir);
+                    if (dupObj) {
+                        dupObj.intentionalLogout = true;
+                        dupObj.status = 'DISCONNECTED';
+                        dupObj.connectedNumber = null;
+                        dupObj.connectedName = null;
+                    }
+                    return;
+                }
+                if (phone10.length === 10) claimedNumbers10.set(phone10, dir);
                 initAccountSession(dir, label);
             });
         }
@@ -4112,31 +4236,49 @@ app.get('/api/autoreply/status', (req, res) => {
         status: 'success',
         enabled: Boolean(autoReplyConfig.enabled),
         cooldownMinutes: autoReplyConfig.cooldownMinutes,
+        keywordMatching: autoReplyConfig.keywordMatching,
         timestamp: new Date().toISOString()
     });
 });
 
 app.post('/api/autoreply/toggle', (req, res) => {
     try {
-        const { enabled } = req.body || {};
-        autoReplyConfig.enabled = (enabled !== undefined) ? Boolean(enabled) : !autoReplyConfig.enabled;
+        const { enabled, cooldownMinutes, keywordMatching } = req.body || {};
+        autoReplyConfig.enabled = (typeof enabled === 'boolean') ? enabled : (enabled !== undefined ? Boolean(enabled) : !autoReplyConfig.enabled);
+        if (typeof cooldownMinutes !== 'undefined') {
+            autoReplyConfig.cooldownMinutes = Number(cooldownMinutes);
+        }
+        if (typeof keywordMatching === 'boolean') {
+            autoReplyConfig.keywordMatching = keywordMatching;
+        }
 
         // Persist to whatsapp_account_config.json
         if (fs.existsSync(configFilePath)) {
             try {
                 const currentCfg = JSON.parse(fs.readFileSync(configFilePath, 'utf8'));
                 currentCfg.autoReplyEnabled = autoReplyConfig.enabled;
+                currentCfg.autoReplyCooldownMinutes = autoReplyConfig.cooldownMinutes;
+                currentCfg.autoReplyKeywordMatching = autoReplyConfig.keywordMatching;
                 fs.writeFileSync(configFilePath, JSON.stringify(currentCfg, null, 2), 'utf8');
-            } catch (err) { }
+            } catch (err) {
+                console.warn('[AutoReply Config Save Warning]:', err.message);
+            }
         }
 
-        // Broadcast to connected Socket.IO CRM clients
+        // Broadcast both legacy and structured events to connected Socket.IO CRM clients
         io.emit('autoreply:updated', { enabled: autoReplyConfig.enabled });
+        io.emit('autoreply:status', {
+            enabled: autoReplyConfig.enabled,
+            cooldownMinutes: autoReplyConfig.cooldownMinutes,
+            keywordMatching: autoReplyConfig.keywordMatching
+        });
 
-        console.log(`[Auto-Reply Engine] 🔄 Auto-Reply REST toggle set to: ${autoReplyConfig.enabled ? 'ON' : 'OFF'}`);
+        console.log(`[Auto-Reply Engine] Auto-Reply REST toggle set to: ${autoReplyConfig.enabled ? 'ON' : 'OFF'}`);
         res.json({
             status: 'success',
             enabled: autoReplyConfig.enabled,
+            cooldownMinutes: autoReplyConfig.cooldownMinutes,
+            keywordMatching: autoReplyConfig.keywordMatching,
             message: `Auto-reply successfully toggled ${autoReplyConfig.enabled ? 'ON' : 'OFF'}`
         });
     } catch (err) {
@@ -4452,66 +4594,6 @@ app.get('/api/brand/config', (req, res) => {
     });
 });
 
-// GET current auto-reply configuration & status
-app.get('/api/autoreply/status', (req, res) => {
-    loadBrandConfig();
-    res.json({
-        status: 'success',
-        enabled: autoReplyConfig.enabled,
-        cooldownMinutes: autoReplyConfig.cooldownMinutes,
-        keywordMatching: autoReplyConfig.keywordMatching
-    });
-});
-
-// POST toggle or configure auto-reply in real-time
-app.post('/api/autoreply/toggle', (req, res) => {
-    try {
-        const { enabled, cooldownMinutes, keywordMatching } = req.body;
-        if (typeof enabled === 'boolean') {
-            autoReplyConfig.enabled = enabled;
-        }
-        if (typeof cooldownMinutes !== 'undefined') {
-            autoReplyConfig.cooldownMinutes = Number(cooldownMinutes);
-        }
-        if (typeof keywordMatching === 'boolean') {
-            autoReplyConfig.keywordMatching = keywordMatching;
-        }
-
-        // Persist to whatsapp_account_config.json
-        const configFilePath = path.join(__dirname, '..', 'whatsapp_account_config.json');
-        if (fs.existsSync(configFilePath)) {
-            try {
-                const rawCfg = JSON.parse(fs.readFileSync(configFilePath, 'utf8'));
-                rawCfg.autoReplyEnabled = autoReplyConfig.enabled;
-                rawCfg.autoReplyCooldownMinutes = autoReplyConfig.cooldownMinutes;
-                rawCfg.autoReplyKeywordMatching = autoReplyConfig.keywordMatching;
-                fs.writeFileSync(configFilePath, JSON.stringify(rawCfg, null, 4), 'utf8');
-            } catch (err) {
-                console.warn('[AutoReply Config Save Warning]:', err.message);
-            }
-        }
-
-        console.log(`[AutoReply Bridge] Updated Status: ${autoReplyConfig.enabled ? 'ACTIVE (ON)' : 'PAUSED (OFF)'}`);
-
-        // Broadcast to any connected websocket clients
-        io.emit('autoreply:status', {
-            enabled: autoReplyConfig.enabled,
-            cooldownMinutes: autoReplyConfig.cooldownMinutes,
-            keywordMatching: autoReplyConfig.keywordMatching
-        });
-
-        res.json({
-            status: 'success',
-            enabled: autoReplyConfig.enabled,
-            cooldownMinutes: autoReplyConfig.cooldownMinutes,
-            keywordMatching: autoReplyConfig.keywordMatching,
-            message: `Auto-reply is now ${autoReplyConfig.enabled ? 'ON' : 'OFF'}`
-        });
-    } catch (e) {
-        res.status(500).json({ status: 'error', message: e.message });
-    }
-});
-
 app.get('/api/qr/status', (req, res) => {
     const summary = getAccountsSummary();
     const primary = summary.find(a => a.id === 'account_1') || summary[0] || { status: 'DISCONNECTED', connected_number: null, qr_image: null, connected_name: null };
@@ -4521,15 +4603,6 @@ app.get('/api/qr/status', (req, res) => {
         qr_image: primary.qr_image,
         connected_number: primary.connected_number,
         connected_name: primary.connected_name,
-        accounts: summary,
-        timestamp: new Date().toISOString()
-    });
-});
-
-app.get('/api/accounts', (req, res) => {
-    const summary = getAccountsSummary();
-    res.json({
-        status: 'success',
         accounts: summary,
         timestamp: new Date().toISOString()
     });

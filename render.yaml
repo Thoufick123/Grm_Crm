@@ -5,14 +5,18 @@ services:
     rootDir: bridge
     buildCommand: npm install
     startCommand: node server.js
-    plan: free
+    # WARNING: Free tier sleeps after 15m idle and wipes disk (causes WhatsApp disconnects).
+    # Upgrade to a persistent plan (e.g. starter) or VPS/PM2 for always-on bridge uptime.
+    plan: starter
     autoDeploy: true
     healthCheckPath: /api/health
     envVars:
       - key: PORT
         value: 3000
       - key: CRM_URL
-        value: https://maroon-partridge-532881.hostingerhostingsite.com
+        value: https://maroon-partridge-532881.hostingersite.com
+      - key: BRIDGE_RECEIPT_SECRET
+        sync: false
       - key: NODE_ENV
         value: production
 
