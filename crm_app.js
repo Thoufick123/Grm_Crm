@@ -11393,7 +11393,9 @@ function updateCustomerQueryStatus(queryId, newStatus, notes = '', paymentData =
   logAudit('STATUS_CHANGE', 'INBOX_PANEL', `Query ${query ? query.id : customer?.id} status changed from ${oldStatus} to ${newStatus} by ${staffName}${notes ? ' (Note: ' + notes + ')' : ''}`);
 
   // Automatically ensure active follow-up record in CRM_STATE.followups
-  if (newStatus === 'FOLLOW_UP' || newStatus === 'PENDING' || (callbackSchedule && callbackSchedule.date)) {
+  // NEVER create/keep a PENDING follow-up when changing to a terminal status (CONVERTED / RESOLVED / DND / CLOSED)
+  const isTerminalQueryStatus = ['CONVERTED', 'RESOLVED', 'DND', 'CLOSED'].includes(String(newStatus || '').toUpperCase());
+  if (!isTerminalQueryStatus && (newStatus === 'FOLLOW_UP' || newStatus === 'PENDING' || (callbackSchedule && callbackSchedule.date))) {
     if (!Array.isArray(CRM_STATE.followups)) CRM_STATE.followups = [];
     let existingFu = CRM_STATE.followups.find(f => f && (f.customerId === customer?.id || (query && f.queryId === query.id)) && f.status === 'PENDING');
     const fuReason = notes || query?.queryText || (newStatus === 'PENDING' ? 'Payment Pending follow-up' : (newStatus === 'FOLLOW_UP' ? 'Customer callback requested' : 'Customer enquiry callback'));

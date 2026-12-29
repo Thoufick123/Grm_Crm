@@ -8867,9 +8867,30 @@ if ($action === 'save_order' && $_SERVER['REQUEST_METHOD'] === 'POST') {
             }
         }
 
-        // Update Query Status
-        if ($queryId && $queryId !== 'N/A') {
-            $pdo->prepare("UPDATE `queries` SET `status` = 'RESOLVED' WHERE `id` = ?")->execute([$queryId]);
+        // Update Query Status (new order => CONVERTED directly, never overwritten to RESOLVED)
+        if (!$isEditUpdate) {
+            if (!empty($customerId)) {
+                $pdo->prepare("
+                    UPDATE `queries`
+                    SET `status` = 'CONVERTED'
+                    WHERE `customer_id` = ? AND UPPER(COALESCE(`status`, 'NEW')) != 'DND'
+                ")->execute([$customerId]);
+            }
+            if ($queryId && $queryId !== 'N/A') {
+                $pdo->prepare("
+                    UPDATE `queries`
+                    SET `status` = 'CONVERTED'
+                    WHERE `id` = ? AND UPPER(COALESCE(`status`, 'NEW')) != 'DND'
+                ")->execute([$queryId]);
+            }
+            // Complete any pending follow-ups for this customer/query on order conversion
+            if (!empty($customerId) || ($queryId && $queryId !== 'N/A')) {
+                $pdo->prepare("
+                    UPDATE `followups`
+                    SET `status` = 'COMPLETED', `outcome` = 'ORDER_PLACED', `completed_at` = NOW()
+                    WHERE (`customer_id` = ? OR `query_id` = ?) AND `status` = 'PENDING'
+                ")->execute([$customerId ?: '', ($queryId && $queryId !== 'N/A') ? $queryId : '']);
+            }
         }
 
         // Audit Log
@@ -8881,15 +8902,6 @@ if ($action === 'save_order' && $_SERVER['REQUEST_METHOD'] === 'POST') {
             INSERT INTO `audit_logs` (`user`, `action`, `module`, `details`, `timestamp_str`)
             VALUES (?, ?, 'ORDERS', ?, ?)
         ")->execute([$createdBy, $auditAction, $auditDetails, date("h:i A")]);
-
-        // Persist CONVERTED status on linked customer queries when booking a new order
-        if (!$isEditUpdate && !empty($customerId)) {
-            $pdo->prepare("
-                UPDATE `queries`
-                SET `status` = 'CONVERTED'
-                WHERE `customer_id` = ? AND UPPER(COALESCE(`status`, 'NEW')) != 'DND'
-            ")->execute([$customerId]);
-        }
 
         $pdo->commit();
         echo json_encode(["status" => "success", "message" => $isEditUpdate ? "Order updated in MySQL" : "Order booked and stock reserved in MySQL", "order_id" => $orderId]);
@@ -9265,7 +9277,9 @@ if ($action === 'save_followup' && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 $qCheck = $pdo->prepare("SELECT `status` FROM `queries` WHERE `id` = ?");
                 $qCheck->execute([$qId]);
                 $currQ = $qCheck->fetch(PDO::FETCH_ASSOC);
-                if ($currQ && $currQ['status'] !== 'PENDING' && $currQ['status'] !== 'FOLLOW_UP') {
+                $currQSt = strtoupper(trim((string)($currQ['status'] ?? '')));
+                // Never revert final statuses (CONVERTED / RESOLVED / DND / CLOSED) back to FOLLOW_UP
+                if ($currQ && !in_array($currQSt, ['PENDING', 'FOLLOW_UP', 'CONVERTED', 'RESOLVED', 'DND', 'CLOSED'], true)) {
                     $newQStatus = $isPaymentPending ? 'PENDING' : 'FOLLOW_UP';
                     $pdo->prepare("UPDATE `queries` SET `status` = ? WHERE `id` = ?")->execute([$newQStatus, $qId]);
                 }
@@ -9741,8 +9755,13 @@ if ($action === 'assign_query' && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
             }
 
-            // 4. Synchronize followups table in MySQL
-            if ($cid && ($status === 'FOLLOW_UP' || $status === 'PENDING' || !empty($cbDate) || $isPayPending)) {
+            // 4. Synchronize followups table in MySQL (terminal statuses ALWAYS close pending follow-ups first)
+            $statusUpper = strtoupper(trim((string)$status));
+            if ($cid && ($statusUpper === 'CONVERTED' || $statusUpper === 'RESOLVED' || $statusUpper === 'DND' || $statusUpper === 'CLOSED')) {
+                $outcome = ($statusUpper === 'CONVERTED') ? 'ORDER_PLACED' : (($statusUpper === 'DND') ? 'DND' : 'RESOLVED');
+                $pdo->prepare("UPDATE `followups` SET `status` = 'COMPLETED', `outcome` = ?, `outcome_notes` = ?, `completed_at` = NOW() WHERE (`customer_id` = ? OR `query_id` = ?) AND `status` = 'PENDING'")
+                    ->execute([$outcome, $notes, $cid, $queryId]);
+            } else if ($cid && ($statusUpper === 'FOLLOW_UP' || $statusUpper === 'PENDING' || !empty($cbDate) || $isPayPending)) {
                 $fuCheck = $pdo->prepare("SELECT `id` FROM `followups` WHERE (`customer_id` = ? OR `query_id` = ?) AND `status` = 'PENDING' LIMIT 1");
                 $fuCheck->execute([$cid, $queryId]);
                 $existingFu = $fuCheck->fetch(PDO::FETCH_ASSOC);
@@ -9784,10 +9803,6 @@ if ($action === 'assign_query' && $_SERVER['REQUEST_METHOD'] === 'POST') {
                         $payNotes ?: $notes, $quotedItems
                     ]);
                 }
-            } else if ($cid && ($status === 'CONVERTED' || $status === 'RESOLVED')) {
-                $outcome = ($status === 'CONVERTED') ? 'ORDER_PLACED' : 'RESOLVED';
-                $pdo->prepare("UPDATE `followups` SET `status` = 'COMPLETED', `outcome` = ?, `outcome_notes` = ?, `completed_at` = NOW() WHERE (`customer_id` = ? OR `query_id` = ?) AND `status` = 'PENDING'")
-                    ->execute([$outcome, $notes, $cid, $queryId]);
             }
 
             // Update user active queries counter
