@@ -1749,8 +1749,8 @@ if ($action === 'get_state' || $action === 'get_all') {
             $customers[] = $c;
         }
 
-        // 5. Queries (SQL-level RBAC staff isolation + pagination limit unless ?limit=all or ?export=1)
-        $queriesLimitSql = ($limitParam === 'all' || !empty($_GET['export'])) ? '' : ' LIMIT 500';
+        // 5. Queries (SQL-level RBAC staff isolation — return all active chats so live 1,000+ inbox counts never truncate at 500)
+        $queriesLimitSql = '';
         if ($hasAccountFilter && $isRbacAdmin) {
             $qStmt = $pdo->prepare("SELECT * FROM `queries` WHERE `account_id` = ? ORDER BY `created_at` DESC{$queriesLimitSql}");
             $qStmt->bindValue(1, $accountFilter, PDO::PARAM_STR);
@@ -1991,7 +1991,7 @@ if ($action === 'get_state' || $action === 'get_all') {
         // 7. Orders (SQL-level RBAC staff isolation + pagination limit & large inline base64 screenshot guard)
         $orders = [];
         if (!$isInboxScope) {
-            $ordersLimitSql = ($limitParam === 'all' || !empty($_GET['export'])) ? '' : ' LIMIT 250';
+            $ordersLimitSql = '';
             if ($isRbacAdmin) {
                 $oStmt = $pdo->query("SELECT * FROM `orders` ORDER BY `created_at` DESC, `id` DESC{$ordersLimitSql}");
             } else {
