@@ -8755,6 +8755,48 @@ if ($action === 'save_order' && $_SERVER['REQUEST_METHOD'] === 'POST') {
 
         $isEditUpdate = !empty($order['isEditUpdate']);
 
+        // Server-side 60s idempotency guard: prevent duplicate orders from rapid clicks / retries
+        // (compares canonical item signature without random client item IDs so genuine different repeat orders still save)
+        if (!$isEditUpdate && !empty($customerId)) {
+            $buildItemsSig = function ($arr) {
+                if (!is_array($arr)) return '';
+                $parts = [];
+                foreach ($arr as $it) {
+                    $parts[] = strtolower(trim((string)($it['sku'] ?? '')))
+                        . '|' . strtolower(trim((string)($it['name'] ?? '')))
+                        . '|' . strtolower(trim((string)($it['size'] ?? '')))
+                        . '|' . (int)($it['qty'] ?? ($it['quantity'] ?? 1));
+                }
+                sort($parts);
+                return implode('||', $parts);
+            };
+            $incomingSig = $buildItemsSig($items);
+            $recentOrdStmt = $pdo->prepare("
+                SELECT `id`, `items_json` FROM `orders`
+                WHERE `customer_id` = ?
+                  AND `grand_total` = ?
+                  AND COALESCE(`payment_method`, '') = ?
+                  AND `created_at` >= DATE_SUB(NOW(), INTERVAL 60 SECOND)
+                ORDER BY `id` ASC
+                LIMIT 10
+                FOR UPDATE
+            ");
+            $recentOrdStmt->execute([$customerId, $grandTotal, $paymentMethod]);
+            foreach ($recentOrdStmt->fetchAll(PDO::FETCH_ASSOC) as $recOrd) {
+                $recItems = json_decode((string)($recOrd['items_json'] ?? '[]'), true) ?: [];
+                if ($buildItemsSig($recItems) === $incomingSig) {
+                    $pdo->commit();
+                    echo json_encode([
+                        "status" => "success",
+                        "deduplicated" => true,
+                        "message" => "Order already saved (duplicate click ignored)",
+                        "order_id" => $recOrd['id']
+                    ]);
+                    exit;
+                }
+            }
+        }
+
         // Prevent new orders from EVER overwriting an existing order ID (e.g. duplicate W000001 from stale browser cache)
         if (!$isEditUpdate) {
             $needNewId = empty($orderId);

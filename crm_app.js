@@ -12261,7 +12261,7 @@ function handleSaveQueryStatus(queryId) {
     };
   }
 
-  if (newStatus === 'CONVERTED' && (!query || query.status !== 'CONVERTED')) {
+  if (newStatus === 'CONVERTED') {
     if (typeof openQuickConvertOrderModal === 'function') {
       openQuickConvertOrderModal(queryId, notes, paymentData, callbackSchedule);
       return;
@@ -12367,7 +12367,7 @@ function openQuickConvertOrderModal(queryId, notes = '', paymentData = null, cal
       <!-- Footer -->
       <div class="px-4 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2 shrink-0">
         <button type="button" onclick="closeQuickConvertOrderModal()" class="px-4 py-2 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded-xl text-xs font-bold cursor-pointer">Cancel</button>
-        <button type="button" onclick="submitQuickConvertOrder()" class="px-5 py-2 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white rounded-xl text-xs font-bold shadow-md flex items-center gap-1.5 cursor-pointer">
+        <button id="btn-qco-submit" type="button" onclick="submitQuickConvertOrder()" class="px-5 py-2 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white rounded-xl text-xs font-bold shadow-md flex items-center gap-1.5 cursor-pointer">
           <span class="material-symbols-outlined text-[16px]">check_circle</span>
           <span>Save &amp; Move to Orders</span>
         </button>
@@ -12375,11 +12375,13 @@ function openQuickConvertOrderModal(queryId, notes = '', paymentData = null, cal
     </div>
   `;
   modal.classList.remove('hidden');
+  window._QCO_SUBMITTING = false;
   renderQcoDynamicItems();
 }
 window.openQuickConvertOrderModal = openQuickConvertOrderModal;
 
 function closeQuickConvertOrderModal() {
+  window._QCO_SUBMITTING = false;
   const modal = document.getElementById('modal-quick-convert-order');
   if (modal) modal.classList.add('hidden');
 }
@@ -12553,6 +12555,7 @@ function renderQcoDynamicItems() {
 window.renderQcoDynamicItems = renderQcoDynamicItems;
 
 function submitQuickConvertOrder() {
+  if (window._QCO_SUBMITTING) return;
   const { queryId, notes, paymentData, callbackSchedule, items } = _QCO_STATE;
   const totalInput = document.getElementById('qco-total-amount');
   const payMethod = document.getElementById('qco-payment-method')?.value || 'ONLINE_UPI';
@@ -12585,6 +12588,15 @@ function submitQuickConvertOrder() {
   if (orderItems.length === 0 && grandTotal <= 0) {
     alert('Please add an item/attribute with quantity or enter the overall price.');
     return;
+  }
+
+  // Lock immediately and disable button so rapid clicks can never create duplicate orders
+  window._QCO_SUBMITTING = true;
+  const submitBtn = document.getElementById('btn-qco-submit');
+  if (submitBtn) {
+    submitBtn.disabled = true;
+    submitBtn.classList.add('opacity-60', 'pointer-events-none');
+    submitBtn.innerHTML = '<span>Saving...</span>';
   }
 
   const query = (CRM_STATE.queries || []).find(q => q && (q.id === queryId || q.customerId === queryId));
@@ -12632,12 +12644,28 @@ function submitQuickConvertOrder() {
   if (!Array.isArray(CRM_STATE.orders)) CRM_STATE.orders = [];
   CRM_STATE.orders.unshift(newOrder);
 
+  // Close modal BEFORE heavy DOM re-renders so double-clicks cannot queue behind UI lag
+  QUERY_EDIT_MODES.delete(queryId);
+  closeQuickConvertOrderModal();
+
   if (typeof fetch === 'function') {
     fetch('api.php?action=save_order', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(newOrder)
-    }).catch(() => {});
+    })
+      .then(r => r.json().catch(() => null))
+      .then(res => {
+        if (res && res.status === 'success' && res.order_id) {
+          if (res.deduplicated) {
+            CRM_STATE.orders = CRM_STATE.orders.filter(o => o !== newOrder);
+          } else {
+            newOrder.id = res.order_id;
+          }
+          if (typeof renderOrdersView === 'function') renderOrdersView();
+        }
+      })
+      .catch(() => {});
   }
 
   if (customer) {
@@ -12646,8 +12674,6 @@ function submitQuickConvertOrder() {
   }
 
   updateCustomerQueryStatus(queryId, 'CONVERTED', notes, paymentData, callbackSchedule);
-  QUERY_EDIT_MODES.delete(queryId);
-  closeQuickConvertOrderModal();
   if (typeof renderCustomer360Panel === 'function') renderCustomer360Panel();
   if (typeof renderOrdersView === 'function') renderOrdersView();
   if (typeof updateBadgeCounters === 'function') updateBadgeCounters();
