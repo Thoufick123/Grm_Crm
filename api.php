@@ -4038,12 +4038,12 @@ if ($action === 'save_customer' && $_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if ($pdo) {
         try {
-            // Assume `updated_at` exists after initial migration; check/alter only during ?migrate=1 or before flag
-            $hasCUpdatedAt = true;
-            if (shouldRunRuntimeDDL()) {
+            // Check whether `customers.updated_at` actually exists (cached per request/worker so saves never 500 on older schemas)
+            static $hasCUpdatedAt = null;
+            if ($hasCUpdatedAt === null) {
                 try {
                     $hasCUpdatedAt = (bool)$pdo->query("SHOW COLUMNS FROM `customers` LIKE 'updated_at'")->fetch();
-                    if (!$hasCUpdatedAt) {
+                    if (!$hasCUpdatedAt && shouldRunRuntimeDDL()) {
                         $pdo->exec("ALTER TABLE `customers` ADD COLUMN `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP");
                         $hasCUpdatedAt = true;
                     }
