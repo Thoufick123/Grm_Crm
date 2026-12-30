@@ -49942,6 +49942,7 @@ window.deleteBulkBatch = deleteBulkBatch;
           custSet: new Set(),
           unreadSet: new Set(),
           assigned: 0,
+          unassigned: 0,
           unread: 0,
           newCnt: 0,
           openCnt: 0,
@@ -49963,9 +49964,11 @@ window.deleteBulkBatch = deleteBulkBatch;
       });
       if (cid && !row.custSet.has(cid)) {
         row.custSet.add(cid);
-        row.assigned++;
+        if (staffId === 'UNASSIGNED') row.unassigned++;
+        else row.assigned++;
       } else if (!cid) {
-        row.assigned++;
+        if (staffId === 'UNASSIGNED') row.unassigned++;
+        else row.assigned++;
       }
       if (unread > 0) {
         if (cid && !row.unreadSet.has(cid)) {
@@ -50026,6 +50029,7 @@ window.deleteBulkBatch = deleteBulkBatch;
           custSet: new Set(),
           unreadSet: new Set(),
           assigned: 0,
+          unassigned: 0,
           unread: 0,
           newCnt: 0,
           openCnt: 0,
@@ -50070,7 +50074,7 @@ window.deleteBulkBatch = deleteBulkBatch;
     `).join('');
 
     if (rows.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="14" class="py-8 text-center text-slate-400 font-medium">No staff assignment records found for the selected filters.</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="16" class="py-8 text-center text-slate-400 font-medium">No staff assignment records found for the selected filters.</td></tr>`;
       return;
     }
 
@@ -50079,6 +50083,7 @@ window.deleteBulkBatch = deleteBulkBatch;
         <td class="py-2.5 px-3 font-mono font-semibold text-slate-700">${r.date}</td>
         <td class="py-2.5 px-3 font-bold text-slate-900">${r.staffName}</td>
         <td class="py-2.5 px-3 text-center font-bold">${r.assigned}</td>
+        <td class="py-2.5 px-3 text-center font-bold ${(r.unassigned || 0) > 0 ? 'text-amber-600' : 'text-slate-400'}">${r.unassigned || 0}</td>
         <td class="py-2.5 px-3 text-center font-bold ${r.unread > 0 ? 'text-rose-600' : 'text-slate-400'}">${r.unread}</td>
         <td class="py-2.5 px-3 text-center">${r.newCnt}</td>
         <td class="py-2.5 px-3 text-center">${r.openCnt}</td>
@@ -50184,6 +50189,7 @@ window.deleteBulkBatch = deleteBulkBatch;
       'Date',
       'Staff Name',
       'Assigned Customers',
+      'Unassigned Customers',
       'New Customers',
       'Unread Customers',
       'Pending',
@@ -50202,6 +50208,7 @@ window.deleteBulkBatch = deleteBulkBatch;
         _srFmtDate(r.date) || 'Unknown',
         r.staffName || 'Unassigned',
         Number(r.assigned) || 0,
+        Number(r.unassigned) || 0,
         Number(r.newCnt) || 0,
         Number(r.unread) || 0,
         Number(r.pendingCnt) || 0,
@@ -50311,6 +50318,7 @@ window.deleteBulkBatch = deleteBulkBatch;
         <td class="mono">${_srEscHtml(_srFmtDate(r.date) || 'Unknown')}</td>
         <td class="bold">${_srEscHtml(r.staffName || 'Unassigned')}</td>
         <td class="num bold">${Number(r.assigned) || 0}</td>
+        <td class="num ${Number(r.unassigned) > 0 ? 'warn' : ''}">${Number(r.unassigned) || 0}</td>
         <td class="num">${Number(r.newCnt) || 0}</td>
         <td class="num ${Number(r.unread) > 0 ? 'warn' : ''}">${Number(r.unread) || 0}</td>
         <td class="num">${Number(r.pendingCnt) || 0}</td>
@@ -50445,6 +50453,7 @@ window.deleteBulkBatch = deleteBulkBatch;
         <th>Date</th>
         <th>Staff Name</th>
         <th class="num">Assigned</th>
+        <th class="num">Unassigned</th>
         <th class="num">New</th>
         <th class="num">Unread</th>
         <th class="num">Pending</th>
