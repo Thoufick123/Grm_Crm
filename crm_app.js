@@ -15920,8 +15920,8 @@ async function dispatchWhatsAppOutbound(phone, text, msgRef, jid = null, account
     }
   }
 
-  // 1. Try Instant WebSocket (Socket.IO) Dispatch
-  if (typeof SOCKET_IO !== 'undefined' && SOCKET_IO && SOCKET_IO.connected) {
+  // 1. Try Instant WebSocket (Socket.IO) Dispatch (skip for multi-photo albums — large WebSocket frames stall 2 min on proxy before falling back to HTTP)
+  if (!isMultiPhoto && typeof SOCKET_IO !== 'undefined' && SOCKET_IO && SOCKET_IO.connected) {
     const socketDelivered = await new Promise((resolve) => {
       let resolved = false;
       const hasMediaPayload = isMultiPhoto || !!(targetBase64 || absoluteMediaUrl);
@@ -16019,13 +16019,11 @@ async function dispatchWhatsAppOutbound(phone, text, msgRef, jid = null, account
         text,
         jid: cleanJid,
         accountId: targetAccId,
-        mediaUrl: isMultiPhoto ? absoluteMediaUrl : (targetBase64 || absoluteMediaUrl),
-        media_url: isMultiPhoto ? absoluteMediaUrl : (targetBase64 || absoluteMediaUrl),
-        mediaUrls: absoluteMediaUrls,
-        media_urls: absoluteMediaUrls,
-        mediaData: targetBase64,
-        media_data: targetBase64,
-        mediaDataList: bridgeSendMediaUrls,
+        mediaUrl: isMultiPhoto ? null : (targetBase64 || absoluteMediaUrl),
+        media_url: isMultiPhoto ? null : (targetBase64 || absoluteMediaUrl),
+        mediaUrls: isMultiPhoto ? absoluteMediaUrls : undefined,
+        mediaData: isMultiPhoto ? null : targetBase64,
+        mediaDataList: isMultiPhoto ? undefined : bridgeSendMediaUrls,
         customerId: effectiveCustId,
         message_uid: msgUid
       })
