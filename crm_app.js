@@ -50130,16 +50130,83 @@ window.deleteBulkBatch = deleteBulkBatch;
     if (modal) modal.classList.add('hidden');
   };
 
+  const _srFmtDate = (val) => {
+    const s = String(val ?? '').trim();
+    if (!s || s === 'Unknown') return '';
+    const ymd = (typeof toYMD === 'function') ? toYMD(s) : '';
+    return ymd || s;
+  };
+  const _srFmtINR = (num) => {
+    const n = Number(num);
+    const safe = isNaN(n) ? 0 : n;
+    return `₹${safe.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+  };
+  const _srEscHtml = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const _srCsvEsc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+
+  const _srGetFilterMeta = () => {
+    const presetEl = document.getElementById('sr-date-preset');
+    const fromEl = document.getElementById('sr-from-date');
+    const toEl = document.getElementById('sr-to-date');
+    const staffEl = document.getElementById('sr-staff-filter');
+
+    let dateRangeLabel = 'All Dates';
+    if (presetEl && presetEl.value) {
+      if (presetEl.value === 'custom') {
+        const f = fromEl?.value || '';
+        const t = toEl?.value || '';
+        dateRangeLabel = (f || t) ? `${f || 'Start'} to ${t || 'Present'}` : 'Custom Range';
+      } else if (presetEl.value === 'all') {
+        dateRangeLabel = 'All Dates';
+      } else {
+        dateRangeLabel = presetEl.options[presetEl.selectedIndex]?.text?.trim() || presetEl.value;
+      }
+    }
+    const staffLabel = (staffEl && staffEl.value && staffEl.value !== 'ALL')
+      ? (staffEl.options[staffEl.selectedIndex]?.text?.trim() || staffEl.value)
+      : 'All Staff';
+    return { dateRangeLabel, staffLabel };
+  };
+
+  // 1. Summary CSV (Exactly 13 columns — no Open, no Actions)
   window.exportStaffReportCSV = function () {
-    if (!LAST_REPORT_ROWS.length) {
-      alert('No report rows to export for the selected filters.');
+    if (!Array.isArray(LAST_REPORT_ROWS) || LAST_REPORT_ROWS.length === 0) {
+      alert('No report rows available to export for the selected filters.');
       return;
     }
-    const headers = ['Date', 'Staff Name', 'Assigned', 'Unread', 'New', 'Open', 'Pending', 'In Progress', 'Follow-up', 'Resolved', 'Closed', 'DND', 'Converted Orders', 'Revenue'];
-    const esc = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
-    const lines = [headers.map(esc).join(',')];
+    const headers = [
+      'Date',
+      'Staff Name',
+      'Assigned Customers',
+      'New Customers',
+      'Unread Customers',
+      'Pending',
+      'In Progress',
+      'Follow-up',
+      'Resolved',
+      'Closed',
+      'DND',
+      'Converted Orders',
+      'Revenue'
+    ];
+    const lines = [headers.map(_srCsvEsc).join(',')];
     LAST_REPORT_ROWS.forEach(r => {
-      lines.push([r.date, r.staffName, r.assigned, r.unread, r.newCnt, r.openCnt, r.pendingCnt, r.inProgCnt, r.followUpCnt, r.resolvedCnt, r.closedCnt, r.dndCnt, r.ordersCnt, r.revenue].map(esc).join(','));
+      if (!r) return;
+      lines.push([
+        _srFmtDate(r.date) || 'Unknown',
+        r.staffName || 'Unassigned',
+        Number(r.assigned) || 0,
+        Number(r.newCnt) || 0,
+        Number(r.unread) || 0,
+        Number(r.pendingCnt) || 0,
+        Number(r.inProgCnt) || 0,
+        Number(r.followUpCnt) || 0,
+        Number(r.resolvedCnt) || 0,
+        Number(r.closedCnt) || 0,
+        Number(r.dndCnt) || 0,
+        Number(r.ordersCnt) || 0,
+        _srFmtINR(r.revenue)
+      ].map(_srCsvEsc).join(','));
     });
     const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
@@ -50150,34 +50217,60 @@ window.deleteBulkBatch = deleteBulkBatch;
     URL.revokeObjectURL(url);
   };
 
+  // 2. Customer Details CSV (Exactly 10 columns — actual status, distinct PAYMENT_PENDING vs PENDING)
   window.exportStaffCustomerDetailsCSV = function () {
-    if (!LAST_REPORT_ROWS.length) {
-      alert('No customer records to export for the selected filters.');
+    if (!Array.isArray(LAST_REPORT_ROWS) || LAST_REPORT_ROWS.length === 0) {
+      alert('No customer records available to export for the selected filters.');
       return;
     }
     const headers = [
-      'Date', 'Staff Name', 'Customer Name', 'Phone', 'Status',
-      'Unread Count', 'Pending', 'In Progress', 'Follow-up', 'Payment Pending',
-      'Resolved', 'DND', 'Orders', 'Order Amount'
+      'Date',
+      'Staff Name',
+      'Customer Name',
+      'Phone Number',
+      'Current Status',
+      'Unread Count',
+      'Payment Status',
+      'DND Status',
+      'Total Orders',
+      'Total Order Amount'
     ];
-    const esc = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
-    const lines = [headers.map(esc).join(',')];
+    const lines = [headers.map(_srCsvEsc).join(',')];
+    let exportedCount = 0;
     LAST_REPORT_ROWS.forEach(r => {
-      (r.customers || []).forEach(c => {
-        const st = String(c.status || '').toUpperCase();
+      if (!r || !Array.isArray(r.customers)) return;
+      r.customers.forEach(c => {
+        if (!c) return;
+        const stRaw = String(c.status || 'NEW').trim();
+        const stUpper = stRaw.toUpperCase().replace(/[\s-]+/g, '_');
+        let paymentStatus = 'N/A';
+        if (stUpper === 'PAYMENT_PENDING') {
+          paymentStatus = 'PAYMENT_PENDING';
+        } else if (stUpper === 'PENDING') {
+          paymentStatus = 'PENDING';
+        } else if ((Number(c.orderCount) || 0) > 0 || stUpper === 'CONVERTED') {
+          paymentStatus = 'PAID / CONVERTED';
+        }
+        const dndStatus = stUpper === 'DND' ? 'DND' : 'Active';
         lines.push([
-          c.date, c.staffName, c.name, c.phone, c.status,
-          c.unread,
-          st === 'PENDING' ? 1 : 0,
-          st === 'IN_PROGRESS' ? 1 : 0,
-          (st === 'FOLLOW_UP' || st === 'FOLLOWUP') ? 1 : 0,
-          st === 'PAYMENT_PENDING' ? 1 : 0,
-          (st === 'RESOLVED' || st === 'CONVERTED') ? 1 : 0,
-          st === 'DND' ? 1 : 0,
-          c.orderCount, c.orderAmount
-        ].map(esc).join(','));
+          _srFmtDate(c.date || r.date) || 'Unknown',
+          c.staffName || r.staffName || 'Unassigned',
+          c.name || 'Customer',
+          c.phone || '',
+          stRaw || 'NEW',
+          Number(c.unread) || 0,
+          paymentStatus,
+          dndStatus,
+          Number(c.orderCount) || 0,
+          _srFmtINR(c.orderAmount)
+        ].map(_srCsvEsc).join(','));
+        exportedCount++;
       });
     });
+    if (exportedCount === 0) {
+      alert('No customer records available to export for the selected filters.');
+      return;
+    }
     const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -50187,28 +50280,187 @@ window.deleteBulkBatch = deleteBulkBatch;
     URL.revokeObjectURL(url);
   };
 
+  // 3. Landscape A4 Professional PDF Report
   window.printStaffPerformanceReport = function () {
-    const section = document.getElementById('staff-performance-report-section');
-    if (!section) return;
-    const clone = section.cloneNode(true);
-    // Remove controls, buttons, icons, modals, and Actions column from print output
-    clone.querySelectorAll('button, select, input, .material-symbols-outlined, #staff-report-customers-modal').forEach(el => el.remove());
-    clone.querySelectorAll('table tr').forEach(tr => {
-      if (tr.lastElementChild) tr.lastElementChild.remove();
-    });
-    const w = window.open('', '_blank', 'width=1150,height=780');
-    if (!w) return;
-    w.document.write(`<!DOCTYPE html><html><head><title>Staff Performance Report</title><style>
-      @page { size: landscape; margin: 12mm; }
-      body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; padding: 16px; color: #0f172a; }
-      h3 { font-size: 18px; margin: 0 0 12px 0; color: #0f172a; }
-      #sr-kpi-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 12px 0 16px 0; }
-      #sr-kpi-grid > div { border: 1px solid #cbd5e1; border-radius: 8px; padding: 8px 10px; background: #f8fafc; }
-      table { width: 100%; border-collapse: collapse; font-size: 11px; margin-top: 8px; }
-      th, td { border: 1px solid #cbd5e1; padding: 6px 8px; text-align: left; }
-      th { background: #f1f5f9; font-weight: 700; text-transform: uppercase; font-size: 10px; }
-      tbody tr:nth-child(even) { background: #f8fafc; }
-    </style></head><body>${clone.innerHTML}</body></html>`);
+    if (!Array.isArray(LAST_REPORT_ROWS) || LAST_REPORT_ROWS.length === 0) {
+      alert('No report rows available to print for the selected filters.');
+      return;
+    }
+    const { dateRangeLabel, staffLabel } = _srGetFilterMeta();
+    const now = new Date();
+    const generatedAt = `${toYMD(now)} ${now.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true }).toUpperCase()}`;
+
+    // Build KPI cards directly from the already-computed #sr-kpi-grid values (exact dashboard parity)
+    const kpiNodes = Array.from(document.querySelectorAll('#sr-kpi-grid > div'));
+    const kpiHtml = kpiNodes.map(node => {
+      const lbl = node.firstElementChild?.textContent?.trim() || '';
+      const val = node.lastElementChild?.textContent?.trim() || '0';
+      if (!lbl) return '';
+      return `<div class="kpi-card"><div class="kpi-label">${_srEscHtml(lbl)}</div><div class="kpi-value">${_srEscHtml(val)}</div></div>`;
+    }).join('');
+
+    // Simplified 13-column table matching Summary CSV exactly
+    const tableRowsHtml = LAST_REPORT_ROWS.map(r => `
+      <tr>
+        <td class="mono">${_srEscHtml(_srFmtDate(r.date) || 'Unknown')}</td>
+        <td class="bold">${_srEscHtml(r.staffName || 'Unassigned')}</td>
+        <td class="num bold">${Number(r.assigned) || 0}</td>
+        <td class="num">${Number(r.newCnt) || 0}</td>
+        <td class="num ${Number(r.unread) > 0 ? 'warn' : ''}">${Number(r.unread) || 0}</td>
+        <td class="num">${Number(r.pendingCnt) || 0}</td>
+        <td class="num">${Number(r.inProgCnt) || 0}</td>
+        <td class="num">${Number(r.followUpCnt) || 0}</td>
+        <td class="num ok">${Number(r.resolvedCnt) || 0}</td>
+        <td class="num">${Number(r.closedCnt) || 0}</td>
+        <td class="num ${Number(r.dndCnt) > 0 ? 'warn' : ''}">${Number(r.dndCnt) || 0}</td>
+        <td class="num bold purple">${Number(r.ordersCnt) || 0}</td>
+        <td class="num bold ok">${_srEscHtml(_srFmtINR(r.revenue))}</td>
+      </tr>
+    `).join('');
+
+    const w = window.open('', '_blank', 'width=1200,height=800');
+    if (!w) {
+      alert('Please allow pop-ups in your browser to print or save the PDF report.');
+      return;
+    }
+    w.document.write(`<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>GRM CRM — Staff Performance Report (${_srEscHtml(toYMD(now))})</title>
+  <style>
+    @page {
+      size: A4 landscape;
+      margin: 12mm 12mm 16mm 12mm;
+      @bottom-left {
+        content: "Confidential Management Report — GRM CRM";
+        font-family: 'Segoe UI', Arial, sans-serif;
+        font-size: 9px;
+        color: #64748b;
+      }
+      @bottom-right {
+        content: "Page " counter(page) " of " counter(pages);
+        font-family: 'Segoe UI', Arial, sans-serif;
+        font-size: 9px;
+        color: #64748b;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif;
+      color: #0f172a;
+      margin: 0;
+      padding: 0;
+      background: #ffffff;
+    }
+    .report-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      border-bottom: 2px solid #0f766e;
+      padding-bottom: 10px;
+      margin-bottom: 14px;
+    }
+    .brand { font-size: 20px; font-weight: 800; color: #064e3b; letter-spacing: 0.3px; }
+    .title { font-size: 14px; font-weight: 600; color: #334155; margin-top: 2px; }
+    .meta { text-align: right; font-size: 11px; color: #475569; line-height: 1.55; }
+    .meta strong { color: #0f172a; }
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+    .kpi-card {
+      border: 1px solid #cbd5e1;
+      border-radius: 6px;
+      padding: 8px 10px;
+      background: #f8fafc;
+    }
+    .kpi-label { font-size: 9.5px; font-weight: 700; text-transform: uppercase; color: #64748b; letter-spacing: 0.4px; }
+    .kpi-value { font-size: 16px; font-weight: 800; color: #0f172a; margin-top: 3px; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 10.5px;
+    }
+    thead th {
+      background: #0f172a;
+      color: #ffffff;
+      font-weight: 700;
+      text-transform: uppercase;
+      font-size: 9px;
+      letter-spacing: 0.3px;
+      padding: 7px 6px;
+      border: 1px solid #0f172a;
+      text-align: left;
+      white-space: nowrap;
+    }
+    thead th.num { text-align: right; }
+    tbody td {
+      padding: 6px 6px;
+      border: 1px solid #e2e8f0;
+      vertical-align: middle;
+    }
+    tbody tr:nth-child(even) { background: #f8fafc; }
+    .mono { font-family: 'Consolas', 'Courier New', monospace; white-space: nowrap; }
+    .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .bold { font-weight: 700; }
+    .ok { color: #047857; }
+    .warn { color: #b91c1c; font-weight: 700; }
+    .purple { color: #6d28d9; }
+    .footer-note {
+      margin-top: 12px;
+      padding-top: 6px;
+      border-top: 1px solid #e2e8f0;
+      display: flex;
+      justify-content: space-between;
+      font-size: 9.5px;
+      color: #64748b;
+    }
+  </style>
+</head>
+<body>
+  <div class="report-header">
+    <div>
+      <div class="brand">GRM CRM</div>
+      <div class="title">Staff Performance Report</div>
+    </div>
+    <div class="meta">
+      <div><strong>Date Range:</strong> ${_srEscHtml(dateRangeLabel)}</div>
+      <div><strong>Staff Filter:</strong> ${_srEscHtml(staffLabel)}</div>
+      <div><strong>Generated:</strong> ${_srEscHtml(generatedAt)}</div>
+    </div>
+  </div>
+  ${kpiHtml ? `<div class="kpi-grid">${kpiHtml}</div>` : ''}
+  <table>
+    <thead>
+      <tr>
+        <th>Date</th>
+        <th>Staff Name</th>
+        <th class="num">Assigned</th>
+        <th class="num">New</th>
+        <th class="num">Unread</th>
+        <th class="num">Pending</th>
+        <th class="num">In Progress</th>
+        <th class="num">Follow-up</th>
+        <th class="num">Resolved</th>
+        <th class="num">Closed</th>
+        <th class="num">DND</th>
+        <th class="num">Converted Orders</th>
+        <th class="num">Revenue</th>
+      </tr>
+    </thead>
+    <tbody>
+      ${tableRowsHtml}
+    </tbody>
+  </table>
+  <div class="footer-note">
+    <span>Confidential Management Report — Internal Use Only (GRM CRM)</span>
+    <span>Total Rows Exported: ${LAST_REPORT_ROWS.length}</span>
+  </div>
+</body>
+</html>`);
     w.document.close();
     w.focus();
     setTimeout(() => { w.print(); }, 250);
