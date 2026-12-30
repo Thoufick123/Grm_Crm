@@ -8746,6 +8746,7 @@ function renderInboxConversationList() {
   const isPaymentPendingCard = c => {
     const s = String(c.status || '').trim().toUpperCase().replace(/[\s-]+/g, '_');
     return s === 'PAYMENT_PENDING' ||
+      s === 'PENDING' ||
       _isFlagTrue(c.isPaymentPending) ||
       _isFlagTrue(c.is_payment_pending) ||
       (c.customer && (_isFlagTrue(c.customer.isPaymentPending) || _isFlagTrue(c.customer.is_payment_pending))) ||

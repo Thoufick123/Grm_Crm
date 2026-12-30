@@ -7166,7 +7166,7 @@ if ($action === 'receive_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
                     $existingStaff = $existingQ['assigned_to'];
                 }
                 $curQStatus = strtoupper(trim((string)($existingQ['status'] ?? '')));
-                $preservedStatuses = ['CONVERTED', 'FOLLOW_UP', 'PAYMENT_PENDING', 'RESOLVED', 'DND', 'CLOSED'];
+                $preservedStatuses = ['CONVERTED', 'FOLLOW_UP', 'PENDING', 'PAYMENT_PENDING', 'RESOLVED', 'DND', 'CLOSED'];
                 if (in_array($curQStatus, $preservedStatuses, true)) {
                     $newStatus = $curQStatus;
                 } else {
