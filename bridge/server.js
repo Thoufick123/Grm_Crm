@@ -121,8 +121,8 @@ function isAllowedBridgeOrigin(origin, callback) {
 }
 
 app.use(cors({ origin: isAllowedBridgeOrigin, credentials: true }));
-app.use(express.json({ limit: '15mb' }));
-app.use(express.urlencoded({ extended: true, limit: '15mb' }));
+app.use(express.json({ limit: '50mb' }));
+app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 // Security Hardening: Block direct static serving of application root (.env, .php, .sql, .json)
 app.use((req, res, next) => {
     const p = req.path.toLowerCase();
@@ -3526,10 +3526,15 @@ async function sendWhatsAppMessage(target, text, accountId = null, mediaUrl = nu
     } else if (mediaList.length > 1) {
         console.log(`[Outbound Album Send via ${activeAcc.connectedNumber || activeAcc.id}] Dispatching ${mediaList.length} photos to ${jid}`);
         const bufferedImages = [];
-        for (const mItem of mediaList) {
-            const buf = await getImageBuffer(mItem);
-            if (buf && buf.length > 0) {
-                bufferedImages.push({ buf, mime: detectImageMime(buf) });
+        const batchSize = 5;
+        for (let b = 0; b < mediaList.length; b += batchSize) {
+            const chunk = mediaList.slice(b, b + batchSize);
+            const loadedChunk = await Promise.all(chunk.map(async (mItem) => {
+                const buf = await getImageBuffer(mItem);
+                return (buf && buf.length > 0) ? { buf, mime: detectImageMime(buf) } : null;
+            }));
+            for (const entry of loadedChunk) {
+                if (entry) bufferedImages.push(entry);
             }
         }
 

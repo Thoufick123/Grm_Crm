@@ -6289,6 +6289,11 @@ if ($action === 'send_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     }
     $mediaType = $postData['type'] ?? ((!empty($mediaUrl) || $isMultiPhoto) ? 'image' : null);
 
+    if (count($resolvedList) > 20) {
+        http_response_code(400);
+        echo json_encode(["status" => "error", "message" => "Maximum 20 images can be sent at once."]);
+        exit;
+    }
     if (empty($phone) && empty($postData['jid'])) {
         http_response_code(400);
         echo json_encode(["status" => "error", "message" => "Phone or JID is required"]);
@@ -6353,7 +6358,8 @@ if ($action === 'send_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         $sendAccSlot = 'account_1';
     }
 
-    // Call Node.js Baileys Bridge
+    // Call Node.js Baileys Bridge (dynamic timeout for multi-photo albums so 20+ photos don't stall on clock icon)
+    $sendTimeoutSec = $isMultiPhoto ? max(45, min(180, count($resolvedList) * 5)) : 25;
     $bRes = curlBridgePost('/api/send', [
         'phone' => $cleanBridgePhone, 
         'text' => $text,
@@ -6367,7 +6373,7 @@ if ($action === 'send_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         'mediaData' => $rawBase64Media,
         'media_data' => $rawBase64Media,
         'mediaDataList' => $mediaDataList
-    ], 25);
+    ], $sendTimeoutSec);
     $response = $bRes['response'];
     $httpCode = $bRes['http_code'];
     $decRes = json_decode($response, true);

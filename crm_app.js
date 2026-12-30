@@ -16066,6 +16066,8 @@ function formatOutboundBrandMessage(text) {
 }
 
 // 1:1 Live Chat Multi-Photo Attachment Controller
+const MAX_CHAT_BULK_IMAGES = 20;
+let _CHAT_BULK_LIMIT_ALERTED = false;
 let CHAT_ATTACHED_IMAGE_DATA = null;
 let CHAT_ATTACHED_IMAGES = [];
 
@@ -16113,6 +16115,14 @@ window.removeChatAttachedImage = function (itemId) {
 };
 
 function compressAndAttachChatImage(file) {
+  if (CHAT_ATTACHED_IMAGES.length >= MAX_CHAT_BULK_IMAGES) {
+    if (!_CHAT_BULK_LIMIT_ALERTED) {
+      _CHAT_BULK_LIMIT_ALERTED = true;
+      alert(`Maximum ${MAX_CHAT_BULK_IMAGES} images can be sent at once.`);
+      setTimeout(() => { _CHAT_BULK_LIMIT_ALERTED = false; }, 1000);
+    }
+    return Promise.resolve(null);
+  }
   return new Promise((resolve) => {
     const reader = new FileReader();
     reader.onload = function (e) {
@@ -16176,6 +16186,15 @@ function compressAndAttachChatImage(file) {
           }
         });
 
+        if (CHAT_ATTACHED_IMAGES.length >= MAX_CHAT_BULK_IMAGES) {
+          if (!_CHAT_BULK_LIMIT_ALERTED) {
+            _CHAT_BULK_LIMIT_ALERTED = true;
+            alert(`Maximum ${MAX_CHAT_BULK_IMAGES} images can be sent at once.`);
+            setTimeout(() => { _CHAT_BULK_LIMIT_ALERTED = false; }, 1000);
+          }
+          resolve(null);
+          return;
+        }
         CHAT_ATTACHED_IMAGES.push(entry);
         renderChatAttachedImagesPreview();
         resolve(entry);
@@ -16775,6 +16794,11 @@ async function handleSendMessage(event) {
   const pendingPhotos = CHAT_ATTACHED_IMAGES.length > 0
     ? [...CHAT_ATTACHED_IMAGES]
     : (CHAT_ATTACHED_IMAGE_DATA ? [CHAT_ATTACHED_IMAGE_DATA] : []);
+
+  if (pendingPhotos.length > MAX_CHAT_BULK_IMAGES) {
+    alert(`Maximum ${MAX_CHAT_BULK_IMAGES} images can be sent at once. Please remove ${pendingPhotos.length - MAX_CHAT_BULK_IMAGES} photo(s).`);
+    return;
+  }
 
   if (pendingPhotos.length > 0) {
     const uploadPromises = pendingPhotos.map(p => p && p.uploadPromise ? Promise.race([p.uploadPromise, new Promise(r => setTimeout(r, 2500))]) : Promise.resolve());
