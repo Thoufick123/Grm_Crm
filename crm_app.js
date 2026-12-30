@@ -634,7 +634,10 @@ function enforceGranularActionPermissions() {
   const navDash = document.getElementById('nav-dashboard');
   if (navDash) navDash.style.display = canDashView ? '' : 'none';
   const navOrdersDash = document.getElementById('nav-orders-dashboard');
-  if (navOrdersDash) navOrdersDash.style.display = canDashView ? '' : 'none';
+  if (navOrdersDash) {
+    navOrdersDash.style.display = canDashView ? '' : 'none';
+    navOrdersDash.classList.toggle('hidden', !canDashView);
+  }
   if (!canDashView && typeof ACTIVE_VIEW !== 'undefined' && ACTIVE_VIEW === 'dashboard') {
     if (typeof switchView === 'function') switchView('inbox');
   }
@@ -679,7 +682,10 @@ function enforceGranularActionPermissions() {
   const canSlipView = isSuperAdmin || canUserPerformAction('packing-slip-config', 'view');
   const canSlipEdit = isSuperAdmin || canUserPerformAction('packing-slip-config', 'edit');
   const navSlip = document.getElementById('nav-packing-slip-config');
-  if (navSlip) navSlip.style.display = canSlipView ? '' : 'none';
+  if (navSlip) {
+    navSlip.style.display = canSlipView ? '' : 'none';
+    navSlip.classList.toggle('hidden', !canSlipView);
+  }
   if (!canSlipView && typeof ACTIVE_VIEW !== 'undefined' && ACTIVE_VIEW === 'packing-slip-config') {
     if (typeof switchView === 'function') switchView('dashboard');
   }
@@ -699,9 +705,16 @@ function enforceGranularActionPermissions() {
   const canOrderDelete = isSuperAdmin || canUserPerformAction('orders', 'delete');
 
   const navOrdersGroup = document.getElementById('nav-orders-group');
-  if (navOrdersGroup) navOrdersGroup.style.display = (canOrderView || canDashView) ? '' : 'none';
+  const showOrdersGroup = (canOrderView || canDashView || canSlipView);
+  if (navOrdersGroup) {
+    navOrdersGroup.style.display = showOrdersGroup ? '' : 'none';
+    navOrdersGroup.classList.toggle('hidden', !showOrdersGroup);
+  }
   const navOrders = document.getElementById('nav-orders');
-  if (navOrders) navOrders.style.display = canOrderView ? '' : 'none';
+  if (navOrders) {
+    navOrders.style.display = canOrderView ? '' : 'none';
+    navOrders.classList.toggle('hidden', !canOrderView);
+  }
   const navOrdersSub = document.getElementById('nav-orders-submodules');
   if (navOrdersSub && !canOrderView) navOrdersSub.style.display = 'none';
 
@@ -7911,19 +7924,47 @@ function applyRoleBasedAccessControl(user) {
   }
 
   // 3. Role-Based Navigation & Granular Module Visibility Filtering
+  const _hasModAccess = (k) => (
+    canUserPerformAction(k, 'view') ||
+    canUserPerformAction(k, 'create') ||
+    canUserPerformAction(k, 'edit') ||
+    canUserPerformAction(k, 'delete')
+  );
   CRM_MODULE_DEFINITIONS.forEach(mod => {
-    const hasAnyAccess = canUserPerformAction(mod.key, 'view') || canUserPerformAction(mod.key, 'create') || canUserPerformAction(mod.key, 'edit') || canUserPerformAction(mod.key, 'delete');
-    const navGroupEl = document.getElementById('nav-' + mod.key + '-group');
+    const hasAnyAccess = _hasModAccess(mod.key);
+    // Keep #nav-orders-group decoupled so WhatsApp Dashboard, WhatsApp Orders, and Packing Slip toggle independently
+    const navGroupEl = (mod.key === 'orders') ? null : document.getElementById('nav-' + mod.key + '-group');
     const navEl = document.getElementById('nav-' + mod.key);
 
     if (navGroupEl) {
       if (hasAnyAccess) navGroupEl.classList.remove('hidden');
       else navGroupEl.classList.add('hidden');
     } else if (navEl) {
-      if (hasAnyAccess) navEl.classList.remove('hidden');
-      else navEl.classList.add('hidden');
+      if (hasAnyAccess) {
+        navEl.classList.remove('hidden');
+        navEl.style.display = '';
+      } else {
+        navEl.classList.add('hidden');
+        navEl.style.display = 'none';
+      }
     }
   });
+  // Independently toggle WhatsApp Dashboard, WhatsApp Orders, Packing Slip & their shared wrapper
+  const _dashOk = _hasModAccess('dashboard');
+  const _ordOk = _hasModAccess('orders');
+  const _slipOk = _hasModAccess('packing-slip-config');
+  const _navOrdDash = document.getElementById('nav-orders-dashboard');
+  const _navOrd = document.getElementById('nav-orders');
+  const _navSlip = document.getElementById('nav-packing-slip-config');
+  const _navOrdGrp = document.getElementById('nav-orders-group');
+  if (_navOrdDash) { _navOrdDash.classList.toggle('hidden', !_dashOk); _navOrdDash.style.display = _dashOk ? '' : 'none'; }
+  if (_navOrd) { _navOrd.classList.toggle('hidden', !_ordOk); _navOrd.style.display = _ordOk ? '' : 'none'; }
+  if (_navSlip) { _navSlip.classList.toggle('hidden', !_slipOk); _navSlip.style.display = _slipOk ? '' : 'none'; }
+  if (_navOrdGrp) {
+    const _anyOrdGrp = (_dashOk || _ordOk || _slipOk);
+    _navOrdGrp.classList.toggle('hidden', !_anyOrdGrp);
+    _navOrdGrp.style.display = _anyOrdGrp ? '' : 'none';
+  }
 
   // Dynamic Section Headers
   const adminSection = document.getElementById('nav-section-settings-admin');
@@ -38743,6 +38784,30 @@ window.handleToggleModuleAll = function (moduleKey, isChecked) {
     });
   }
   renderRolePermissionsMatrix(ACTIVE_MATRIX_ROLE);
+  // Immediately persist ALL-column toggle to MySQL so staff sessions receive it right away
+  try {
+    saveCRMState();
+    try { localStorage.removeItem('CRM_ROLE_PERMISSIONS'); } catch (e) { }
+    fetch('api.php?action=save_role_permissions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        role: ACTIVE_MATRIX_ROLE,
+        permissions: CRM_STATE.rolePermissions[ACTIVE_MATRIX_ROLE]
+      })
+    })
+      .then(r => r.json().catch(() => null).then(d => ({ ok: r.ok, data: d })))
+      .then(({ ok, data }) => {
+        if (!ok || !data || data.status !== 'success') {
+          console.error('[save_role_permissions] Failed:', data);
+          alert((data && data.message) ? `Failed to save role permissions: ${data.message}` : 'Failed to save role permissions to database.');
+        }
+      })
+      .catch(err => console.error('[save_role_permissions] Network error:', err));
+    if (typeof enforceGranularActionPermissions === 'function') {
+      enforceGranularActionPermissions();
+    }
+  } catch (e) { }
 };
 
 window.applyRolePreset = function (presetType) {
@@ -38793,6 +38858,27 @@ window.applyRolePreset = function (presetType) {
     CRM_STATE.rolePermissions[targetRole] = rolePerms;
     ACTIVE_MATRIX_ROLE = targetRole;
     renderRolePermissionsMatrix(targetRole);
+    // Immediately persist preset changes to MySQL
+    try {
+      saveCRMState();
+      try { localStorage.removeItem('CRM_ROLE_PERMISSIONS'); } catch (e) { }
+      fetch('api.php?action=save_role_permissions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          role: targetRole,
+          permissions: rolePerms
+        })
+      })
+        .then(r => r.json().catch(() => null).then(d => ({ ok: r.ok, data: d })))
+        .then(({ ok, data }) => {
+          if (!ok || !data || data.status !== 'success') {
+            console.error('[save_role_permissions] Preset save failed:', data);
+            alert((data && data.message) ? `Failed to save preset permissions: ${data.message}` : 'Failed to save preset permissions to database.');
+          }
+        })
+        .catch(err => console.error('[save_role_permissions] Network error:', err));
+    } catch (e) { }
   } else {
     CRM_MODULE_DEFINITIONS.forEach(mod => {
       const p = rolePerms[mod.key] || {};
