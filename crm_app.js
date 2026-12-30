@@ -632,7 +632,10 @@ function enforceGranularActionPermissions() {
   // 0. Operations Dashboard & WhatsApp Sales Dashboard Actions
   const canDashView = isSuperAdmin || canUserPerformAction('dashboard', 'view');
   const navDash = document.getElementById('nav-dashboard');
-  if (navDash) navDash.style.display = canDashView ? '' : 'none';
+  if (navDash) {
+    navDash.style.display = canDashView ? '' : 'none';
+    navDash.classList.toggle('hidden', !canDashView);
+  }
   const navOrdersDash = document.getElementById('nav-orders-dashboard');
   if (navOrdersDash) {
     navOrdersDash.style.display = canDashView ? '' : 'none';
@@ -649,7 +652,10 @@ function enforceGranularActionPermissions() {
   const canStaffDelete = isSuperAdmin || canUserPerformAction('staff', 'delete');
 
   const navStaffGroup = document.getElementById('nav-staff-group');
-  if (navStaffGroup) navStaffGroup.style.display = canStaffView ? '' : 'none';
+  if (navStaffGroup) {
+    navStaffGroup.style.display = canStaffView ? '' : 'none';
+    navStaffGroup.classList.toggle('hidden', !canStaffView);
+  }
   const navSubStaffList = document.getElementById('nav-sub-staff-list');
   if (navSubStaffList) navSubStaffList.style.display = canStaffView ? '' : 'none';
   const navSubStaffCreate = document.getElementById('nav-sub-staff-create');
@@ -774,7 +780,10 @@ function enforceGranularActionPermissions() {
   const canCatDelete = isSuperAdmin || canUserPerformAction('catalog', 'delete');
 
   const navCatalog = document.getElementById('nav-catalog');
-  if (navCatalog) navCatalog.style.display = canCatView ? '' : 'none';
+  if (navCatalog) {
+    navCatalog.style.display = canCatView ? '' : 'none';
+    navCatalog.classList.toggle('hidden', !canCatView);
+  }
 
   // Create controls (+ Add Product buttons, Add Category / Subcategory forms)
   document.querySelectorAll('#btn-add-product, #btn-open-add-product-modal, [onclick*="openAddProductModal"], [onclick*="openCategoryModal"]').forEach(el => {
@@ -804,7 +813,11 @@ function enforceGranularActionPermissions() {
   const canCustDelete = isSuperAdmin || canUserPerformAction('customers', 'delete');
 
   const navCustomers = document.getElementById('nav-customers');
-  if (navCustomers) navCustomers.style.display = (canCustView || canCustCreate || canCustEdit || canCustDelete) ? '' : 'none';
+  if (navCustomers) {
+    const showCustNav = (canCustView || canCustCreate || canCustEdit || canCustDelete);
+    navCustomers.style.display = showCustNav ? '' : 'none';
+    navCustomers.classList.toggle('hidden', !showCustNav);
+  }
 
   // Create controls: Add Customer & Add Requirement
   document.querySelectorAll('#btn-add-customer, [onclick*="openNewCustomerModal"], [onclick*="openAddCustomerModal"], #btn-add-requirement, [onclick*="openAddRequirementModal"], .btn-add-requirement').forEach(el => {
@@ -828,7 +841,10 @@ function enforceGranularActionPermissions() {
   const canFuDelete = isSuperAdmin || canUserPerformAction('followups', 'delete');
 
   const navFollowups = document.getElementById('nav-followups');
-  if (navFollowups) navFollowups.style.display = canFuView ? '' : 'none';
+  if (navFollowups) {
+    navFollowups.style.display = canFuView ? '' : 'none';
+    navFollowups.classList.toggle('hidden', !canFuView);
+  }
 
   // Create controls: + Schedule Follow-up buttons and reminder triggers
   document.querySelectorAll('#btn-schedule-followup, #btn-schedule-new-followup, [onclick*="openScheduleFollowup"], [onclick*="openFollowUpModal"], [onclick*="openFollowupModal"]').forEach(el => {
@@ -851,9 +867,38 @@ function enforceGranularActionPermissions() {
   const canDndEdit_s7 = isSuperAdmin || canUserPerformAction('dnd', 'edit');
   const canDndDelete = isSuperAdmin || canUserPerformAction('dnd', 'delete');
 
-  // View: sidebar nav item visibility
+  // View: sidebar nav item visibility (also ensure all remaining sidebar modules clear stale .hidden class after get_state loads MySQL rolePermissions)
   const navDndItem = document.getElementById('nav-dnd') || document.querySelector('[href="#dnd"], [data-view="dnd"]');
-  if (navDndItem) navDndItem.style.display = canDndView_s7 ? '' : 'none';
+  if (navDndItem) {
+    navDndItem.style.display = canDndView_s7 ? '' : 'none';
+    navDndItem.classList.toggle('hidden', !canDndView_s7);
+  }
+  const _syncNavVisibility = (elId, modKey) => {
+    const el = document.getElementById(elId);
+    if (!el) return;
+    const allowed = isSuperAdmin || canUserPerformAction(modKey, 'view') || canUserPerformAction(modKey, 'create') || canUserPerformAction(modKey, 'edit') || canUserPerformAction(modKey, 'delete');
+    el.style.display = allowed ? '' : 'none';
+    el.classList.toggle('hidden', !allowed);
+  };
+  _syncNavVisibility('nav-inbox', 'inbox');
+  _syncNavVisibility('nav-bulk-assign', 'bulk-assign');
+  _syncNavVisibility('nav-settings', 'settings');
+  _syncNavVisibility('nav-backup', 'backup');
+  _syncNavVisibility('nav-masking', 'masking');
+  _syncNavVisibility('nav-analytics', 'analytics');
+  _syncNavVisibility('nav-audit', 'audit');
+  const _salesSec = document.getElementById('nav-section-sales-operations');
+  if (_salesSec) {
+    const _anySales = isSuperAdmin || ['followups', 'catalog', 'orders', 'dashboard', 'packing-slip-config', 'customers', 'dnd'].some(k => canUserPerformAction(k, 'view') || canUserPerformAction(k, 'create') || canUserPerformAction(k, 'edit') || canUserPerformAction(k, 'delete'));
+    _salesSec.classList.toggle('hidden', !_anySales);
+    _salesSec.style.display = _anySales ? '' : 'none';
+  }
+  const _adminSec = document.getElementById('nav-section-settings-admin');
+  if (_adminSec) {
+    const _anyAdmin = isSuperAdmin || ['settings', 'backup', 'masking', 'staff', 'analytics', 'audit'].some(k => canUserPerformAction(k, 'view') || canUserPerformAction(k, 'create') || canUserPerformAction(k, 'edit') || canUserPerformAction(k, 'delete'));
+    _adminSec.classList.toggle('hidden', !_anyAdmin);
+    _adminSec.style.display = _anyAdmin ? '' : 'none';
+  }
 
   // If user has no view access and is currently on the DND page, redirect to dashboard
   if (!canDndView_s7 && typeof ACTIVE_VIEW !== 'undefined' && ACTIVE_VIEW === 'dnd') {
