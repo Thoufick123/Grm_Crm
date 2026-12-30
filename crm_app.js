@@ -36225,26 +36225,29 @@ function renderAuditTable() {
   }
 
   tbody.innerHTML = filteredLogs.map((log, idx) => {
-    // 1. Safe timestamp formatting (prefer full date+time from created_at over legacy time-only timestamp_str)
-    let rawTs = log.created_at || log.timestamp || log.timestamp_str || log.time;
-    if (log.timestamp_str && (String(log.timestamp_str).includes('-') || String(log.timestamp_str).includes(' ') && /[a-z]{3}/i.test(String(log.timestamp_str)))) {
-      rawTs = log.timestamp_str;
-    }
+    // 1. Consistent user-friendly 12-hour AM/PM timestamp (always e.g. "30 Dec 2026, 03:09 PM")
+    const _rawTs = log.created_at || log.timestamp || log.timestamp_str || log.time;
     let formattedTs = 'Just now';
-    if (rawTs) {
-      if (typeof rawTs === 'string' && (rawTs.includes('-') || rawTs.includes('T'))) {
-        try {
-          const d = new Date(rawTs);
-          if (!isNaN(d.getTime())) {
-            formattedTs = d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }) + ' ' + d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-          } else {
-            formattedTs = rawTs;
-          }
-        } catch (e) {
-          formattedTs = rawTs;
+    if (_rawTs) {
+      let _d = null;
+      if (typeof _rawTs === 'string') {
+        const _norm = _rawTs.trim().replace(' ', 'T');
+        const _p = new Date(_norm);
+        if (!isNaN(_p.getTime())) {
+          _d = _p;
+        } else {
+          const _p2 = new Date(_rawTs.trim());
+          if (!isNaN(_p2.getTime())) _d = _p2;
         }
       } else {
-        formattedTs = String(rawTs);
+        const _p = new Date(_rawTs);
+        if (!isNaN(_p.getTime())) _d = _p;
+      }
+      if (_d) {
+        formattedTs = _d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) + ', ' +
+          _d.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true }).toUpperCase();
+      } else {
+        formattedTs = String(_rawTs);
       }
     }
 
@@ -39845,7 +39848,8 @@ function logAudit(action, module, details) {
       ? (_u.name || _u.username)
       : (_staffMatch?.name || ((typeof ACTIVE_ROLE !== 'undefined' && (ACTIVE_ROLE === 'admin' || ACTIVE_ROLE === 'Super Admin')) ? 'Super Admin' : 'Staff'));
     const _now = new Date();
-    const timestamp = _now.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) + ' ' + _now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const timestamp = _now.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) + ', ' +
+      _now.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true }).toUpperCase();
 
     if (typeof CRM_STATE !== 'undefined' && CRM_STATE) {
       if (!Array.isArray(CRM_STATE.auditLogs)) {
