@@ -14614,7 +14614,7 @@ function renderCustomer360Panel() {
                     </span>
                     
                   </div>
-                  <input type="date" id="query-callback-date" value="${cbDateVal}" min="${new Date().toISOString().split('T')[0]}" class="w-full min-w-0 max-w-full h-[42px] bg-white border border-blue-300 rounded-xl px-2 text-xs font-bold text-slate-800 focus:bg-white focus:ring-1 focus:ring-blue-600 cursor-pointer">
+                  <input type="date" id="query-callback-date" value="${cbDateVal}" class="w-full min-w-0 max-w-full h-[42px] bg-white border border-blue-300 rounded-xl px-2 text-xs font-bold text-slate-800 focus:bg-white focus:ring-1 focus:ring-blue-600 cursor-pointer">
                 </div>
               `;
       })()}
@@ -22729,7 +22729,7 @@ function openFollowUpModal(prefillCustomerId = null) {
   const dateInput = document.getElementById('followup-date');
   if (dateInput) {
     dateInput.value = dateStr;
-    dateInput.min = dateStr;
+    dateInput.removeAttribute('min');
   }
 
   // 12-hour time calculation rounded to next 5 minutes
