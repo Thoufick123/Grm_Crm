@@ -2132,7 +2132,7 @@ if ($action === 'get_state' || $action === 'get_all') {
         $auditLogs = [];
         if (!$isInboxScope && !$isDashboardScope) {
             try {
-                $aStmt = $pdo->query("SELECT * FROM `audit_logs` ORDER BY `id` DESC LIMIT 100");
+                $aStmt = $pdo->query("SELECT * FROM `audit_logs` ORDER BY `id` DESC LIMIT 500");
                 $auditLogs = $aStmt->fetchAll();
             } catch (Exception $e) {}
         }

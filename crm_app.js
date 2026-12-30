@@ -36212,6 +36212,29 @@ function renderAuditTable() {
     countBadge.innerText = `${filteredLogs.length} Events Logged`;
   }
 
+  // Pagination state (25 rows per page, reset to page 1 when search/filter changes)
+  const _auditFilterKey = `${selectedMod}#${searchTerm}`;
+  if (window._AUDIT_LAST_FILTER_KEY !== _auditFilterKey) {
+    window._AUDIT_LAST_FILTER_KEY = _auditFilterKey;
+    window._AUDIT_CURRENT_PAGE = 1;
+  }
+  const _pageSize = 25;
+  const _totalPages = Math.max(1, Math.ceil(filteredLogs.length / _pageSize));
+  const _currentPage = Math.min(_totalPages, Math.max(1, Number(window._AUDIT_CURRENT_PAGE) || 1));
+  window._AUDIT_CURRENT_PAGE = _currentPage;
+  const _startIdx = (_currentPage - 1) * _pageSize;
+  const _pageLogs = filteredLogs.slice(_startIdx, _startIdx + _pageSize);
+  const _endIdx = _startIdx + _pageLogs.length;
+
+  let _pagBar = document.getElementById('audit-pagination-bar');
+  const _tableEl = tbody.closest('table');
+  const _tableWrap = _tableEl ? _tableEl.parentElement : null;
+  if (!_pagBar && _tableWrap && _tableWrap.parentElement) {
+    _pagBar = document.createElement('div');
+    _pagBar.id = 'audit-pagination-bar';
+    _tableWrap.insertAdjacentElement('afterend', _pagBar);
+  }
+
   if (filteredLogs.length === 0) {
     tbody.innerHTML = `
       <tr>
@@ -36221,10 +36244,11 @@ function renderAuditTable() {
         </td>
       </tr>
     `;
+    if (_pagBar) _pagBar.innerHTML = '';
     return;
   }
 
-  tbody.innerHTML = filteredLogs.map((log, idx) => {
+  tbody.innerHTML = _pageLogs.map((log, idx) => {
     // 1. Consistent user-friendly 12-hour AM/PM timestamp (always e.g. "30 Dec 2026, 03:09 PM")
     const _rawTs = log.created_at || log.timestamp || log.timestamp_str || log.time;
     let formattedTs = 'Just now';
@@ -36299,6 +36323,22 @@ function renderAuditTable() {
       </tr>
     `;
   }).join('');
+
+  if (_pagBar) {
+    _pagBar.className = 'flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-t border-slate-200 bg-slate-50/70 text-xs';
+    _pagBar.innerHTML = `
+      <span class="text-slate-600 font-medium">Showing <strong>${_startIdx + 1}–${_endIdx}</strong> of <strong>${filteredLogs.length}</strong> events</span>
+      <div class="flex items-center gap-2">
+        <button type="button" ${_currentPage <= 1 ? 'disabled' : `onclick="window._AUDIT_CURRENT_PAGE=${_currentPage - 1}; renderAuditTable();"`} class="px-3 py-1.5 rounded-lg border font-bold transition ${_currentPage <= 1 ? 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed' : 'bg-white text-slate-700 border-slate-300 hover:bg-emerald-50 hover:text-emerald-700 hover:border-emerald-300 cursor-pointer'}">
+          Prev
+        </button>
+        <span class="px-2 font-bold text-slate-700">Page ${_currentPage} of ${_totalPages}</span>
+        <button type="button" ${_currentPage >= _totalPages ? 'disabled' : `onclick="window._AUDIT_CURRENT_PAGE=${_currentPage + 1}; renderAuditTable();"`} class="px-3 py-1.5 rounded-lg border font-bold transition ${_currentPage >= _totalPages ? 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed' : 'bg-white text-slate-700 border-slate-300 hover:bg-emerald-50 hover:text-emerald-700 hover:border-emerald-300 cursor-pointer'}">
+          Next
+        </button>
+      </div>
+    `;
+  }
 }
 
 function renderAnalyticsView() {
