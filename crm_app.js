@@ -8550,6 +8550,8 @@ function renderInboxConversationList() {
       assignedTo: assignedStaffId,
       staff: staff,
       status: qStatus,
+      isPaymentPending: Boolean(query && (query.isPaymentPending === true || query.isPaymentPending === 1 || query.isPaymentPending === '1' || query.is_payment_pending === true || query.is_payment_pending === 1 || query.is_payment_pending === '1')),
+      is_payment_pending: Boolean(query && (query.isPaymentPending === true || query.isPaymentPending === 1 || query.isPaymentPending === '1' || query.is_payment_pending === true || query.is_payment_pending === 1 || query.is_payment_pending === '1')) ? 1 : 0,
       priority: query ? query.priority : 'NORMAL',
       lastMessage: lastText,
       createdAt: timeDisplay,
@@ -8625,6 +8627,8 @@ function renderInboxConversationList() {
       assignedTo: assignedStaffId,
       staff: staff,
       status: q.status || 'NEW',
+      isPaymentPending: Boolean(q && (q.isPaymentPending === true || q.isPaymentPending === 1 || q.isPaymentPending === '1' || q.is_payment_pending === true || q.is_payment_pending === 1 || q.is_payment_pending === '1')),
+      is_payment_pending: Boolean(q && (q.isPaymentPending === true || q.isPaymentPending === 1 || q.isPaymentPending === '1' || q.is_payment_pending === true || q.is_payment_pending === 1 || q.is_payment_pending === '1')) ? 1 : 0,
       priority: q.priority || 'NORMAL',
       lastMessage: lastText,
       createdAt: timeDisplay,
@@ -8727,10 +8731,18 @@ function renderInboxConversationList() {
     return s === 'FOLLOW_UP' || s === 'FOLLOWUP';
   };
 
+  const _isFlagTrue = v => v === true || v === 1 || v === '1' || v === 'true';
+  const paymentPendingCustIds = new Set((CRM_STATE.followups || [])
+    .filter(f => f && (f.status === 'PENDING' || !f.status || f.status === 'OPEN') && (_isFlagTrue(f.isPaymentPending) || _isFlagTrue(f.is_payment_pending)))
+    .map(f => String(f.customerId || f.customer_id || '')));
+
   const isPaymentPendingCard = c => {
-    const s = String(c.status || '').toUpperCase();
-    return s === 'PAYMENT_PENDING' || c.isPaymentPending === true || c.is_payment_pending === 1 ||
-      (c.customer && (c.customer.isPaymentPending === true || c.customer.is_payment_pending === 1));
+    const s = String(c.status || '').trim().toUpperCase().replace(/[\s-]+/g, '_');
+    return s === 'PAYMENT_PENDING' ||
+      _isFlagTrue(c.isPaymentPending) ||
+      _isFlagTrue(c.is_payment_pending) ||
+      (c.customer && (_isFlagTrue(c.customer.isPaymentPending) || _isFlagTrue(c.customer.is_payment_pending))) ||
+      paymentPendingCustIds.has(String(c.customerId || ''));
   };
 
   const isNewLeadCard = c => Number(c.unreadCount || c.unread_count || 0) > 0;
