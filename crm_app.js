@@ -49910,7 +49910,13 @@ window.deleteBulkBatch = deleteBulkBatch;
       }
 
       const cid = q.customerId || q.customer_id || q.id;
-      const unread = Number(q.unreadCount ?? cust.unreadCount ?? 0);
+      const _cPhone10 = String(cust.phone || cust.whatsapp || q.customerPhone || q.customer_phone || '').replace(/\D/g, '').slice(-10);
+      const _mappedUnread = (CRM_STATE.userUnreadMap && cid)
+        ? (CRM_STATE.userUnreadMap[cid] ?? (_cPhone10 ? CRM_STATE.userUnreadMap[_cPhone10] : undefined))
+        : undefined;
+      const unread = _mappedUnread !== undefined
+        ? Number(_mappedUnread) || 0
+        : Number(cust.unreadCount ?? cust.unread_count ?? q.unreadCount ?? q.unread_count ?? 0) || 0;
       const rawSt = String(q.status || cust.status || 'NEW').trim().toUpperCase().replace(/[\s-]+/g, '_');
       const st = rawSt || 'NEW';
 
@@ -49978,7 +49984,7 @@ window.deleteBulkBatch = deleteBulkBatch;
       else if (st === 'CLOSED') row.closedCnt++;
       else if (st !== 'DND') row.newCnt++;
 
-      const ordAmt = 0;
+      const ordAmt = custOrders.reduce((sum, o) => sum + (Number(o.grandTotal ?? o.grand_total ?? 0) || 0), 0);
 
       const isDnd = !!(cust.isDND || cust.is_dnd);
       if (isDnd) row.dndCnt++;
