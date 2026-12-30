@@ -6557,13 +6557,26 @@ if ($action === 'record_outbound_message' && $_SERVER['REQUEST_METHOD'] === 'POS
     $jid = trim($payload['jid'] ?? '');
     $lid = trim($payload['lid'] ?? '');
 
-    // Deeply resolve Privacy LID and sanitize phone number
-    $phoneInfo = cleanWhatsAppPhone(!empty($lid) ? $lid : (!empty($phone) ? $phone : $jid));
+    // Deeply resolve real phone number FIRST; only fall back to Privacy LID when no real phone exists
+    $rawCandidate = '';
+    $phoneDigitsChk = preg_replace('/[^0-9]/', '', (string)$phone);
+    if (!empty($phone) && strpos((string)$phone, '@lid') === false && strlen($phoneDigitsChk) >= 10 && strlen($phoneDigitsChk) <= 13) {
+        $rawCandidate = $phone;
+    } elseif (!empty($jid) && strpos($jid, '@s.whatsapp.net') !== false) {
+        $rawCandidate = $jid;
+    } elseif (!empty($phone)) {
+        $rawCandidate = $phone;
+    } elseif (!empty($lid)) {
+        $rawCandidate = $lid;
+    } else {
+        $rawCandidate = $jid;
+    }
+    $phoneInfo = cleanWhatsAppPhone($rawCandidate);
     $phone = $phoneInfo['formatted'];
     $clean10 = $phoneInfo['clean10'];
 
-    // Guard against account slot labels becoming recipient name
-    if (preg_match('/^(WhatsApp Business|Primary Line|Primary WhatsApp|Line \d|account_\d)/i', $recipientName)) {
+    // Guard against account slot labels or staff/admin sender labels becoming recipient name
+    if (preg_match('/^(WhatsApp Business|Primary Line|Primary WhatsApp|Line \d|account_\d|Super Admin|WhatsApp Mobile|Admin Phone|Staff)/i', $recipientName) || stripos($recipientName, 'WhatsApp Mobile') !== false) {
         $recipientName = '';
     }
 

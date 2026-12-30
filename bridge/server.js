@@ -3175,24 +3175,42 @@ async function initAccountSession(accountId, label = 'WhatsApp Account', options
                             let cleanRecipient = recipientJid.split('@')[0].split(':')[0];
                             const digitsOnly = cleanRecipient.replace(/[^0-9]/g, '');
 
-                            // Resolve Privacy LID to actual telephone number
+                            // Resolve Privacy LID to actual telephone number (check Baileys v7 DM PN fields first)
                             let mappedDigits = digitsOnly;
                             const isLid = recipientJid.includes('@lid') || digitsOnly.length >= 14;
+                            let lidResolved = !isLid;
                             if (isLid) {
-                                const resolvedPn = await resolveLidToPhoneNumber(recipientJid, sock, accountId);
+                                const altPnRaw = msg.key?.remoteJidAlt || msg.remoteJidAlt || msg.key?.senderPn || msg.senderPn || '';
+                                let resolvedPn = null;
+                                if (altPnRaw && String(altPnRaw).includes('@s.whatsapp.net')) {
+                                    let altDigits = String(altPnRaw).split('@')[0].split(':')[0].replace(/[^0-9]/g, '');
+                                    if (altDigits.length === 13 && altDigits.startsWith('91') && altDigits.endsWith('0')) altDigits = altDigits.slice(0, 12);
+                                    else if (altDigits.length === 11 && altDigits.endsWith('0') && !altDigits.startsWith('0')) altDigits = altDigits.slice(0, 10);
+                                    if (altDigits.length >= 10 && altDigits.length <= 13) {
+                                        resolvedPn = altDigits;
+                                        LID_TO_PHONE_MAP.set(digitsOnly, altDigits);
+                                        PHONE_TO_LID_MAP.set(altDigits, digitsOnly);
+                                    }
+                                }
+                                if (!resolvedPn) {
+                                    resolvedPn = await resolveLidToPhoneNumber(recipientJid, sock, accountId);
+                                }
                                 if (resolvedPn) {
                                     mappedDigits = resolvedPn;
+                                    lidResolved = true;
                                     console.log(`[Admin Phone Reply LID Resolved] Mapped ${recipientJid} -> ${mappedDigits}`);
                                 }
                             }
 
                             let realRecipientPhone = null;
-                            if (mappedDigits.length === 10) {
-                                realRecipientPhone = '+91 ' + mappedDigits.slice(0, 5) + ' ' + mappedDigits.slice(5);
-                            } else if (mappedDigits.length === 12 && mappedDigits.startsWith('91')) {
-                                realRecipientPhone = '+91 ' + mappedDigits.slice(2, 7) + ' ' + mappedDigits.slice(7);
-                            } else {
-                                realRecipientPhone = '+' + mappedDigits;
+                            if (lidResolved) {
+                                if (mappedDigits.length === 10) {
+                                    realRecipientPhone = '+91 ' + mappedDigits.slice(0, 5) + ' ' + mappedDigits.slice(5);
+                                } else if (mappedDigits.length === 12 && mappedDigits.startsWith('91')) {
+                                    realRecipientPhone = '+91 ' + mappedDigits.slice(2, 7) + ' ' + mappedDigits.slice(7);
+                                } else if (mappedDigits.length >= 10 && mappedDigits.length <= 13) {
+                                    realRecipientPhone = '+' + mappedDigits;
+                                }
                             }
 
                             // Resolve Contact Display Name (e.g. "வனஜா") from Baileys contacts & chats cache
@@ -3209,8 +3227,12 @@ async function initAccountSession(accountId, label = 'WhatsApp Account', options
 
                             if (!recipientContactName) {
                                 for (const [cId, cData] of CONTACTS_CACHE.entries()) {
-                                    if (cData.lid === recipientJid || (cData.lid && cData.lid.includes(digitsOnly))) {
-                                        recipientContactName = cData.name || cData.notify || cData.verifiedName;
+                                    const cLidDigits = cData.lid ? String(cData.lid).split('@')[0].split(':')[0].replace(/[^0-9]/g, '') : '';
+                                    if (cData.lid === recipientJid || (cLidDigits && digitsOnly && cLidDigits === digitsOnly)) {
+                                        const rawName = cData.name || cData.notify || cData.verifiedName;
+                                        if (rawName && !/WhatsApp Mobile|Super Admin/i.test(rawName)) {
+                                            recipientContactName = rawName;
+                                        }
                                         if (cId.includes('@s.whatsapp.net') && digitsOnly.length >= 14) {
                                             let ph = cId.split('@')[0].split(':')[0].replace(/[^0-9]/g, '');
                                             if (ph.length === 13 && ph.startsWith('91') && ph.endsWith('0')) ph = ph.slice(0, 12);
