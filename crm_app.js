@@ -12764,7 +12764,7 @@ function submitQuickConvertOrder() {
 
   const newOrderId = (typeof generateNextWhatsAppOrderId === 'function')
     ? generateNextWhatsAppOrderId()
-    : ('WO' + String((CRM_STATE.orders?.length || 0) + 1).padStart(5, '0'));
+    : ('W' + String((CRM_STATE.orders?.length || 0) + 1).padStart(6, '0'));
 
   const newOrder = {
     id: newOrderId,
@@ -22097,19 +22097,20 @@ function generateNextWhatsAppOrderId() {
   for (const o of orders) {
     if (!o || !o.id) continue;
     const str = String(o.id).trim();
-    const match = str.match(/WO(\d+)/i);
+    const match = str.match(/^W(\d+)$/i);
     if (match) {
       const n = parseInt(match[1], 10);
       if (!isNaN(n) && n > maxNum) maxNum = n;
     }
   }
   const nextNum = maxNum > 0 ? (maxNum + 1) : (orders.length + 1);
-  return `WO${String(nextNum).padStart(5, '0')}`;
+  return `W${String(nextNum).padStart(6, '0')}`;
 }
 window.generateNextWhatsAppOrderId = generateNextWhatsAppOrderId;
 
 function handleCreateOrder(event) {
   event.preventDefault();
+  if (window._CREATE_ORDER_SUBMITTING) return;
   const isSuperAdmin = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER && (CURRENT_USER.role === 'admin' || CURRENT_USER.role === 'Super Admin'));
   const canSaveOrder = isSuperAdmin || (typeof canUserPerformAction === 'function' && (
     canUserPerformAction('orders', 'create') ||
@@ -22211,6 +22212,14 @@ function handleCreateOrder(event) {
         return;
       }
     }
+  }
+
+  // Lock immediately to prevent duplicate orders/stock deductions from rapid clicks
+  window._CREATE_ORDER_SUBMITTING = true;
+  const _createOrdSubmitBtn = event?.submitter || document.querySelector('#modal-convert-order button[type="submit"]');
+  if (_createOrdSubmitBtn) {
+    _createOrdSubmitBtn.disabled = true;
+    _createOrdSubmitBtn.classList.add('opacity-60', 'pointer-events-none');
   }
 
   // Stock deduction based on admin ordered quantity
@@ -22366,16 +22375,36 @@ function handleCreateOrder(event) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(newOrder)
   }).then(r => r.json()).then(data => {
-    if (data.status === 'success') {
-      console.log('Order successfully saved to MySQL database:', newOrderId);
+    if (data && data.status === 'success') {
+      if (data.deduplicated) {
+        CRM_STATE.orders = (CRM_STATE.orders || []).filter(o => o !== newOrder);
+      } else if (data.order_id) {
+        newOrder.id = data.order_id;
+      }
+      if (typeof renderOrdersTable === 'function') renderOrdersTable();
+      console.log('Order successfully saved to MySQL database:', data.order_id || newOrderId);
     } else {
-      console.warn('MySQL Order save note:', data.message);
+      console.warn('MySQL Order save note:', data?.message);
     }
   }).catch(err => {
     console.error('Failed to sync order to MySQL:', err);
+  }).finally(() => {
+    window._CREATE_ORDER_SUBMITTING = false;
+    if (_createOrdSubmitBtn) {
+      _createOrdSubmitBtn.disabled = false;
+      _createOrdSubmitBtn.classList.remove('opacity-60', 'pointer-events-none');
+    }
   });
 
   closeModal('modal-convert-order');
+  // Also release lock in case network hangs so future orders in a newly opened modal are not blocked
+  setTimeout(() => {
+    window._CREATE_ORDER_SUBMITTING = false;
+    if (_createOrdSubmitBtn) {
+      _createOrdSubmitBtn.disabled = false;
+      _createOrdSubmitBtn.classList.remove('opacity-60', 'pointer-events-none');
+    }
+  }, 5000);
   if (typeof playChime === 'function') playChime('order');
 
   const toastTitle = paymentMode === 'ONLINE' ? 'Order Booked & Paid!' : 'COD Order Booked (₹200 Adv Verified)!';

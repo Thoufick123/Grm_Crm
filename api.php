@@ -8702,9 +8702,10 @@ if ($action === 'save_order' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         $customerId = $order['customerId'] ?? ($order['customer_id'] ?? '');
         $isExplicitEdit = !empty($order['is_edit']) || !empty($order['isEdit']) || !empty($order['isEditUpdate']);
 
-        // Guarantee unique sequential WO##### Order ID from MySQL MAX ID (prevents duplicate WO00001 across staff/browsers)
-        $needsNewId = ($orderId === '' || !preg_match('/^WO\d+$/i', $orderId));
-        if (!$needsNewId && !$isExplicitEdit) {
+        // Guarantee unique sequential W###### Order ID from MySQL MAX ID (prevents WO/W0 visual collisions & duplicate IDs across staff/browsers)
+        $isNewOrder = empty($isExplicitEdit);
+        $needsNewId = ($orderId === '' || !preg_match('/^W\d+$/', $orderId));
+        if (!$needsNewId && $isNewOrder) {
             $dupChk = $pdo->prepare("SELECT `customer_id` FROM `orders` WHERE `id` = ? LIMIT 1 FOR UPDATE");
             $dupChk->execute([$orderId]);
             $existingOwner = $dupChk->fetchColumn();
@@ -8712,9 +8713,9 @@ if ($action === 'save_order' && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 $needsNewId = true;
             }
         }
-        if ($needsNewId) {
-            $maxNum = (int)$pdo->query("SELECT COALESCE(MAX(CAST(SUBSTRING(`id`, 3) AS UNSIGNED)), 0) FROM `orders` WHERE `id` REGEXP '^WO[0-9]+$' FOR UPDATE")->fetchColumn();
-            $orderId = 'WO' . str_pad((string)($maxNum + 1), 5, '0', STR_PAD_LEFT);
+        if ($needsNewId && $isNewOrder) {
+            $maxNum = (int)$pdo->query("SELECT COALESCE(MAX(CAST(SUBSTRING(`id`, 2) AS UNSIGNED)), 0) FROM `orders` WHERE `id` REGEXP '^W[0-9]+$' FOR UPDATE")->fetchColumn();
+            $orderId = 'W' . str_pad((string)($maxNum + 1), 6, '0', STR_PAD_LEFT);
             $order['id'] = $orderId;
         }
         $customerName = $order['customerName'] ?? ($order['customer_name'] ?? 'Customer');
