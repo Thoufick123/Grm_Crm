@@ -5483,7 +5483,7 @@ let _lastSyncTimestamp = 0;
 let _isSyncing = false;
 function syncLiveCRMData(force = false) {
   const now = Date.now();
-  if (!force && (now - _lastSyncTimestamp < 2500)) return; // Throttle to max once per 2.5s
+  if (!force && (now - _lastSyncTimestamp < 10000)) return; // Throttle to max once per 10s (real-time arrives via Socket.IO/SSE)
   if (_isSyncing) return;
   _isSyncing = true;
   _lastSyncTimestamp = now;

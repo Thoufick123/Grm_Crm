@@ -6398,10 +6398,12 @@ if ($action === 'send_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 $deliveryStatus = $isBridgeSuccess ? 'SENT' : (($httpCode === 0) ? 'UNKNOWN' : 'FAILED');
                 $staffSenderName = !empty($_SESSION['user']['name']) ? $_SESSION['user']['name'] : (!empty($postData['sender_name']) ? $postData['sender_name'] : 'Staff');
 
-                // Ensure WhatsApp key columns exist
-                foreach (['whatsapp_msg_id' => 'VARCHAR(128) NULL', 'whatsapp_key_json' => 'TEXT NULL', 'remote_jid' => 'VARCHAR(150) NULL'] as $col => $def) {
-                    if (!$pdo->query("SHOW COLUMNS FROM `messages` LIKE '$col'")->fetch()) {
-                        $pdo->exec("ALTER TABLE `messages` ADD COLUMN `$col` $def");
+                // Ensure WhatsApp key columns exist (runtime DDL guard skips on normal hot-path requests)
+                if (shouldRunRuntimeDDL()) {
+                    foreach (['whatsapp_msg_id' => 'VARCHAR(128) NULL', 'whatsapp_key_json' => 'TEXT NULL', 'remote_jid' => 'VARCHAR(150) NULL'] as $col => $def) {
+                        if (!$pdo->query("SHOW COLUMNS FROM `messages` LIKE '$col'")->fetch()) {
+                            $pdo->exec("ALTER TABLE `messages` ADD COLUMN `$col` $def");
+                        }
                     }
                 }
 
