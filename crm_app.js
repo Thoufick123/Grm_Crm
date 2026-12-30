@@ -5461,6 +5461,8 @@ function applyAuthoritativeDatabaseState(data) {
     if (typeof renderStaffCards === 'function') renderStaffCards();
     if (typeof renderStaffKPIOverview === 'function') renderStaffKPIOverview();
     if (typeof renderStaffTable === 'function') renderStaffTable();
+  } else if (ACTIVE_VIEW === 'audit') {
+    if (typeof renderAuditTable === 'function') renderAuditTable();
   }
 
   // Sync order badges in header without full module rebuild
@@ -7159,7 +7161,12 @@ function switchView(viewName, subName, isFromHistory = false) {
       if (subName && typeof switchStaffTab === 'function') switchStaffTab(subName);
       renderStaffView();
     }
-    if (viewName === 'audit') renderAuditTable();
+    if (viewName === 'audit') {
+      renderAuditTable();
+      if ((!Array.isArray(CRM_STATE.auditLogs) || CRM_STATE.auditLogs.length === 0) && typeof syncLiveCRMData === 'function') {
+        syncLiveCRMData(true);
+      }
+    }
     if (viewName === 'analytics') renderAnalyticsView();
     if (viewName === 'settings') renderWhatsAppSettings();
     if (viewName === 'backup') {
@@ -10109,6 +10116,36 @@ function renderChatMessages() {
     groupedDisplayMessages.push({ msg: cur, albumMsgs: [cur] });
   }
 
+  const _getChatDateDividerInfo = (m) => {
+    if (!m) return null;
+    let d = null;
+    const rawEpoch = m.timestamp_epoch || m.timestampEpoch;
+    if (rawEpoch && !isNaN(Number(rawEpoch)) && Number(rawEpoch) > 1000000000) {
+      const n = Number(rawEpoch);
+      d = new Date(n < 1e12 ? n * 1000 : n);
+    } else if (m.timestamp && !isNaN(Number(m.timestamp)) && Number(m.timestamp) > 1000000000) {
+      const n = Number(m.timestamp);
+      d = new Date(n < 1e12 ? n * 1000 : n);
+    } else {
+      const rawStr = m.created_at || m.createdAt || m.date || '';
+      if (rawStr && typeof rawStr === 'string' && (rawStr.includes('-') || rawStr.includes('T') || rawStr.includes('/'))) {
+        const parsed = new Date(rawStr.replace(' ', 'T'));
+        if (!isNaN(parsed.getTime())) d = parsed;
+      }
+    }
+    if (!d || isNaN(d.getTime())) return null;
+    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const now = new Date();
+    const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const yest = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+    const yestKey = `${yest.getFullYear()}-${String(yest.getMonth() + 1).padStart(2, '0')}-${String(yest.getDate()).padStart(2, '0')}`;
+    let label = d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+    if (key === todayKey) label = 'Today';
+    else if (key === yestKey) label = 'Yesterday';
+    return { key, label };
+  };
+  let _lastRenderedDateKey = '';
+
   const messagesContent = `
     <!-- Encryption & Source of truth Notice -->
     <div class="connection-banner flex justify-center my-2 px-1">
@@ -10416,8 +10453,17 @@ function renderChatMessages() {
 
     const isBulkMode = Boolean(window.IS_BULK_SELECT_MODE);
     const isMsgSelected = Boolean(window.SELECTED_CHAT_MESSAGES && window.SELECTED_CHAT_MESSAGES.has(msgId));
+    const _dateInfo = _getChatDateDividerInfo(msg);
+    let _dateDividerHtml = '';
+    if (_dateInfo && _dateInfo.key !== _lastRenderedDateKey) {
+      _lastRenderedDateKey = _dateInfo.key;
+      _dateDividerHtml = `
+        <div class="flex justify-center my-2 select-none">
+          <span class="px-3 py-1 rounded-full bg-white/95 text-slate-600 text-[11px] font-semibold shadow-sm border border-slate-200/80">${_dateInfo.label}</span>
+        </div>`;
+    }
 
-    return `
+    return `${_dateDividerHtml}
       <div id="chat-bubble-${msgId}" data-msg-id="${msgId}" data-all-msg-ids="${allGroupIds.join(',')}" data-product-matched="${isMatchingProductInMsg ? 'true' : 'false'}" class="chat-message-row flex items-center ${isOut ? 'justify-end' : 'justify-start'} gap-2 transition-all duration-200 group relative">
         <!-- Message Selection Checkbox for Bulk Forward (Always Left: order-first, appears when Forward is touched) -->
         <div onclick="toggleSelectMessage('${msgId}', event)" class="msg-checkbox-container order-first self-center cursor-pointer select-none shrink-0 ${isBulkMode ? '' : 'hidden'}" title="Select message">
