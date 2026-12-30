@@ -16129,7 +16129,7 @@ function compressAndAttachChatImage(file) {
       const originalDataUrl = e.target.result;
       const img = new Image();
       img.onload = function () {
-        const maxDim = 1280;
+        const maxDim = 1024;
         let w = img.width;
         let h = img.height;
         if (w > maxDim || h > maxDim) {
@@ -16146,7 +16146,7 @@ function compressAndAttachChatImage(file) {
         canvas.height = h;
         const ctx = canvas.getContext('2d');
         ctx.drawImage(img, 0, 0, w, h);
-        const compressedDataUrl = canvas.toDataURL('image/jpeg', 0.85);
+        const compressedDataUrl = canvas.toDataURL('image/jpeg', 0.78);
 
         const itemId = 'att_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
         const entry = {

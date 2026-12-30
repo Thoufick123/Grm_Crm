@@ -3554,37 +3554,45 @@ async function sendWhatsAppMessage(target, text, accountId = null, mediaUrl = nu
             }
 
             let firstSent = null;
-            for (let idx = 0; idx < bufferedImages.length; idx++) {
-                const item = bufferedImages[idx];
-                const sendOptions = {
-                    image: item.buf,
-                    mimetype: item.mime
-                };
-                if (idx === 0 && !isGenericPhotoText) {
-                    sendOptions.caption = finalText;
-                }
-                if (albumParentKey) {
-                    sendOptions.albumParentKey = albumParentKey;
-                }
-                try {
-                    const imgSent = await activeAcc.sock.sendMessage(jid, sendOptions);
-                    if (!firstSent) firstSent = imgSent;
-                } catch (imgErr) {
-                    // Retry once without albumParentKey if album association fails
-                    if (sendOptions.albumParentKey) {
-                        delete sendOptions.albumParentKey;
-                        try {
-                            const retrySent = await activeAcc.sock.sendMessage(jid, sendOptions);
-                            if (!firstSent) firstSent = retrySent;
-                        } catch (retryErr) {
-                            console.warn(`[Album Photo #${idx + 1} Failed]:`, retryErr.message);
+            const uploadBatchSize = 4;
+            for (let b = 0; b < bufferedImages.length; b += uploadBatchSize) {
+                const batch = bufferedImages.slice(b, b + uploadBatchSize);
+                const batchResults = await Promise.allSettled(batch.map(async (item, offset) => {
+                    const idx = b + offset;
+                    const sendOptions = {
+                        image: item.buf,
+                        mimetype: item.mime
+                    };
+                    if (idx === 0 && !isGenericPhotoText) {
+                        sendOptions.caption = finalText;
+                    }
+                    if (albumParentKey) {
+                        sendOptions.albumParentKey = albumParentKey;
+                    }
+                    try {
+                        return { idx, res: await activeAcc.sock.sendMessage(jid, sendOptions) };
+                    } catch (imgErr) {
+                        // Retry once without albumParentKey if album association fails
+                        if (sendOptions.albumParentKey) {
+                            delete sendOptions.albumParentKey;
+                            try {
+                                return { idx, res: await activeAcc.sock.sendMessage(jid, sendOptions) };
+                            } catch (retryErr) {
+                                console.warn(`[Album Photo #${idx + 1} Failed]:`, retryErr.message);
+                            }
+                        } else {
+                            console.warn(`[Album Photo #${idx + 1} Failed]:`, imgErr.message);
                         }
-                    } else {
-                        console.warn(`[Album Photo #${idx + 1} Failed]:`, imgErr.message);
+                        return null;
+                    }
+                }));
+                for (const r of batchResults) {
+                    if (r.status === 'fulfilled' && r.value && r.value.res && !firstSent) {
+                        firstSent = r.value.res;
                     }
                 }
-                if (idx < bufferedImages.length - 1) {
-                    await new Promise(r => setTimeout(r, 180));
+                if (b + uploadBatchSize < bufferedImages.length) {
+                    await new Promise(r => setTimeout(r, 80));
                 }
             }
             sent = firstSent;
