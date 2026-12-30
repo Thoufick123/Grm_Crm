@@ -36180,8 +36180,11 @@ function renderAuditTable() {
   }
 
   tbody.innerHTML = filteredLogs.map((log, idx) => {
-    // 1. Safe timestamp formatting
-    let rawTs = log.timestamp || log.timestamp_str || log.created_at || log.time;
+    // 1. Safe timestamp formatting (prefer full date+time from created_at over legacy time-only timestamp_str)
+    let rawTs = log.created_at || log.timestamp || log.timestamp_str || log.time;
+    if (log.timestamp_str && (String(log.timestamp_str).includes('-') || String(log.timestamp_str).includes(' ') && /[a-z]{3}/i.test(String(log.timestamp_str)))) {
+      rawTs = log.timestamp_str;
+    }
     let formattedTs = 'Just now';
     if (rawTs) {
       if (typeof rawTs === 'string' && (rawTs.includes('-') || rawTs.includes('T'))) {
@@ -39790,10 +39793,14 @@ window.cancelCustomConfirm = cancelCustomConfirm;
 window.logAudit = logAudit;
 function logAudit(action, module, details) {
   try {
-    const user = (typeof ACTIVE_ROLE !== 'undefined' && ACTIVE_ROLE === 'admin')
-      ? 'Super Admin'
-      : (((typeof CRM_STATE !== 'undefined' && CRM_STATE && Array.isArray(CRM_STATE.staffList)) ? CRM_STATE.staffList : []).find(s => s && s.id === (typeof ACTIVE_ROLE !== 'undefined' ? ACTIVE_ROLE : ''))?.name || 'Staff');
-    const timestamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const _u = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER) ? CURRENT_USER : ((typeof CRM_AUTH_SESSION !== 'undefined' && CRM_AUTH_SESSION) ? CRM_AUTH_SESSION : null);
+    const _staffMatch = (((typeof CRM_STATE !== 'undefined' && CRM_STATE && Array.isArray(CRM_STATE.staffList)) ? CRM_STATE.staffList : [])
+      .find(s => s && (_u?.id && String(s.id) === String(_u.id))));
+    const user = (_u && (_u.name || _u.username))
+      ? (_u.name || _u.username)
+      : (_staffMatch?.name || ((typeof ACTIVE_ROLE !== 'undefined' && (ACTIVE_ROLE === 'admin' || ACTIVE_ROLE === 'Super Admin')) ? 'Super Admin' : 'Staff'));
+    const _now = new Date();
+    const timestamp = _now.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) + ' ' + _now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
     if (typeof CRM_STATE !== 'undefined' && CRM_STATE) {
       if (!Array.isArray(CRM_STATE.auditLogs)) {

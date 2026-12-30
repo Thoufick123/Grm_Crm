@@ -11162,12 +11162,15 @@ if ($action === 'save_audit_log' && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 INSERT INTO `audit_logs` (`user`, `action`, `module`, `details`, `timestamp_str`)
                 VALUES (?, ?, ?, ?, ?)
             ");
+            $actorName = !empty($_SESSION['user']['name'])
+                ? $_SESSION['user']['name']
+                : (!empty($_SESSION['user']['username']) ? $_SESSION['user']['username'] : ($entry['user'] ?? 'System'));
             $stmt->execute([
-                $entry['user'] ?? 'System',
+                $actorName,
                 $entry['action'],
                 $entry['module'] ?? 'SYSTEM',
                 $entry['details'] ?? '',
-                $entry['timestamp'] ?? ($entry['timestamp_str'] ?? date("h:i A"))
+                $entry['timestamp'] ?? ($entry['timestamp_str'] ?? date("d M Y h:i A"))
             ]);
             echo json_encode(["status" => "success", "message" => "Audit entry logged"]);
             exit;
