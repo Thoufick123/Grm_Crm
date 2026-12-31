@@ -2046,28 +2046,6 @@ function resolveDestinationJid(phoneOrJid) {
 
     if (target.includes('@lid') || cleanDigits.length >= 14) {
         const lidDigits = target.split('@')[0].split(':')[0].replace(/[^0-9]/g, '');
-        if (LID_TO_PHONE_MAP.has(lidDigits)) {
-            const mappedPhone = LID_TO_PHONE_MAP.get(lidDigits);
-            console.log(`[JID Resolver] Resolved LID ${lidDigits} -> Standard Phone JID: ${mappedPhone}@s.whatsapp.net`);
-            return `${mappedPhone}@s.whatsapp.net`;
-        }
-        // O(1) direct reverse LID mapping file lookup (avoids blocking event loop with readdirSync over thousands of session files)
-        try {
-            for (const [id] of accounts.entries()) {
-                const reverseFile = path.join(SESSIONS_BASE_DIR, id, `lid-mapping-${lidDigits}_reverse.json`);
-                if (fs.existsSync(reverseFile)) {
-                    try {
-                        const rawPhone = JSON.parse(fs.readFileSync(reverseFile, 'utf8'));
-                        const ph = rawPhone ? String(rawPhone).replace(/[^0-9]/g, '') : '';
-                        if (ph && ph.length >= 10) {
-                            LID_TO_PHONE_MAP.set(lidDigits, ph);
-                            PHONE_TO_LID_MAP.set(ph, lidDigits);
-                            return `${ph}@s.whatsapp.net`;
-                        }
-                    } catch (e) {}
-                }
-            }
-        } catch (e) {}
         return `${lidDigits}@lid`;
     }
 
@@ -2085,14 +2063,7 @@ function resolveDestinationJid(phoneOrJid) {
 
     // 3. Check memory cache
     if (jidMap.has(target)) {
-        const cached = jidMap.get(target);
-        if (cached.includes('@lid')) {
-            const lidDig = cached.split('@')[0].replace(/[^0-9]/g, '');
-            if (LID_TO_PHONE_MAP.has(lidDig)) {
-                return `${LID_TO_PHONE_MAP.get(lidDig)}@s.whatsapp.net`;
-            }
-        }
-        return cached;
+        return jidMap.get(target);
     }
 
     let clean = cleanDigits;
@@ -2101,6 +2072,81 @@ function resolveDestinationJid(phoneOrJid) {
     }
 
     return `${clean}@s.whatsapp.net`;
+}
+
+// Resolve preferred send JID: preserve @lid (or map phone -> @lid when session/mapping exists) so Android :0 AND Web :24/:25 both receive
+function resolvePreferredSendJid(phone, jid, accountId = 'account_1') {
+    const rawJid = (jid && typeof jid === 'string') ? jid.trim() : '';
+    if (rawJid.includes('@lid')) {
+        const lidDigits = rawJid.split('@')[0].split(':')[0].replace(/[^0-9]/g, '');
+        if (lidDigits.length >= 10) return `${lidDigits}@lid`;
+    }
+    const cleanP = String(phone || rawJid || '').split('@')[0].split(':')[0].replace(/[^0-9]/g, '');
+    const fullDigits = cleanP.length === 10 ? ('91' + cleanP) : cleanP;
+    const digits10 = cleanP.length >= 10 ? cleanP.slice(-10) : '';
+    const mappedLid = PHONE_TO_LID_MAP.get(fullDigits) || PHONE_TO_LID_MAP.get(cleanP) || (digits10 ? PHONE_TO_LID_MAP.get(digits10) : null) || (digits10 ? PHONE_TO_LID_MAP.get('91' + digits10) : null);
+    if (mappedLid) {
+        return `${String(mappedLid).replace(/[^0-9]/g, '')}@lid`;
+    }
+    if (fullDigits && accountId) {
+        try {
+            const lidMapFile = path.join(SESSIONS_BASE_DIR, accountId, `lid-mapping-${fullDigits}.json`);
+            if (fs.existsSync(lidMapFile)) {
+                const rawLid = JSON.parse(fs.readFileSync(lidMapFile, 'utf8'));
+                const lidDigits = rawLid ? String(rawLid).replace(/[^0-9]/g, '') : '';
+                if (lidDigits.length >= 10) {
+                    PHONE_TO_LID_MAP.set(fullDigits, lidDigits);
+                    LID_TO_PHONE_MAP.set(lidDigits, fullDigits);
+                    return `${lidDigits}@lid`;
+                }
+            }
+        } catch (e) {}
+    }
+    if (rawJid && rawJid.includes('@s.whatsapp.net')) return resolveDestinationJid(rawJid);
+    return fullDigits ? `${fullDigits}@s.whatsapp.net` : resolveDestinationJid(phone || rawJid);
+}
+
+// Refresh stale device-list cache when primary mobile device (:0) is missing so messages never go ONLY to Web (:24/:25)
+const _DEVICE_SYNC_TIMESTAMPS = new Map();
+async function ensureRecipientDevicesFresh(sock, jid, accountId) {
+    if (!sock || typeof sock.getUSyncDevices !== 'function' || !jid || isNonDirectReceiptJid(jid)) return;
+    try {
+        const user = String(jid).split('@')[0].split(':')[0].replace(/[^0-9]/g, '');
+        if (!user) return;
+        const cacheKey = `${accountId}::${jid}`;
+        const lastSync = _DEVICE_SYNC_TIMESTAMPS.get(cacheKey) || 0;
+        if (Date.now() - lastSync < 5 * 60 * 1000) return;
+
+        const devFile = path.join(SESSIONS_BASE_DIR, accountId || 'account_1', `device-list-${user}.json`);
+        let needsRefresh = !fs.existsSync(devFile);
+        if (!needsRefresh) {
+            try {
+                const list = JSON.parse(fs.readFileSync(devFile, 'utf8'));
+                if (!Array.isArray(list) || !list.map(String).includes('0')) {
+                    needsRefresh = true;
+                    try { fs.unlinkSync(devFile); } catch (eUnl) {}
+                }
+            } catch (eRead) {
+                needsRefresh = true;
+            }
+        }
+        if (needsRefresh) {
+            _DEVICE_SYNC_TIMESTAMPS.set(cacheKey, Date.now());
+            if (_DEVICE_SYNC_TIMESTAMPS.size > 2000) {
+                const oldest = _DEVICE_SYNC_TIMESTAMPS.keys().next().value;
+                if (oldest) _DEVICE_SYNC_TIMESTAMPS.delete(oldest);
+            }
+            const devices = await Promise.race([
+                sock.getUSyncDevices([jid], false, false),
+                new Promise(resolve => setTimeout(() => resolve(null), 4000))
+            ]);
+            if (Array.isArray(devices)) {
+                console.log(`[Device Sync] Refreshed ${devices.length} device(s) for ${jid} on ${accountId}: [${devices.map(d => d?.device ?? d).join(', ')}]`);
+            }
+        }
+    } catch (e) {
+        console.warn(`[Device Sync Notice] ${jid}:`, e.message);
+    }
 }
 
 const BRIDGE_INSTANCE_ID = `${require('os').hostname()}_${process.pid}_${require('crypto').randomBytes(4).toString('hex')}`;
@@ -4309,9 +4355,15 @@ async function sendWhatsAppMessage(target, text, accountId = null, mediaUrl = nu
         throw new Error('No WhatsApp account is currently connected. Please scan QR code in WhatsApp Settings.');
     }
 
-    const jid = resolveDestinationJid(target);
+    let jid = resolveDestinationJid(target);
     if (!jid) {
         throw new Error('Invalid phone number or JID.');
+    }
+    if (!jid.includes('@lid')) {
+        const preferredLid = resolvePreferredSendJid(target, jid, activeAcc.id);
+        if (preferredLid && preferredLid.includes('@lid')) {
+            jid = preferredLid;
+        }
     }
 
     const normalizeJidUser = (val) => String(val || '').split('@')[0].split(':')[0].replace(/\D/g, '');
@@ -4320,6 +4372,8 @@ async function sendWhatsAppMessage(target, text, accountId = null, mediaUrl = nu
     if (ownDigits && destDigits && ownDigits === destDigits) {
         throw new Error('Recipient JID cannot be the connected WhatsApp account itself.');
     }
+
+    await ensureRecipientDevicesFresh(activeAcc.sock, jid, activeAcc.id);
 
     // Send exact message from CRM without duplicate brand wrapping or bottom tagline
     let finalText = typeof text === 'string' ? text.trim() : String(text || '');
@@ -5034,11 +5088,7 @@ io.on('connection', (socket) => {
     socket.on('whatsapp:send', async (data, callback) => {
         try {
             const { phone, text, jid, accountId, messageUid, message_uid, temp_client_id, mediaUrl, media_url, mediaUrls, media_urls, mediaData, media_data, mediaDataList, image, imageUrl } = data;
-            const cleanP = String(phone || '').replace(/[^0-9]/g, '');
-            const directPhoneJid = (cleanP.length === 10 || (cleanP.length === 12 && cleanP.startsWith('91')))
-                ? `${cleanP.length === 10 ? ('91' + cleanP) : cleanP}@s.whatsapp.net`
-                : null;
-            const target = directPhoneJid || (jid && !jid.includes('@lid') ? jid : (directPhoneJid || jid || phone));
+            const target = resolvePreferredSendJid(phone, jid, accountId || 'account_1');
             const sendMediaList = normalizeMediaList(mediaData || media_data || mediaUrl || media_url || image || imageUrl, mediaDataList || mediaUrls || media_urls);
             const persistMediaList = normalizeMediaList(mediaUrl || media_url || mediaData || media_data || image || imageUrl, mediaUrls || media_urls || mediaDataList);
             const imageTarget = sendMediaList.length > 1 ? JSON.stringify(sendMediaList) : (sendMediaList[0] || null);
@@ -6028,11 +6078,7 @@ app.post('/api/send', async (req, res) => {
         }
         const imageTarget = sendMediaList.length > 1 ? JSON.stringify(sendMediaList) : (sendMediaList[0] || null);
         const persistTarget = persistMediaList.length > 1 ? JSON.stringify(persistMediaList) : (persistMediaList[0] || imageTarget);
-        const cleanP = String(phone || '').replace(/[^0-9]/g, '');
-        const directPhoneJid = (cleanP.length === 10 || (cleanP.length === 12 && cleanP.startsWith('91')))
-            ? `${cleanP.length === 10 ? ('91' + cleanP) : cleanP}@s.whatsapp.net`
-            : null;
-        const target = directPhoneJid || (jid && !jid.includes('@lid') ? jid : (directPhoneJid || jid || phone));
+        const target = resolvePreferredSendJid(phone, jid, activeAcc.id);
         const reqMsgUid = req.body?.message_uid || req.body?.messageUid || null;
         const result = await runWithOutboundDedup(reqMsgUid, () =>
             sendWhatsAppMessage(target, finalTextToSend, accountId, imageTarget, sendMediaList, {

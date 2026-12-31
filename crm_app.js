@@ -15957,11 +15957,9 @@ async function dispatchWhatsAppOutbound(phone, text, msgRef, jid = null, account
     const after = parts[1] || '';
     cleanJid = parts[0] + (after.includes('@') ? ('@' + after.split('@')[1]) : '@s.whatsapp.net');
   }
-  // Enforce direct mobile WhatsApp destination (@s.whatsapp.net) over privacy LIDs (@lid) when real phone is available
-  if (cleanPhone && cleanPhone.length >= 10) {
-    if (!cleanJid || cleanJid.includes('@lid')) {
-      cleanJid = `${cleanPhone}@s.whatsapp.net`;
-    }
+  // Preserve @lid JIDs when known; only synthesize @s.whatsapp.net when JID is missing
+  if (cleanPhone && cleanPhone.length >= 10 && !cleanJid) {
+    cleanJid = `${cleanPhone}@s.whatsapp.net`;
   }
 
   const effectiveCustId = customerId || (typeof ACTIVE_CUSTOMER_ID !== 'undefined' ? ACTIVE_CUSTOMER_ID : null);
