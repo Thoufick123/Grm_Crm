@@ -4331,9 +4331,9 @@ function detectImageMime(imgBuf) {
     return 'image/jpeg';
 }
 
-// Helper: Generate WhatsApp jpegThumbnail, width, and height via jimp@1.6.1 (works on Hostinger without native sharp)
+// Helper: Generate WhatsApp jpegThumbnail, width, and height via jimp@1.6.1 AND convert WebP/GIF to JPEG for Android compatibility
 let _cachedJimpMod = null;
-async function buildImageThumbAndDims(imgBuf) {
+async function buildImageThumbAndDims(imgBuf, imgMime = 'image/jpeg') {
     if (!Buffer.isBuffer(imgBuf) || imgBuf.length === 0) return null;
     try {
         if (!_cachedJimpMod) {
@@ -4346,10 +4346,20 @@ async function buildImageThumbAndDims(imgBuf) {
         const height = Number(img?.bitmap?.height || img?.height || 0) || undefined;
         const thumbImg = img.clone().resize({ w: 48 });
         const thumbBuf = await thumbImg.getBuffer('image/jpeg');
+        const needsJpegConvert = (imgMime !== 'image/jpeg' && imgMime !== 'image/png');
+        let convertedBuf = null;
+        let convertedMime = null;
+        if (needsJpegConvert) {
+            const fullJpg = await img.getBuffer('image/jpeg');
+            convertedBuf = Buffer.isBuffer(fullJpg) ? fullJpg : Buffer.from(fullJpg);
+            convertedMime = 'image/jpeg';
+        }
         return {
             jpegThumbnail: Buffer.isBuffer(thumbBuf) ? thumbBuf : Buffer.from(thumbBuf),
             width,
-            height
+            height,
+            convertedBuf,
+            convertedMime
         };
     } catch (e) {
         console.warn('[Image Thumb Notice]:', e.message);
@@ -4512,13 +4522,15 @@ async function sendWhatsAppMessage(target, text, accountId = null, mediaUrl = nu
 
         const downloadFailedCount = Math.max(0, diagEntry.requested - diagEntry.downloaded);
 
-        // Helper: send a single photo with 2 retries (500ms, 1500ms) on transient errors + real jimp thumbnail/dims
+        // Helper: send a single photo with 2 retries (500ms, 1500ms) on transient errors + real jimp thumbnail/dims + WebP->JPEG conversion
         const sendOnePhoto = async (item, isFirst) => {
-            const thumbMeta = await buildImageThumbAndDims(item.buf);
+            const thumbMeta = await buildImageThumbAndDims(item.buf, item.mime);
+            const finalBuf = thumbMeta?.convertedBuf || item.buf;
+            const finalMime = thumbMeta?.convertedMime || item.mime;
             const sendOptions = {
-                image: item.buf,
-                mimetype: item.mime,
-                ...(thumbMeta ? thumbMeta : {})
+                image: finalBuf,
+                mimetype: finalMime,
+                ...(thumbMeta ? { jpegThumbnail: thumbMeta.jpegThumbnail, width: thumbMeta.width, height: thumbMeta.height } : {})
             };
             if (isFirst && !isGenericPhotoText) sendOptions.caption = finalText;
             const retryDelays = [500, 1500];
@@ -4727,11 +4739,13 @@ async function sendWhatsAppMessage(target, text, accountId = null, mediaUrl = nu
             const imgBuf = await getImageBuffer(primaryMedia);
             if (imgBuf) {
                 const imgMime = detectImageMime(imgBuf);
-                const thumbMeta = await buildImageThumbAndDims(imgBuf);
+                const thumbMeta = await buildImageThumbAndDims(imgBuf, imgMime);
+                const finalBuf = thumbMeta?.convertedBuf || imgBuf;
+                const finalMime = thumbMeta?.convertedMime || imgMime;
                 const sendOptions = {
-                    image: imgBuf,
-                    mimetype: imgMime,
-                    ...(thumbMeta ? thumbMeta : {})
+                    image: finalBuf,
+                    mimetype: finalMime,
+                    ...(thumbMeta ? { jpegThumbnail: thumbMeta.jpegThumbnail, width: thumbMeta.width, height: thumbMeta.height } : {})
                 };
                 if (!isGenericPhotoText) sendOptions.caption = finalText;
                 sent = await activeAcc.sock.sendMessage(jid, sendOptions);
