@@ -24,9 +24,9 @@ header("Expires: Sat, 26 Jul 1997 05:00:00 GMT");
 $origin = $_SERVER['HTTP_ORIGIN'] ?? '';
 if (!empty($origin)) {
     $allowedOrigin = false;
-    $originHost = parse_url($origin, PHP_URL_HOST);
-    $serverHost = $_SERVER['HTTP_HOST'] ?? '';
-    if ($originHost === $serverHost || strpos($serverHost, (string)$originHost) !== false || $originHost === 'localhost' || $originHost === '127.0.0.1' || strpos((string)$originHost, 'hostingersite.com') !== false) {
+    $originHost = strtolower((string)(parse_url($origin, PHP_URL_HOST) ?? ''));
+    $serverHost = strtolower((string)explode(':', (string)($_SERVER['HTTP_HOST'] ?? ''))[0]);
+    if ($originHost !== '' && ($originHost === $serverHost || in_array($originHost, ['localhost', '127.0.0.1', '::1'], true))) {
         $allowedOrigin = true;
     }
     if ($allowedOrigin) {
@@ -210,7 +210,7 @@ if ($action === 'login' && $_SERVER['REQUEST_METHOD'] === 'POST') {
             "status" => "success",
             "message" => "Login authenticated successfully.",
             "user" => $matchedUser,
-            "redirect_url" => "index.html"
+            "redirect_url" => "index.php"
         ]);
         exit;
     } else {
@@ -348,7 +348,7 @@ if ($action === 'logout') {
     echo json_encode([
         "status" => "success",
         "message" => "Logged out successfully.",
-        "redirect_url" => "login.html"
+        "redirect_url" => "login.php"
     ]);
     exit;
 }

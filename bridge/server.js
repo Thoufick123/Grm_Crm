@@ -179,7 +179,6 @@ function isAllowedBridgeOrigin(origin, callback) {
             host === 'localhost' ||
             host === '127.0.0.1' ||
             host === '::1' ||
-            host.endsWith('.hostingersite.com') ||
             allowedOriginsList.includes(clean) ||
             configuredOrigins.includes(clean)
         ) {
@@ -248,12 +247,61 @@ io.emit = function (event, ...args) {
     return true;
 };
 
+// Authentication helpers: accept either server-to-server X-Bridge-Secret OR HMAC-signed per-user X-Bridge-Token
+function getBridgeSecretValue() {
+    return String(process.env.BRIDGE_RECEIPT_SECRET || process.env.BRIDGE_INTERNAL_SECRET || '');
+}
+function safeTimingEqual(a, b) {
+    const ab = Buffer.from(String(a || ''), 'utf8');
+    const bb = Buffer.from(String(b || ''), 'utf8');
+    if (ab.length === 0 || ab.length !== bb.length) return false;
+    return crypto.timingSafeEqual(ab, bb);
+}
+function verifyBridgeClientToken(rawToken) {
+    const secret = getBridgeSecretValue();
+    if (!secret || !rawToken) return false;
+    try {
+        const decoded = Buffer.from(String(rawToken), 'base64').toString('utf8');
+        const parts = decoded.split('|');
+        if (parts.length !== 3) return false;
+        const [uid, tsStr, sig] = parts;
+        const ts = parseInt(tsStr, 10);
+        if (!uid || !ts || !sig) return false;
+        const ageSec = Math.floor(Date.now() / 1000) - ts;
+        if (ageSec < -300 || ageSec > 86400 * 7) return false; // 7-day token TTL with 5m skew allowance
+        const expected = crypto.createHmac('sha256', secret).update(`${uid}|${tsStr}`).digest('hex');
+        return safeTimingEqual(expected, sig);
+    } catch (e) {
+        return false;
+    }
+}
+function isAuthorizedBridgeRequest(secretHeader, tokenHeader, tokenQuery) {
+    const secret = getBridgeSecretValue();
+    if (!secret) return false; // Fail closed when secret is not configured
+    if (secretHeader && safeTimingEqual(secret, secretHeader)) return true;
+    const tok = tokenHeader || tokenQuery || '';
+    if (tok && verifyBridgeClientToken(tok)) return true;
+    return false;
+}
+function requireBridgeAuth(req, res, next) {
+    const p = (req.path || '').toLowerCase();
+    if (p === '/' || p === '/api/health' || req.method === 'OPTIONS') return next();
+    if (!p.startsWith('/api/') && p !== '/events') return next();
+    const secretHeader = req.get('X-Bridge-Secret') || '';
+    const tokenHeader = req.get('X-Bridge-Token') || '';
+    const tokenQuery = (req.query && req.query.token) ? String(req.query.token) : '';
+    if (isAuthorizedBridgeRequest(secretHeader, tokenHeader, tokenQuery)) {
+        return next();
+    }
+    return res.status(401).json({ status: 'error', code: 'UNAUTHORIZED', message: 'Valid bridge authentication required.' });
+}
+app.use(requireBridgeAuth);
+
 // Express SSE Endpoint (Accessible at /events and /api/events)
 app.get(['/events', '/api/events'], (req, res) => {
     res.setHeader('Content-Type', 'text/event-stream; charset=UTF-8');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
     res.setHeader('Connection', 'keep-alive');
-    res.setHeader('Access-Control-Allow-Origin', '*');
     if (res.flushHeaders) res.flushHeaders();
 
     res.write('retry: 2000\n\n');
@@ -4101,6 +4149,20 @@ async function executeCallClaimProcedure(data) {
 // -------------------------------------------------------------
 // SOCKET.IO REALTIME WEBSOCKET HANDLERS
 // -------------------------------------------------------------
+// Enforce authentication on Socket.IO handshake
+io.use((socket, next) => {
+    const hs = socket.handshake || {};
+    const headers = hs.headers || {};
+    const authObj = hs.auth || {};
+    const queryObj = hs.query || {};
+    const secretHeader = headers['x-bridge-secret'] || '';
+    const tokenVal = authObj.token || headers['x-bridge-token'] || queryObj.token || '';
+    if (isAuthorizedBridgeRequest(secretHeader, tokenVal, '')) {
+        return next();
+    }
+    return next(new Error('UNAUTHORIZED'));
+});
+
 io.on('connection', (socket) => {
     const origin = socket.handshake.headers.origin || socket.handshake.headers.referer || 'direct';
     const address = socket.handshake.address || socket.conn.remoteAddress || 'unknown';

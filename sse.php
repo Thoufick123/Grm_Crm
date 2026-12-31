@@ -10,9 +10,15 @@
 date_default_timezone_set('Asia/Kolkata');
 
 if (isset($_SERVER['HTTP_ORIGIN'])) {
-    header("Access-Control-Allow-Origin: {$_SERVER['HTTP_ORIGIN']}");
-    header("Access-Control-Allow-Credentials: true");
-    header("Access-Control-Max-Age: 86400");
+    $origin = trim((string)$_SERVER['HTTP_ORIGIN']);
+    $originHost = strtolower((string)(parse_url($origin, PHP_URL_HOST) ?? ''));
+    $serverHost = strtolower((string)explode(':', (string)($_SERVER['HTTP_HOST'] ?? ''))[0]);
+    $isLocalOrigin = in_array($originHost, ['localhost', '127.0.0.1', '::1'], true);
+    if ($originHost !== '' && ($originHost === $serverHost || $isLocalOrigin)) {
+        header("Access-Control-Allow-Origin: {$origin}");
+        header("Access-Control-Allow-Credentials: true");
+        header("Access-Control-Max-Age: 86400");
+    }
 }
 if (isset($_SERVER['REQUEST_METHOD']) && $_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
     if (isset($_SERVER['HTTP_ACCESS_CONTROL_REQUEST_METHOD'])) {
@@ -22,6 +28,24 @@ if (isset($_SERVER['REQUEST_METHOD']) && $_SERVER['REQUEST_METHOD'] === 'OPTIONS
         header("Access-Control-Allow-Headers: {$_SERVER['HTTP_ACCESS_CONTROL_REQUEST_HEADERS']}");
     }
     exit(0);
+}
+
+// Require verified PHP session before opening event stream
+if (session_status() === PHP_SESSION_NONE) {
+    ini_set('session.gc_maxlifetime', 2592000);
+    session_set_cookie_params([
+        'lifetime' => 2592000,
+        'path' => '/',
+        'httponly' => true,
+        'samesite' => 'Lax'
+    ]);
+    @session_start();
+}
+if (empty($_SESSION['user']) || empty($_SESSION['user']['id'])) {
+    http_response_code(401);
+    header('Content-Type: application/json; charset=UTF-8');
+    echo json_encode(['status' => 'error', 'code' => 'UNAUTHORIZED', 'message' => 'Authentication required.']);
+    exit;
 }
 
 // 1. SSE Required Stream Headers
@@ -230,16 +254,18 @@ while (true) {
                 }
             }
 
-            // Recent outbound read receipts from MySQL (guarantees blue ticks even if updated externally)
-            $stStmt = $pdo->query("
+            // Recent outbound read receipts from MySQL (cursor-scoped window avoids replaying 5m of receipts on every 10s recycle)
+            $receiptWindowSince = max($since - 5, $currentTime - 30);
+            $stStmt = $pdo->prepare("
                 SELECT `message_uid`, `whatsapp_msg_id`, `account_id`, `remote_jid`, `status`
                 FROM `messages`
                 WHERE `direction` = 'outbound'
                   AND UPPER(COALESCE(`status`, '')) IN ('SENT', 'DELIVERED', 'READ', 'PLAYED')
-                  AND `timestamp_epoch` >= " . (int)($currentTime - 300) . "
+                  AND `timestamp_epoch` >= :receipt_since
                 ORDER BY `id` DESC
-                LIMIT 100
+                LIMIT 50
             ");
+            $stStmt->execute([':receipt_since' => $receiptWindowSince]);
             if ($stStmt) {
                 foreach ($stStmt->fetchAll(PDO::FETCH_ASSOC) as $sr) {
                     $srUid = (string)($sr['message_uid'] ?? '');

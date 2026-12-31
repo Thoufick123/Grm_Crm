@@ -65,7 +65,7 @@ if (!function_exists('isSuperAdmin')) {
         $role = strtolower(trim((string)($u['role'] ?? '')));
         $title = strtolower(trim((string)($u['title'] ?? '')));
 
-        if ($id === 'admin' || $role === 'admin' || $role === 'super admin') {
+        if ($id === 'admin' || $role === 'admin' || $role === 'super admin' || $title === 'super admin' || $title === 'super_admin') {
             return true;
         }
         if (strpos($title, 'admin manager') !== false || strpos($role, 'admin manager') !== false) {
@@ -89,7 +89,9 @@ if (!function_exists('isSubAdmin')) {
             return false;
         }
         $role = strtolower(trim((string)($u['role'] ?? '')));
-        return in_array($role, ['sub admin', 'sub_admin', 'subadmin'], true);
+        $title = strtolower(trim((string)($u['title'] ?? '')));
+        $subAdminLabels = ['sub admin', 'sub_admin', 'subadmin'];
+        return in_array($role, $subAdminLabels, true) || in_array($title, $subAdminLabels, true);
     }
 }
 

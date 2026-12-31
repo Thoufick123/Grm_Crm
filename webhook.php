@@ -114,6 +114,33 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         exit;
     }
 
+    // Verify Meta X-Hub-Signature-256 HMAC when META_APP_SECRET is configured
+    $metaAppSecret = (string)(getenv('META_APP_SECRET') ?: ($_ENV['META_APP_SECRET'] ?? ''));
+    if ($metaAppSecret === '' && is_readable(__DIR__ . '/.env')) {
+        $envLines = @file(__DIR__ . '/.env', FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+        if (is_array($envLines)) {
+            foreach ($envLines as $envLine) {
+                $envLine = trim($envLine);
+                if ($envLine === '' || $envLine[0] === '#') continue;
+                if (preg_match('/^META_APP_SECRET\s*=\s*(.*)$/', $envLine, $m)) {
+                    $metaAppSecret = trim($m[1], " \t\n\r\0\x0B\"'");
+                    break;
+                }
+            }
+        }
+    }
+    if ($metaAppSecret !== '') {
+        $sigHeader = (string)($_SERVER['HTTP_X_HUB_SIGNATURE_256'] ?? '');
+        $expectedSig = 'sha256=' . hash_hmac('sha256', (string)$input, $metaAppSecret);
+        if ($sigHeader === '' || !hash_equals($expectedSig, $sigHeader)) {
+            http_response_code(401);
+            echo json_encode(["status" => "error", "message" => "Invalid webhook signature"]);
+            exit;
+        }
+    } else {
+        error_log("webhook.php warning: META_APP_SECRET is not set; inbound Meta webhook signature not enforced.");
+    }
+
     // Save raw webhook log
     $logEntry = [
         "timestamp" => date("Y-m-d H:i:s"),

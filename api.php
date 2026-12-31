@@ -141,6 +141,11 @@ function mergeLidPlaceholderCustomer($pdo, $realCustId, $lidDigits) {
         $realOwner = $realOwnerStmt->fetchColumn();
         $hasRealOwner = !isUnassignedValue($realOwner);
 
+        $startedTx = false;
+        if (!$pdo->inTransaction()) {
+            $pdo->beginTransaction();
+            $startedTx = true;
+        }
         foreach ($placeholders as $ph) {
             $phId = $ph['id'];
             if ($phId === $realCustId) continue;
@@ -170,7 +175,15 @@ function mergeLidPlaceholderCustomer($pdo, $realCustId, $lidDigits) {
             // Delete placeholder customer
             $pdo->prepare("DELETE FROM `customers` WHERE `id` = ?")->execute([$phId]);
         }
-    } catch (Exception $e) {}
+        if ($startedTx && $pdo->inTransaction()) {
+            $pdo->commit();
+        }
+    } catch (Exception $e) {
+        if (isset($startedTx) && $startedTx && $pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        error_log("mergeLidPlaceholderCustomer error (real={$realCustId}): " . $e->getMessage());
+    }
 }
 
 /**
@@ -502,9 +515,9 @@ if (!headers_sent()) {
     $origin = $_SERVER['HTTP_ORIGIN'] ?? '';
     if (!empty($origin)) {
         $allowedOrigin = false;
-        $originHost = parse_url($origin, PHP_URL_HOST);
-        $serverHost = $_SERVER['HTTP_HOST'] ?? '';
-        if ($originHost === $serverHost || strpos($serverHost, (string)$originHost) !== false || $originHost === 'localhost' || $originHost === '127.0.0.1' || strpos((string)$originHost, 'hostingersite.com') !== false) {
+        $originHost = strtolower((string)(parse_url($origin, PHP_URL_HOST) ?? ''));
+        $serverHost = strtolower((string)explode(':', (string)($_SERVER['HTTP_HOST'] ?? ''))[0]);
+        if ($originHost !== '' && ($originHost === $serverHost || in_array($originHost, ['localhost', '127.0.0.1', '::1'], true))) {
             $allowedOrigin = true;
         }
         if ($allowedOrigin) {
@@ -542,6 +555,26 @@ if (session_status() === PHP_SESSION_NONE) {
 // =========================================================================
 if (isset($_GET['action'])) {
     $act = $_GET['action'];
+    $voiceTranslatorActions = [
+        'upload_staff_voice',
+        'translate_voice',
+        'send_translated_voice',
+        'receive_voice',
+        'voice_translate_inbound',
+        'translate_inbound_voice'
+    ];
+    if (in_array($act, $voiceTranslatorActions, true)) {
+        if (empty($_SESSION['user']) || empty($_SESSION['user']['id'])) {
+            http_response_code(401);
+            header('Content-Type: application/json; charset=utf-8');
+            echo json_encode([
+                'status' => 'error',
+                'code' => 'UNAUTHORIZED',
+                'message' => 'Authentication required to use voice translator.'
+            ]);
+            exit;
+        }
+    }
     if ($act === 'upload_staff_voice') {
         require_once __DIR__ . '/voice_translator/record_voice.php';
         exit;
@@ -564,21 +597,35 @@ if (isset($_GET['action'])) {
             exit('Authentication required');
         }
         $reqFile = trim($_GET['file'] ?? $_GET['path'] ?? '');
-        if (empty($reqFile) || strpos($reqFile, '..') !== false) {
+        if (empty($reqFile) || strpos($reqFile, '..') !== false || strpos($reqFile, "\0") !== false) {
             http_response_code(400);
             exit('Invalid audio file request');
         }
+        $uploadsRoot = realpath(__DIR__ . '/uploads');
+        if ($uploadsRoot === false) {
+            http_response_code(404);
+            exit('Uploads directory not found');
+        }
+        $uploadsRootNorm = rtrim(str_replace('\\', '/', $uploadsRoot), '/') . '/';
         $cleanPath = ltrim(preg_replace('/^(\/|\\\\)+/', '', $reqFile), '/\\');
-        $fullPath = __DIR__ . '/' . $cleanPath;
-        if (!file_exists($fullPath) || !is_file($fullPath)) {
-            $basename = basename($cleanPath);
-            $candidate = __DIR__ . '/uploads/voice/' . $basename;
-            if (file_exists($candidate) && is_file($candidate)) {
-                $fullPath = $candidate;
-            } else {
-                http_response_code(404);
-                exit('Audio file not found');
+        $candidatePaths = [
+            __DIR__ . '/' . $cleanPath,
+            __DIR__ . '/uploads/voice/' . basename($cleanPath)
+        ];
+        $fullPath = false;
+        foreach ($candidatePaths as $cand) {
+            $rp = realpath($cand);
+            if ($rp !== false && is_file($rp)) {
+                $rpNorm = str_replace('\\', '/', $rp);
+                if (strpos($rpNorm, $uploadsRootNorm) === 0) {
+                    $fullPath = $rp;
+                    break;
+                }
             }
+        }
+        if ($fullPath === false) {
+            http_response_code(404);
+            exit('Audio file not found');
         }
 
         $filesize = filesize($fullPath);
@@ -861,13 +908,38 @@ function getEffectiveBridgeUrl() {
     return $resolved;
 }
 
+function getBridgeAuthHeaders($extraHeaders = []) {
+    $headers = array_merge(['Content-Type: application/json'], $extraHeaders);
+    $secret = (string)(getenv('BRIDGE_RECEIPT_SECRET') ?: (getenv('BRIDGE_INTERNAL_SECRET') ?: ($_ENV['BRIDGE_RECEIPT_SECRET'] ?? ($_ENV['BRIDGE_INTERNAL_SECRET'] ?? ''))));
+    if ($secret === '' && is_readable(__DIR__ . '/.env')) {
+        $envLines = @file(__DIR__ . '/.env', FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+        if (is_array($envLines)) {
+            foreach ($envLines as $envLine) {
+                $envLine = trim($envLine);
+                if ($envLine === '' || $envLine[0] === '#') continue;
+                if (preg_match('/^(BRIDGE_RECEIPT_SECRET|BRIDGE_INTERNAL_SECRET)\s*=\s*(.*)$/', $envLine, $m)) {
+                    $val = trim($m[2], " \t\n\r\0\x0B\"'");
+                    if ($val !== '') {
+                        $secret = $val;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    if ($secret !== '') {
+        $headers[] = 'X-Bridge-Secret: ' . $secret;
+    }
+    return $headers;
+}
+
 function curlBridgePost($endpoint, $payloadArray, $timeout = 7) {
     $targetUrl = rtrim(getEffectiveBridgeUrl(), '/') . '/' . ltrim($endpoint, '/');
     $ch = curl_init($targetUrl);
     curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
     curl_setopt($ch, CURLOPT_POST, true);
     curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($payloadArray));
-    curl_setopt($ch, CURLOPT_HTTPHEADER, ['Content-Type: application/json']);
+    curl_setopt($ch, CURLOPT_HTTPHEADER, getBridgeAuthHeaders());
     curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 3);
     curl_setopt($ch, CURLOPT_TIMEOUT, $timeout);
     curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
@@ -1058,7 +1130,6 @@ $publicActions = [
     'login',
     'check_session',
     'webhook',
-    'get_whatsapp_accounts',
     'verify_voice_room',
     'bulk_link_action',
     'verify_backup_download',
@@ -3031,7 +3102,7 @@ if ($action === 'save_config' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         $ch = curl_init($bridgeUrl . '/api/accounts/update_profile');
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
         curl_setopt($ch, CURLOPT_POST, true);
-        curl_setopt($ch, CURLOPT_HTTPHEADER, ['Content-Type: application/json']);
+        curl_setopt($ch, CURLOPT_HTTPHEADER, getBridgeAuthHeaders());
         curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode(['brandName' => $brandToSync]));
         curl_setopt($ch, CURLOPT_TIMEOUT, 2);
         curl_exec($ch);
@@ -3679,7 +3750,7 @@ if ($action === 'toggle_autoreply' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         $ch = curl_init($bridgeUrl . '/api/autoreply/toggle');
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
         curl_setopt($ch, CURLOPT_POST, true);
-        curl_setopt($ch, CURLOPT_HTTPHEADER, ['Content-Type: application/json']);
+        curl_setopt($ch, CURLOPT_HTTPHEADER, getBridgeAuthHeaders());
         curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode([
             'enabled' => $currentConfig['autoReplyEnabled'],
             'cooldownMinutes' => $currentConfig['autoReplyCooldownMinutes'] ?? 0,
@@ -3808,7 +3879,7 @@ if ($action === 'save_autoreply_rules' && $_SERVER['REQUEST_METHOD'] === 'POST')
         $ch = curl_init($bridgeUrl . '/api/autoreply/rules');
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
         curl_setopt($ch, CURLOPT_POST, true);
-        curl_setopt($ch, CURLOPT_HTTPHEADER, ['Content-Type: application/json']);
+        curl_setopt($ch, CURLOPT_HTTPHEADER, getBridgeAuthHeaders());
         curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode(['rules' => $rules]));
         curl_setopt($ch, CURLOPT_TIMEOUT, 2);
         curl_exec($ch);
@@ -3878,7 +3949,7 @@ if ($action === 'disconnect_account' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         $ch = curl_init($bridgeUrl . '/api/accounts/disconnect');
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
         curl_setopt($ch, CURLOPT_POST, true);
-        curl_setopt($ch, CURLOPT_HTTPHEADER, ['Content-Type: application/json']);
+        curl_setopt($ch, CURLOPT_HTTPHEADER, getBridgeAuthHeaders());
         curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode(['accountId' => $accountId]));
         curl_setopt($ch, CURLOPT_TIMEOUT, 6);
         curl_exec($ch);
@@ -5785,7 +5856,7 @@ if ($action === 'edit_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         curl_setopt_array($ch, [
             CURLOPT_POST => true,
             CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_HTTPHEADER => ['Content-Type: application/json'],
+            CURLOPT_HTTPHEADER => getBridgeAuthHeaders(),
             CURLOPT_POSTFIELDS => json_encode([
                 'whatsapp_msg_id' => $waMsgId,
                 'whatsapp_key' => $waKey,
@@ -6250,7 +6321,7 @@ if ($action === 'delete_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         curl_setopt_array($ch, [
             CURLOPT_POST => true,
             CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_HTTPHEADER => ['Content-Type: application/json'],
+            CURLOPT_HTTPHEADER => getBridgeAuthHeaders(),
             CURLOPT_POSTFIELDS => json_encode([
                 'whatsapp_msg_id' => $waMsgId,
                 'whatsapp_key' => $waKey,
@@ -12817,7 +12888,7 @@ function notifySocketBridge($event, $data = []) {
             curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
             curl_setopt($ch, CURLOPT_POST, true);
             curl_setopt($ch, CURLOPT_POSTFIELDS, $payload);
-            curl_setopt($ch, CURLOPT_HTTPHEADER, ['Content-Type: application/json']);
+            curl_setopt($ch, CURLOPT_HTTPHEADER, getBridgeAuthHeaders());
             curl_setopt($ch, CURLOPT_TIMEOUT_MS, 500);
             curl_setopt($ch, CURLOPT_CONNECTTIMEOUT_MS, 300);
             curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);

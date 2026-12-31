@@ -127,12 +127,40 @@ foreach ($assetPaths as $relPath) {
 $bridgeUrl = defined('BRIDGE_URL') ? rtrim(BRIDGE_URL, '/') : '';
 $appUrl = defined('APP_URL') ? rtrim(APP_URL, '/') : 'http://localhost:8000';
 $phpApiBase = defined('PHP_API_BASE') ? rtrim(PHP_API_BASE, '/') : $appUrl;
+
+// Issue short-lived HMAC-signed per-user token for Node.js Bridge HTTP & Socket.IO auth (never exposes raw secret)
+$bridgeClientToken = '';
+$bridgeSecret = (string)(getenv('BRIDGE_RECEIPT_SECRET') ?: (getenv('BRIDGE_INTERNAL_SECRET') ?: ($_ENV['BRIDGE_RECEIPT_SECRET'] ?? ($_ENV['BRIDGE_INTERNAL_SECRET'] ?? ''))));
+if ($bridgeSecret === '' && is_readable(__DIR__ . '/.env')) {
+    $envLines = @file(__DIR__ . '/.env', FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+    if (is_array($envLines)) {
+        foreach ($envLines as $envLine) {
+            $envLine = trim($envLine);
+            if ($envLine === '' || $envLine[0] === '#') continue;
+            if (preg_match('/^(BRIDGE_RECEIPT_SECRET|BRIDGE_INTERNAL_SECRET)\s*=\s*(.*)$/', $envLine, $m)) {
+                $val = trim($m[2], " \t\n\r\0\x0B\"'");
+                if ($val !== '') {
+                    $bridgeSecret = $val;
+                    break;
+                }
+            }
+        }
+    }
+}
+if ($bridgeSecret !== '' && !empty($currentUser['id'])) {
+    $tokenTs = time();
+    $tokenUid = (string)$currentUser['id'];
+    $tokenSig = hash_hmac('sha256', $tokenUid . '|' . $tokenTs, $bridgeSecret);
+    $bridgeClientToken = base64_encode($tokenUid . '|' . $tokenTs . '|' . $tokenSig);
+}
+
 $sessionScript = '<script>
   (function() {
     var bUrl = ' . json_encode($bridgeUrl) . ';
     window.BRIDGE_URL = bUrl;
     window.APP_URL = ' . json_encode($appUrl) . ';
     window.PHP_API_BASE = ' . json_encode($phpApiBase) . ';
+    window.BRIDGE_AUTH_TOKEN = ' . json_encode($bridgeClientToken) . ';
     try {
       localStorage.setItem("GRM_BRIDGE_URL", bUrl);
     } catch(e) {}

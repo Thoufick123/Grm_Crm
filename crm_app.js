@@ -1572,6 +1572,23 @@ function getCurrentUser() {
         }
       }
     }
+    // Attach HMAC-signed per-user bridge token to Node.js Bridge API calls (never exposes raw secret)
+    try {
+      const bUrl = (typeof getBridgeBaseUrl === 'function') ? String(getBridgeBaseUrl() || '').replace(/\/+$/, '') : '';
+      const bTok = (typeof window !== 'undefined' && window.BRIDGE_AUTH_TOKEN) ? String(window.BRIDGE_AUTH_TOKEN) : '';
+      if (bUrl && bTok && url.indexOf(bUrl) === 0 && url.indexOf('/api/health') === -1) {
+        init.headers = init.headers || {};
+        if (typeof Headers !== 'undefined' && init.headers instanceof Headers) {
+          if (!init.headers.has('X-Bridge-Token')) init.headers.append('X-Bridge-Token', bTok);
+        } else if (Array.isArray(init.headers)) {
+          if (!init.headers.some(h => String(h[0] || '').toLowerCase() === 'x-bridge-token')) {
+            init.headers.push(['X-Bridge-Token', bTok]);
+          }
+        } else if (typeof init.headers === 'object') {
+          if (!init.headers['X-Bridge-Token']) init.headers['X-Bridge-Token'] = bTok;
+        }
+      }
+    } catch (e) {}
     return _origFetch.call(this, resource, init).then(res => {
       if (res.status === 401 && url.includes('api.php') && !url.includes('action=login') && !url.includes('action=auth')) {
         console.warn('[CRM Auth Guard] Session expired or invalid, redirecting to login.');
@@ -2489,7 +2506,8 @@ function initSocketIO() {
       reconnectionDelay: 1000,
       reconnectionDelayMax: 5000,
       timeout: 10000,
-      autoConnect: true
+      autoConnect: true,
+      auth: { token: (typeof window !== 'undefined' && window.BRIDGE_AUTH_TOKEN) ? String(window.BRIDGE_AUTH_TOKEN) : '' }
     });
     SOCKET_IO_BRIDGE_URL = bridgeUrl;
 

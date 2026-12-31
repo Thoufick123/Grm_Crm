@@ -126,11 +126,15 @@ if (!$isLocalServer && $dynamicBridgeUrl && preg_match('#^https?://(localhost|12
 }
 if ($envBridgeUrl !== '' && !$isWebHostUrl($envBridgeUrl)) {
     $activeBridge = $envBridgeUrl;
-} elseif ($envBridgeUrl !== '') {
-    $activeBridge = $envBridgeUrl;
 } elseif ($dynamicBridgeUrl && !$isWebHostUrl($dynamicBridgeUrl)) {
+    if ($envBridgeUrl !== '') {
+        error_log("config/db.php warning: BRIDGE_URL ({$envBridgeUrl}) matches current web host; falling back to dynamic bridge URL.");
+    }
     $activeBridge = $dynamicBridgeUrl;
 } else {
+    if ($envBridgeUrl !== '') {
+        error_log("config/db.php warning: BRIDGE_URL ({$envBridgeUrl}) matches current web host; refusing self-referencing loop.");
+    }
     $activeBridge = $defaultBridgeUrl;
 }
 
@@ -176,7 +180,7 @@ function getDBConnection() {
                         PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
                         PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
                         PDO::ATTR_EMULATE_PREPARES => false,
-                        PDO::ATTR_PERSISTENT => true,
+                        PDO::ATTR_PERSISTENT => false,
                         PDO::ATTR_TIMEOUT => 2,
                     ]
                 );
@@ -204,7 +208,7 @@ function getDBConnection() {
                         PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
                         PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
                         PDO::ATTR_EMULATE_PREPARES => false,
-                        PDO::ATTR_PERSISTENT => true,
+                        PDO::ATTR_PERSISTENT => false,
                         PDO::ATTR_TIMEOUT => 2,
                     ]
                 );

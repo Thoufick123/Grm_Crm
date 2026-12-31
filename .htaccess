@@ -7,8 +7,8 @@ DirectoryIndex index.php index.html login.php login.html
 
 Options -Indexes -MultiViews
 
-# 1. Protect Sensitive Configuration, Database Dumps & Secret Files
-<FilesMatch "(^\.env|\.env\..*|whatsapp_account_config\.json|live_messages_queue\.json|webhook_logs\.json|database\.sql|\.log)$">
+# 1. Protect Sensitive Configuration, Database Dumps, Archives & Secret Files
+<FilesMatch "(^\.env|\.env\..*|whatsapp_account_config\.json|live_messages_queue\.json|webhook_logs\.json|lid_mappings\.json|smtp_config\.json|auto_assign_settings\.json|followups_fallback\.json|database\.sql|\.log|\.zip)$">
     Require all denied
 </FilesMatch>
 
