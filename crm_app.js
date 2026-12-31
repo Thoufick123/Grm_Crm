@@ -9936,9 +9936,12 @@ function renderChatMessages() {
       if (!Array.isArray(bucket)) return;
       for (const m of bucket) {
         if (!m) continue;
-        const mId = m.id ? String(m.id) : null;
+        const mId = (m.whatsapp_msg_id || m.message_uid || m.temp_client_id || m.id)
+          ? String(m.whatsapp_msg_id || m.message_uid || m.temp_client_id || m.id)
+          : null;
+        const hasUniqueMsgId = Boolean(m.whatsapp_msg_id || m.message_uid || m.temp_client_id);
         const isVoice = m.media_type === 'audio' || m.type === 'audio' || (m.text && m.text.includes('Voice Note'));
-        const voiceTimeKey = isVoice && m.sender === 'staff' ? `${m.sender}_voice_${m.time || ''}` : null;
+        const voiceTimeKey = (isVoice && m.sender === 'staff' && !hasUniqueMsgId) ? `${m.sender}_voice_${m.time || ''}` : null;
         const isImg = m.type === 'image' || m.media_type === 'image';
         const rawMediaStr = Array.isArray(m.media_urls) ? m.media_urls.join('|') : (m.media_url || '');
 
@@ -9946,11 +9949,11 @@ function renderChatMessages() {
           ? `${m.sender}_img_${mId}`
           : `${m.sender}_${m.time || ''}_${(m.text || '').slice(0, 30)}_${String(rawMediaStr).slice(-35)}`;
         if (mId && mergedIds.has(mId)) continue;
-        if (mergedFingerprints.has(fp)) continue;
+        if (!hasUniqueMsgId && mergedFingerprints.has(fp)) continue;
         if (voiceTimeKey && mergedFingerprints.has(voiceTimeKey)) continue;
 
         if (mId) mergedIds.add(mId);
-        mergedFingerprints.add(fp);
+        if (!hasUniqueMsgId) mergedFingerprints.add(fp);
         if (voiceTimeKey) mergedFingerprints.add(voiceTimeKey);
         mergedList.push(m);
       }
