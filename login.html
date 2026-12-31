@@ -192,7 +192,7 @@
           const user = JSON.parse(saved);
           if (user && (user.username || user.id || user.role)) {
             console.log('✅ Active session detected for ' + (user.name || user.username) + '. Redirecting to panel...');
-            window.location.replace('index.html');
+            window.location.replace('index.php');
           }
         }
       } catch (e) {}
@@ -273,7 +273,7 @@
           successBox.classList.remove('hidden');
 
           setTimeout(() => {
-            window.location.href = data.redirect_url || 'index.html';
+            window.location.href = data.redirect_url || 'index.php';
           }, 500);
         } else {
           errorMsg.innerText = data.message || 'Invalid username or password.';
@@ -326,7 +326,7 @@
 
         successMsg.innerText = `Welcome, ${accounts[u].name}! Redirecting...`;
         successBox.classList.remove('hidden');
-        setTimeout(() => { window.location.href = 'index.html'; }, 500);
+        setTimeout(() => { window.location.href = 'index.php'; }, 500);
       } else {
         errorMsg.innerText = 'Invalid username or password.';
         errorBox.classList.remove('hidden');

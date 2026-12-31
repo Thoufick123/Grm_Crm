@@ -2728,6 +2728,12 @@ function initSocketIO() {
             console.log('⚡ [Auto-Reply Sync] Live Status from Bridge on connect:', data.enabled ? 'ON' : 'OFF');
           }
         }).catch(() => { });
+
+      // 3. Catch up any messages that arrived before Socket.IO connected
+      if (typeof syncInboundMessagesNow === 'function') syncInboundMessagesNow(false);
+      if (typeof syncCustomerMessagesFromDB === 'function' && typeof ACTIVE_CUSTOMER_ID !== 'undefined' && ACTIVE_CUSTOMER_ID) {
+        syncCustomerMessagesFromDB(ACTIVE_CUSTOMER_ID);
+      }
     });
 
     // Real-time Inbound Message from WhatsApp (Pushed instantly)
@@ -3458,6 +3464,16 @@ function ingestInboundMessage(payload, suppressChime = false) {
         query.unread_count = 0;
       }
       fetch(`api.php?action=mark_customer_read&customer_id=${encodeURIComponent(customer.id)}&user_id=${encodeURIComponent(currentUserId)}`).catch(() => {});
+      // Also emit chat:mark_read to Node.js bridge so customer sees blue ticks on WhatsApp immediately
+      if (typeof SOCKET_IO !== 'undefined' && SOCKET_IO && SOCKET_IO.connected) {
+        SOCKET_IO.emit('chat:mark_read', {
+          customer_id: customer.id,
+          user_id: currentUserId,
+          phone: (customer.phone || '').replace(/\D/g, '').slice(-10),
+          account_id: payload.account_id || customer.accountId || customer.account_id || null,
+          sender_jid: payload.sender_jid || customer.jid || null
+        });
+      }
     } else if (isAssignedToThisStaff) {
       // If the chat is NOT actively open or tab is in background, increment unread count
       const currentUnread = CRM_STATE.userUnreadMap[customer.id] !== undefined
@@ -9213,12 +9229,14 @@ function selectCustomerChat(customerId, markAsRead = true) {
     // Call backend API with user_id to reset unread_count strictly for this staff/admin in database
     fetch(`api.php?action=mark_customer_read&customer_id=${encodeURIComponent(customerId)}&user_id=${encodeURIComponent(currentUserId)}${clean10 ? '&phone=' + encodeURIComponent(clean10) : ''}`).catch(() => {});
 
-    // Broadcast real-time read event via Socket.IO
+    // Broadcast real-time read event via Socket.IO (include exact account_id & sender_jid for multi-line blue ticks)
     if (typeof SOCKET_IO !== 'undefined' && SOCKET_IO && SOCKET_IO.connected) {
       SOCKET_IO.emit('chat:mark_read', {
         customer_id: cleanId,
         user_id: currentUserId,
-        phone: clean10
+        phone: clean10,
+        account_id: (cust && (cust.accountId || cust.account_id)) || null,
+        sender_jid: (cust && cust.jid) || null
       });
     }
   }

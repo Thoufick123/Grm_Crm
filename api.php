@@ -6785,33 +6785,49 @@ if ($action === 'record_outbound_message' && $_SERVER['REQUEST_METHOD'] === 'POS
                 $outStatus = !empty($payload['status']) ? $payload['status'] : 'SENDING';
 
                 if (!$existingMsgId) {
-                    $stmt = $pdo->prepare("
-                        INSERT INTO `messages` (
-                            `message_uid`, `temp_client_id`, `whatsapp_msg_id`, `whatsapp_key_json`, `remote_jid`, `customer_id`, `sender`, `sender_name`, `sender_phone`, `sender_jid`,
-                            `direction`, `text`, `message_text`, `media_type`, `media_url`,
-                            `account_id`, `is_bot`, `source`, `time_str`, `timestamp_epoch`, `status`
-                        ) VALUES (?, ?, ?, ?, ?, ?, 'staff', ?, ?, ?, 'outbound', ?, ?, ?, ?, ?, 0, 'CRM_OUTBOUND', ?, ?, ?)
-                    ");
-                    $stmt->execute([
-                        $msgUid,
-                        $tempClientId ?: null,
-                        $waMsgId,
-                        $waKeyJson,
-                        $remoteJid,
-                        $effectiveCustId,
-                        $senderName,
-                        $phone,
-                        $payload['jid'] ?? null,
-                        $text,
-                        $text,
-                        $mediaType,
-                        $mediaUrl,
-                        $accSlot,
-                        date("h:i A"),
-                        time(),
-                        $outStatus
-                    ]);
-                    $savedMysqlId = (int)$pdo->lastInsertId();
+                    try {
+                        $stmt = $pdo->prepare("
+                            INSERT INTO `messages` (
+                                `message_uid`, `temp_client_id`, `whatsapp_msg_id`, `whatsapp_key_json`, `remote_jid`, `customer_id`, `sender`, `sender_name`, `sender_phone`, `sender_jid`,
+                                `direction`, `text`, `message_text`, `media_type`, `media_url`,
+                                `account_id`, `is_bot`, `source`, `time_str`, `timestamp_epoch`, `status`
+                            ) VALUES (?, ?, ?, ?, ?, ?, 'staff', ?, ?, ?, 'outbound', ?, ?, ?, ?, ?, 0, 'CRM_OUTBOUND', ?, ?, ?)
+                        ");
+                        $stmt->execute([
+                            $msgUid,
+                            $tempClientId ?: null,
+                            $waMsgId,
+                            $waKeyJson,
+                            $remoteJid,
+                            $effectiveCustId,
+                            $senderName,
+                            $phone,
+                            $payload['jid'] ?? null,
+                            $text,
+                            $text,
+                            $mediaType,
+                            $mediaUrl,
+                            $accSlot,
+                            date("h:i A"),
+                            time(),
+                            $outStatus
+                        ]);
+                        $savedMysqlId = (int)$pdo->lastInsertId();
+                    } catch (Exception $eRecFull) {
+                        error_log("record_outbound_message full INSERT failed, using fallback: " . $eRecFull->getMessage());
+                        $stmt = $pdo->prepare("
+                            INSERT INTO `messages` (
+                                `message_uid`, `whatsapp_msg_id`, `remote_jid`, `customer_id`, `sender`, `sender_name`, `sender_phone`, `sender_jid`,
+                                `direction`, `text`, `message_text`, `media_type`, `media_url`,
+                                `account_id`, `is_bot`, `source`, `time_str`, `timestamp_epoch`, `status`
+                            ) VALUES (?, ?, ?, ?, 'staff', ?, ?, ?, 'outbound', ?, ?, ?, ?, ?, 0, 'CRM_OUTBOUND', ?, ?, ?)
+                        ");
+                        $stmt->execute([
+                            $msgUid, $waMsgId, $remoteJid, $effectiveCustId, $senderName, $phone, $payload['jid'] ?? null,
+                            $text, $text, $mediaType, $mediaUrl, $accSlot, date("h:i A"), time(), $outStatus
+                        ]);
+                        $savedMysqlId = (int)$pdo->lastInsertId();
+                    }
                 } else {
                     $pdo->prepare("
                         UPDATE `messages`
@@ -7182,9 +7198,9 @@ if ($action === 'receive_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
 
         // Deduplicate outbound fromMe echoes against recent send_message rows (account-scoped, monotonic status)
         $echoAccId = trim((string)($payload['account_id'] ?? 'account_1'));
-        if ($direction === 'outbound' && !empty($customerId)) {
+        if ($direction === 'outbound' && !empty($custId)) {
             $dupStmt = $pdo->prepare("SELECT id FROM `messages` WHERE `customer_id` = ? AND `account_id` = ? AND `direction` = 'outbound' AND (`whatsapp_msg_id` IS NULL OR `whatsapp_msg_id` = '') AND ABS(COALESCE(`timestamp_epoch`, 0) - ?) <= 15 ORDER BY id DESC LIMIT 1");
-            $dupStmt->execute([$customerId, $echoAccId, (int)$timestampEpoch]);
+            $dupStmt->execute([$custId, $echoAccId, (int)$timestampEpoch]);
             $existingOutId = $dupStmt->fetchColumn();
             if ($existingOutId) {
                 $pdo->prepare("
@@ -7203,6 +7219,7 @@ if ($action === 'receive_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
 
         // Insert message (Deduplicated with UNIQUE message_uid, all values stored!)
         $initialEchoStatus = ($direction === 'outbound') ? 'SENT' : 'DELIVERED';
+        $messageSavedOk = false;
         try {
             $pdo->prepare("
                 INSERT INTO `messages` (
@@ -7228,14 +7245,34 @@ if ($action === 'receive_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 $isBot, $payload['rule_name'] ?? null, $payload['rule_id'] ?? null, $payload['source'] ?? 'REAL_WHATSAPP_LIVE',
                 $receivedAt, (int)$timestampEpoch, $initialEchoStatus
             ]);
+            $messageSavedOk = true;
         } catch (Exception $eMsgFull) {
+            error_log("receive_message full INSERT failed (uid={$msgUid}, cust={$custId}): " . $eMsgFull->getMessage());
             try {
                 $pdo->prepare("
-                    INSERT INTO `messages` (`message_uid`, `customer_id`, `sender`, `sender_name`, `sender_phone`, `direction`, `text`, `message_text`, `status`)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'DELIVERED')
-                    ON DUPLICATE KEY UPDATE `text` = VALUES(`text`)
-                ")->execute([$msgUid, $custId, $sender, $senderName, $senderPhone, $direction, $messageText, $messageText]);
-            } catch (Exception $eMsgSimple) {}
+                    INSERT INTO `messages` (`message_uid`, `customer_id`, `sender`, `sender_name`, `sender_phone`, `sender_jid`, `direction`, `text`, `message_text`, `media_type`, `media_url`, `account_id`, `time_str`, `timestamp_epoch`, `status`)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON DUPLICATE KEY UPDATE `text` = VALUES(`text`), `message_text` = VALUES(`message_text`), `media_url` = IF(VALUES(`media_url`) IS NOT NULL, VALUES(`media_url`), `media_url`)
+                ")->execute([$msgUid, $custId, $sender, $senderName, $senderPhone, $payload['sender_jid'] ?? null, $direction, $messageText, $messageText, $type, $mediaUrl, $echoAccId, $receivedAt, (int)$timestampEpoch, $initialEchoStatus]);
+                $messageSavedOk = true;
+            } catch (Exception $eMsgMid) {
+                error_log("receive_message mid INSERT failed (uid={$msgUid}, cust={$custId}): " . $eMsgMid->getMessage());
+                try {
+                    $pdo->prepare("
+                        INSERT INTO `messages` (`message_uid`, `customer_id`, `sender`, `sender_name`, `sender_phone`, `direction`, `text`, `message_text`, `status`)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        ON DUPLICATE KEY UPDATE `text` = VALUES(`text`)
+                    ")->execute([$msgUid, $custId, $sender, $senderName, $senderPhone, $direction, $messageText, $messageText, $initialEchoStatus]);
+                    $messageSavedOk = true;
+                } catch (Exception $eMsgSimple) {
+                    error_log("receive_message ALL INSERT attempts failed (uid={$msgUid}, cust={$custId}): " . $eMsgSimple->getMessage());
+                }
+            }
+        }
+        if (!$messageSavedOk) {
+            http_response_code(500);
+            echo json_encode(["status" => "error", "message" => "Failed to persist inbound message in MySQL", "message_uid" => $msgUid]);
+            exit;
         }
 
         // 3. Update customer last_message and account_id
@@ -7394,6 +7431,15 @@ if ($action === 'receive_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         }
         $msgEntry['customer_id'] = $custId;
         $msgEntry['assigned_to'] = !isUnassignedValue($existingStaff ?? '') ? $existingStaff : null;
+        $msgEntry['direction'] = $direction;
+        $msgEntry['is_outbound'] = ($direction === 'outbound');
+        $msgEntry['sender'] = $sender;
+        $msgEntry['status'] = $initialEchoStatus;
+
+        // Publish immediately to indexed MySQL realtime outbox so sse.php fallback delivers in <250ms
+        if ($isBrandNewMessage && function_exists('publishRealtimeEvent')) {
+            publishRealtimeEvent($pdo, 'new_message', $msgEntry);
+        }
     }
 
     echo json_encode(["status" => "success", "message" => "Message stored in queue and database", "entry" => $msgEntry]);

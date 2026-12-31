@@ -19,6 +19,9 @@ Options -Indexes -MultiViews
     RewriteRule ^bridge/auth_sessions(/.*)?$ - [F,L]
     RewriteRule ^bridge/auth_session(/.*)?$ - [F,L]
     RewriteRule ^\.git(/.*)?$ - [F,L]
+    # Force PHP entrypoints so server-side auth & window.BRIDGE_AUTH_TOKEN are always injected
+    RewriteRule ^index\.html$ index.php [R=302,L]
+    RewriteRule ^login\.html$ login.php [R=302,L]
 </IfModule>
 
 # 3. Security Headers for Production Protection

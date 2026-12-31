@@ -1161,6 +1161,22 @@ function storePendingReceipt(entry) {
     }
 }
 
+// In-memory diagnostic ring buffer (zero secrets) exposed behind auth at GET /api/debug/events
+const BRIDGE_EVENT_DIAG = {
+    inbound: [],
+    receipts: [],
+    crmApi: [],
+    readSync: []
+};
+function pushDiagEvent(bucket, entry, maxLen = 30) {
+    try {
+        const arr = BRIDGE_EVENT_DIAG[bucket];
+        if (!Array.isArray(arr)) return;
+        arr.push({ ts: new Date().toISOString(), ...entry });
+        if (arr.length > maxLen) arr.splice(0, arr.length - maxLen);
+    } catch (e) {}
+}
+
 async function processOutboundReceiptEvent({ accountId, msgId, remoteJid = null, status, statusCode = null }) {
     const cleanAccId = String(accountId || '').trim();
     const cleanMsgId = String(msgId || '').trim();
@@ -1205,13 +1221,24 @@ async function processOutboundReceiptEvent({ accountId, msgId, remoteJid = null,
 
     if (shouldStorePending) {
         storePendingReceipt({ accountId: cleanAccId, msgId: cleanMsgId, remoteJid, status: cleanStatus, statusCode });
-        // Retry once after 3s in case record_outbound_message / update_outbound_whatsapp_id finished slightly after the receipt arrived
+        // Retry at 2s and 6s in case record_outbound_message / update_outbound_whatsapp_id finished after the receipt arrived
         if (!statusCode || statusCode >= 3) {
-            setTimeout(() => {
-                flushPendingReceipt(cleanAccId, cleanMsgId).catch(() => {});
-            }, 3000);
+            setTimeout(() => { flushPendingReceipt(cleanAccId, cleanMsgId).catch(() => {}); }, 2000);
+            setTimeout(() => { flushPendingReceipt(cleanAccId, cleanMsgId).catch(() => {}); }, 6000);
         }
     }
+
+    pushDiagEvent('receipts', {
+        account_id: cleanAccId,
+        msg_id: cleanMsgId,
+        remote_jid: remoteJid || null,
+        status: cleanStatus,
+        persisted_status: persistedStatus,
+        status_code: statusCode,
+        api_status: attemptResult?.status || null,
+        api_result: attemptResult?.result || attemptResult?.code || null,
+        pending_retry: shouldStorePending
+    });
 
     const emitPayload = {
         message_uid: (attemptResult && attemptResult.message_uid) || cleanMsgId,
@@ -1436,16 +1463,37 @@ setInterval(() => {
 
 console.log(`🚀 [Hostinger Mode]: WhatsApp Bridge connected to CRM at ${CRM_BASE_URL}`);
 
-async function forwardToCRM(data) {
+async function forwardToCRM(data, attempt = 1) {
     try {
         const json = await callCrmApi('receive_message', data);
+        pushDiagEvent('crmApi', {
+            action: 'receive_message',
+            msg_id: data.id || data.message_uid || null,
+            account_id: data.account_id || null,
+            attempt,
+            ok: Boolean(json && (json.status === 'success' || json.status === 'OK')),
+            result: json?.status || null,
+            code: json?.code || null,
+            message: json?.message || (_lastApiError ? _lastApiError.message : null)
+        });
         if (json && (json.status === 'success' || json.status === 'OK')) {
-            console.log(`💾 [Message Saved] Inbound message ${data.id || data.message_uid} saved to CRM database successfully (Status: ${json?.status || 'OK'})`);
-        } else {
-            console.log(`💾 [Message Dispatched] Inbound message ${data.id || data.message_uid} forwarded to CRM`);
+            console.log(`💾 [Message Saved] Inbound message ${data.id || data.message_uid} saved to CRM database successfully (attempt ${attempt})`);
+            return true;
         }
+        console.error(`❌ [Message Save FAILED] Inbound ${data.id || data.message_uid} (attempt ${attempt}):`, json || _lastApiError || 'null response');
+        if (attempt < 3) {
+            const delayMs = attempt === 1 ? 2000 : 5000;
+            setTimeout(() => { forwardToCRM(data, attempt + 1).catch(() => {}); }, delayMs);
+        }
+        return false;
     } catch (e) {
-        console.error('Error forwarding message to CRM:', e.message);
+        console.error(`❌ [forwardToCRM Error] (attempt ${attempt}):`, e.message);
+        pushDiagEvent('crmApi', { action: 'receive_message', msg_id: data.id || data.message_uid || null, attempt, ok: false, error: e.message });
+        if (attempt < 3) {
+            const delayMs = attempt === 1 ? 2000 : 5000;
+            setTimeout(() => { forwardToCRM(data, attempt + 1).catch(() => {}); }, delayMs);
+        }
+        return false;
     }
 }
 
@@ -2545,14 +2593,27 @@ async function initAccountSession(accountId, label = 'WhatsApp Account', options
         });
 
         // Listen for Real Inbound Customer Messages on this Account
+        // Process both 'notify' AND recent 'append' events (Baileys v7 emits 'append' after reconnects / MD sync)
         sock.ev.on('messages.upsert', async (m) => {
-            if (Array.isArray(m.messages)) {
-                for (const rawM of m.messages) {
-                    cacheWaMessage(accountId, rawM);
-                }
+            if (!Array.isArray(m?.messages)) return;
+            for (const rawM of m.messages) {
+                cacheWaMessage(accountId, rawM);
             }
-            if (m.type === 'notify') {
+            const isLiveNotify = (m.type === 'notify');
+            const isRecentAppend = (m.type === 'append');
+            if (isLiveNotify || isRecentAppend) {
+                const nowEpochSec = Math.floor(Date.now() / 1000);
                 for (const msg of m.messages) {
+                    if (!msg?.key) continue;
+                    // For 'append', only ingest messages from the last 10 minutes (skip old history sync)
+                    if (isRecentAppend) {
+                        const rawTs = msg.messageTimestamp;
+                        const msgEpochSec = typeof rawTs === 'object' && rawTs !== null
+                            ? (typeof rawTs.toNumber === 'function' ? rawTs.toNumber() : Number(rawTs.low || 0))
+                            : Number(rawTs || 0);
+                        if (!msgEpochSec || (nowEpochSec - msgEpochSec) > 600) continue;
+                    }
+                    try {
                     if (!msg.key.fromMe) {
                         const msgId = msg.key?.id;
                         if (msgId) {
@@ -2679,7 +2740,7 @@ async function initAccountSession(accountId, label = 'WhatsApp Account', options
                             jidMap.set(cleanNumber, senderJid);
                         }
 
-                        // Store unread message key for Two-Way Read Sync (Scenario B: CRM -> WhatsApp)
+                        // Store unread message key WITH accountId for Two-Way Read Sync (Scenario B: CRM -> WhatsApp)
                         const clean10 = (digitsOnly || '').slice(-10);
                         const msgKeyEntry = {
                             key: {
@@ -2688,6 +2749,7 @@ async function initAccountSession(accountId, label = 'WhatsApp Account', options
                                 participant: msg.key.participant || undefined,
                                 fromMe: false
                             },
+                            accountId: accountId,
                             messageTimestamp: Number(msg.messageTimestamp) || Math.floor(Date.now() / 1000)
                         };
                         const trackUnreadKey = (mapKey) => {
@@ -2700,8 +2762,10 @@ async function initAccountSession(accountId, label = 'WhatsApp Account', options
                             }
                         };
                         trackUnreadKey(senderJid);
+                        trackUnreadKey(`${accountId}::${senderJid}`);
                         if (clean10) {
                             trackUnreadKey(clean10);
+                            trackUnreadKey(`${accountId}::${clean10}`);
                             trackUnreadKey('cust_' + clean10);
                             trackUnreadKey('91' + clean10 + '@s.whatsapp.net');
                         }
@@ -3188,7 +3252,16 @@ async function initAccountSession(accountId, label = 'WhatsApp Account', options
                             lid: originalLid
                         };
 
-                        console.log(`📥 [WhatsApp Inbound Received] From: "${senderName}" (${senderNumber}) | UID: ${payload.message_uid} | Type: ${msgType} | Text: "${(messageText || '').slice(0, 50)}"`);
+                        console.log(`📥 [WhatsApp Inbound Received] (${m.type}) From: "${senderName}" (${senderNumber}) | UID: ${payload.message_uid} | Type: ${msgType} | Text: "${(messageText || '').slice(0, 50)}"`);
+                        pushDiagEvent('inbound', {
+                            upsert_type: m.type,
+                            account_id: accountId,
+                            msg_id: payload.message_uid,
+                            sender_jid: senderJid,
+                            sender_phone: senderNumber,
+                            type: msgType,
+                            active_clients: io.sockets.sockets ? io.sockets.sockets.size : 0
+                        });
 
                         // 1. Emit live to CRM UI over WebSocket (Instant!)
                         io.emit('whatsapp:inbound', payload);
@@ -3546,6 +3619,10 @@ async function initAccountSession(accountId, label = 'WhatsApp Account', options
                         } catch (errFromMe) {
                             console.warn('[Admin Phone Reply Capture Notice]:', errFromMe.message);
                         }
+                    }
+                    } catch (msgErr) {
+                        console.error(`[messages.upsert Error - ${accountId}]:`, msgErr?.stack || msgErr);
+                        pushDiagEvent('inbound', { upsert_type: m.type, account_id: accountId, error: msgErr?.message || String(msgErr) });
                     }
                 }
             }
@@ -4221,9 +4298,9 @@ io.on('connection', (socket) => {
 
     // Realtime User-Specific Chat Read Notification (Zero Page Refresh Badge Clear + Scenario B: WhatsApp Read Sync)
     socket.on('chat:mark_read', async (data) => {
-        const { customer_id, user_id, phone } = data || {};
+        const { customer_id, user_id, phone, account_id, sender_jid } = data || {};
         if (customer_id && user_id) {
-            console.log(`[Socket.IO Read Event] User "${user_id}" marked customer "${customer_id}" as READ.`);
+            console.log(`[Socket.IO Read Event] User "${user_id}" marked customer "${customer_id}" as READ (account=${account_id || 'auto'}).`);
             io.emit('chat:read_status', {
                 customer_id,
                 user_id,
@@ -4239,56 +4316,77 @@ io.on('connection', (socket) => {
 
             // =========================================================================
             // SCENARIO B: TRANSMIT READ RECEIPTS TO WHATSAPP BUSINESS VIA BAILEYS
-            // Tells WhatsApp servers that messages are read & clears phone unread badge
+            // Sends on the EXACT WhatsApp account that received each unread message!
             // =========================================================================
             try {
                 const cleanDigits = String(phone || customer_id || '').replace(/\D/g, '').slice(-10);
-                const targetKeys = UNREAD_KEYS_BY_CHAT.get(cleanDigits) ||
-                                   UNREAD_KEYS_BY_CHAT.get(customer_id) ||
-                                   (cleanDigits ? UNREAD_KEYS_BY_CHAT.get('91' + cleanDigits + '@s.whatsapp.net') : null) ||
-                                   [];
+                const requestedAccId = account_id ? String(account_id).trim() : '';
+                const candidateKeys = [
+                    requestedAccId && sender_jid ? `${requestedAccId}::${sender_jid}` : null,
+                    requestedAccId && cleanDigits ? `${requestedAccId}::${cleanDigits}` : null,
+                    sender_jid || null,
+                    cleanDigits || null,
+                    customer_id || null,
+                    cleanDigits ? `cust_${cleanDigits}` : null,
+                    cleanDigits ? `91${cleanDigits}@s.whatsapp.net` : null
+                ].filter(Boolean);
 
-                let targetSock = null;
-                for (const acc of accounts.values()) {
-                    if (acc.status === 'CONNECTED' && acc.sock) {
-                        targetSock = acc.sock;
-                        break;
+                const collected = [];
+                const seenIds = new Set();
+                for (const ck of candidateKeys) {
+                    const arr = UNREAD_KEYS_BY_CHAT.get(ck);
+                    if (!Array.isArray(arr)) continue;
+                    for (const item of arr) {
+                        if (item?.key?.id && !seenIds.has(item.key.id)) {
+                            seenIds.add(item.key.id);
+                            collected.push(item);
+                        }
                     }
                 }
 
-                if (targetSock) {
-                    const destJid = resolveDestinationJid(phone || customer_id) || (cleanDigits ? `91${cleanDigits}@s.whatsapp.net` : null);
-                    if (destJid) {
-                        // 1. Send Baileys read receipts (blue ticks) for unread messages
-                        if (targetKeys.length > 0) {
-                            const keysToRead = targetKeys.map(item => item.key);
-                            await targetSock.readMessages(keysToRead).catch(err => {
-                                console.warn('[Baileys readMessages warning]:', err.message);
-                            });
-                            console.log(`[Two-Way Read Sync] Sent read receipts (blue ticks) for ${keysToRead.length} message(s) to WhatsApp chat ${destJid}`);
-                        }
+                // Group unread message keys by the exact receiving accountId
+                const keysByAcc = new Map();
+                for (const item of collected) {
+                    const accKey = item.accountId || requestedAccId || 'account_1';
+                    if (!keysByAcc.has(accKey)) keysByAcc.set(accKey, []);
+                    keysByAcc.get(accKey).push(item);
+                }
 
-                        // 2. Modify chat state to mark as read on WhatsApp Business phone app
-                        const lastMsgRange = targetKeys.length > 0 ? [targetKeys[targetKeys.length - 1]] : undefined;
+                for (const [accKey, items] of keysByAcc.entries()) {
+                    const accObj = accounts.get(accKey);
+                    const targetSock = (accObj && accObj.status === 'CONNECTED' && accObj.sock) ? accObj.sock : null;
+                    if (!targetSock) {
+                        pushDiagEvent('readSync', { customer_id, account_id: accKey, ok: false, reason: 'ACCOUNT_NOT_CONNECTED', count: items.length });
+                        continue;
+                    }
+                    const keysToRead = items.map(item => item.key);
+                    try {
+                        await targetSock.readMessages(keysToRead);
+                        console.log(`[Two-Way Read Sync] Sent read receipts (blue ticks) via ${accKey} for ${keysToRead.length} msg(s)`);
+                        pushDiagEvent('readSync', { customer_id, account_id: accKey, ok: true, count: keysToRead.length });
+                    } catch (err) {
+                        console.warn(`[Baileys readMessages warning on ${accKey}]:`, err.message);
+                        pushDiagEvent('readSync', { customer_id, account_id: accKey, ok: false, error: err.message, count: keysToRead.length });
+                    }
+
+                    const destJid = items[items.length - 1]?.key?.remoteJid || resolveDestinationJid(sender_jid || phone || customer_id) || (cleanDigits ? `91${cleanDigits}@s.whatsapp.net` : null);
+                    if (destJid) {
                         await targetSock.chatModify({
                             markRead: true,
-                            lastMessages: lastMsgRange
+                            lastMessages: [items[items.length - 1]]
                         }, destJid).catch(err => {
-                            console.warn('[Baileys chatModify warning]:', err.message);
+                            console.warn(`[Baileys chatModify warning on ${accKey}]:`, err.message);
                         });
-                        console.log(`[Two-Way Read Sync] WhatsApp chat ${destJid} marked as read via chatModify`);
                     }
                 }
 
                 // Clear unread message keys in memory for this customer
-                UNREAD_KEYS_BY_CHAT.delete(cleanDigits);
-                UNREAD_KEYS_BY_CHAT.delete(customer_id);
-                if (cleanDigits) {
-                    UNREAD_KEYS_BY_CHAT.delete('cust_' + cleanDigits);
-                    UNREAD_KEYS_BY_CHAT.delete('91' + cleanDigits + '@s.whatsapp.net');
+                for (const ck of candidateKeys) {
+                    UNREAD_KEYS_BY_CHAT.delete(ck);
                 }
             } catch (errSync) {
                 console.error('[Two-Way Read Sync Error]:', errSync.message);
+                pushDiagEvent('readSync', { customer_id, ok: false, error: errSync.message });
             }
         }
     });
@@ -4836,6 +4934,17 @@ app.get('/api/health', (req, res) => {
         last_api_error: _lastApiError,
         accounts: summary.map(a => ({ id: a.id, status: a.status, phone: a.connected_number })),
         timestamp: new Date().toISOString()
+    });
+});
+
+app.get('/api/debug/events', (req, res) => {
+    res.json({
+        status: 'ok',
+        active_socket_clients: io.sockets.sockets ? io.sockets.sockets.size : 0,
+        pending_receipts_count: PENDING_RECEIPTS.size,
+        unread_chats_tracked: UNREAD_KEYS_BY_CHAT.size,
+        last_api_error: _lastApiError,
+        events: BRIDGE_EVENT_DIAG
     });
 });
 
