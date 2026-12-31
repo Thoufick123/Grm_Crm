@@ -108,13 +108,25 @@ $html = file_get_contents(__DIR__ . '/index.html');
 
 // Cache-bust versioned frontend assets using filemtime so browsers cache unchanged files (304 / instant load)
 // yet immediately fetch updates whenever any file changes.
+// Serve minified crm_app.min.js automatically when available (falls back cleanly to crm_app.js)
+$useMinJs = file_exists(__DIR__ . '/crm_app.min.js') && filesize(__DIR__ . '/crm_app.min.js') > 100000;
+if ($useMinJs) {
+    $minVer = filemtime(__DIR__ . '/crm_app.min.js');
+    $updatedMin = preg_replace('#crm_app\.js(\?v=[^"\']*)?#', 'crm_app.min.js?v=' . $minVer, $html);
+    if ($updatedMin !== null) {
+        $html = $updatedMin;
+    }
+}
+
 $assetPaths = [
     'crm_app.js',
     'css/style.min.css',
+    'fonts/material-symbols.css',
     'assets/js/voice-recorder.js',
     'assets/js/crm-voice.js',
 ];
 foreach ($assetPaths as $relPath) {
+    if ($useMinJs && $relPath === 'crm_app.js') continue;
     $fullPath = __DIR__ . '/' . $relPath;
     $ver = file_exists($fullPath) ? filemtime($fullPath) : time();
     $updatedHtml = preg_replace('#' . preg_quote($relPath, '#') . '(\?v=[^"\']*)?#', $relPath . '?v=' . $ver, $html);

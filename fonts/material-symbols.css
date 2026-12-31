@@ -3,7 +3,7 @@
   font-family: 'Material Symbols Outlined';
   font-style: normal;
   font-weight: 100 700;
-  src: url('material-symbols.woff2') format('woff2');
+  src: url('material-symbols.woff2?v=subset_20261231') format('woff2');
   font-display: block;
 }
 

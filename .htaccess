@@ -70,16 +70,16 @@ AddType audio/wav .wav
     </IfModule>
 </FilesMatch>
 
-# Explicit Static Asset Caching for Ultra-Fast Instant Reloads (CSS, Web Fonts, Images, Vendor JS — excluding crm_app.js)
-<FilesMatch "^(?!crm_app\.js$).*\.(js|css|woff2|woff|ttf|svg|png|jpg|jpeg|webp|ico)$">
+# Explicit Static Asset Caching for Ultra-Fast Instant Reloads (CSS, Web Fonts, Images, Vendor JS — excluding crm_app*.js)
+<FilesMatch "^(?!crm_app(\.min)?\.js$).*\.(js|css|woff2|woff|ttf|svg|png|jpg|jpeg|webp|ico)$">
     <IfModule mod_headers.c>
-        Header set Cache-Control "public, max-age=2592000, stale-while-revalidate=86400"
+        Header set Cache-Control "public, max-age=31536000, immutable"
     </IfModule>
 </FilesMatch>
 
 # Override for Core Application Script: Allow ETag/304 conditional caching with revalidation
-# (eliminates re-downloading 2.39MB on every page load while still guaranteeing instant updates via ?v=filemtime)
-<FilesMatch "^crm_app\.js$">
+# (eliminates re-downloading core JS on every page load while still guaranteeing instant updates via ?v=filemtime)
+<FilesMatch "^crm_app(\.min)?\.js$">
     <IfModule mod_headers.c>
         Header set Cache-Control "public, max-age=0, must-revalidate"
     </IfModule>

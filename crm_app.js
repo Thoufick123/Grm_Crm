@@ -2511,9 +2511,10 @@ function initSocketIO() {
     });
     SOCKET_IO_BRIDGE_URL = bridgeUrl;
 
-    // External HTTP keep-alive every 2m so Hostinger Passenger doesn't spin down idle Node bridge
+    // External HTTP keep-alive every 2m so Hostinger Passenger doesn't spin down idle Node bridge (skip when tab hidden)
     if (!window._bridgeHttpKeepAliveTimer) {
       window._bridgeHttpKeepAliveTimer = setInterval(() => {
+        if (typeof document !== 'undefined' && document.hidden) return;
         try {
           const bUrl = getBridgeBaseUrl();
           if (bUrl && /^https?:\/\//i.test(bUrl)) {
@@ -5784,11 +5785,21 @@ function saveCRMState(immediate = false) {
 
   if (immediate) {
     if (_saveCRMStateTimer) clearTimeout(_saveCRMStateTimer);
+    _saveCRMStateTimer = null;
     doSave();
   } else {
     if (_saveCRMStateTimer) clearTimeout(_saveCRMStateTimer);
-    _saveCRMStateTimer = setTimeout(doSave, 250);
+    _saveCRMStateTimer = setTimeout(() => {
+      _saveCRMStateTimer = null;
+      doSave();
+    }, 600);
   }
+}
+if (typeof window !== 'undefined' && !window._saveCRMStateFlushBound) {
+  window._saveCRMStateFlushBound = true;
+  window.addEventListener('beforeunload', () => {
+    if (_saveCRMStateTimer) saveCRMState(true);
+  });
 }
 window.saveCRMState = saveCRMState;
 window.saveStateToStorage = saveCRMState;
@@ -42102,7 +42113,10 @@ function bootstrapCRMApp() {
   }
   if (typeof updateHeaderBulkRequestsBadge === 'function') {
     updateHeaderBulkRequestsBadge();
-    setInterval(updateHeaderBulkRequestsBadge, 15000);
+    setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      updateHeaderBulkRequestsBadge();
+    }, 15000);
   }
 }
 
@@ -45068,6 +45082,7 @@ function renderMaskingView() {
   if (MASKING_VIEW_POLL_INTERVAL) clearInterval(MASKING_VIEW_POLL_INTERVAL);
   MASKING_VIEW_POLL_INTERVAL = setInterval(() => {
     if (ACTIVE_VIEW === 'masking') {
+      if (typeof document !== 'undefined' && document.hidden) return;
       loadMaskingSettingsAndSessions();
     } else {
       clearInterval(MASKING_VIEW_POLL_INTERVAL);
