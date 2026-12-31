@@ -1205,6 +1205,12 @@ async function processOutboundReceiptEvent({ accountId, msgId, remoteJid = null,
 
     if (shouldStorePending) {
         storePendingReceipt({ accountId: cleanAccId, msgId: cleanMsgId, remoteJid, status: cleanStatus, statusCode });
+        // Retry once after 3s in case record_outbound_message / update_outbound_whatsapp_id finished slightly after the receipt arrived
+        if (!statusCode || statusCode >= 3) {
+            setTimeout(() => {
+                flushPendingReceipt(cleanAccId, cleanMsgId).catch(() => {});
+            }, 3000);
+        }
     }
 
     const emitPayload = {
@@ -2401,6 +2407,20 @@ async function initAccountSession(accountId, label = 'WhatsApp Account', options
             }
         });
 
+        // Helper: safely detect a positive timestamp from number, numeric string, or protobuf Long ({ low, high })
+        const hasPositiveTs = (val) => {
+            if (!val) return false;
+            if (typeof val === 'number') return val > 0;
+            if (typeof val === 'string') return Number(val) > 0;
+            if (typeof val === 'object') {
+                if (typeof val.toNumber === 'function') return val.toNumber() > 0;
+                const low = Number(val.low || 0);
+                const high = Number(val.high || 0);
+                return low !== 0 || high !== 0;
+            }
+            return Boolean(val);
+        };
+
         // Also detect message delivery/read/played receipts from WhatsApp
         sock.ev.on('message-receipt.update', async (receiptUpdates) => {
             try {
@@ -2414,13 +2434,13 @@ async function initAccountSession(accountId, label = 'WhatsApp Account', options
                         const rc = ru.receipt || {};
                         let receiptStatus = null;
                         let statusCode = null;
-                        if (rc.playedTimestamp || rc.playedAt) {
+                        if (hasPositiveTs(rc.playedTimestamp) || hasPositiveTs(rc.playedAt)) {
                             receiptStatus = 'PLAYED';
                             statusCode = 5;
-                        } else if (rc.readTimestamp || rc.readAt) {
+                        } else if (hasPositiveTs(rc.readTimestamp) || hasPositiveTs(rc.readAt)) {
                             receiptStatus = 'READ';
                             statusCode = 4;
-                        } else if (rc.receiptTimestamp || rc.deliveredAt) {
+                        } else if (hasPositiveTs(rc.receiptTimestamp) || hasPositiveTs(rc.deliveredAt)) {
                             receiptStatus = 'DELIVERED';
                             statusCode = 3;
                         }
@@ -2499,15 +2519,16 @@ async function initAccountSession(accountId, label = 'WhatsApp Account', options
                 if (!update?.key?.fromMe) continue;
                 const msgId = update?.key?.id;
                 const remoteJid = update?.key?.remoteJid || null;
-                const statusNum = update?.update?.status;
-                if (!msgId || statusNum === undefined || statusNum === null) continue;
+                const rawSt = update?.update?.status;
+                if (!msgId || rawSt === undefined || rawSt === null) continue;
                 if (isNonDirectReceiptJid(remoteJid)) continue;
 
                 let statusUpper = null;
-                if (statusNum === 2) statusUpper = 'SENT';
-                else if (statusNum === 3) statusUpper = 'DELIVERED';
-                else if (statusNum === 4) statusUpper = 'READ';
-                else if (statusNum === 5) statusUpper = 'PLAYED';
+                let statusCode = null;
+                if (rawSt === 2 || rawSt === 'SERVER_ACK' || rawSt === 'SENT') { statusUpper = 'SENT'; statusCode = 2; }
+                else if (rawSt === 3 || rawSt === 'DELIVERY_ACK' || rawSt === 'DELIVERED') { statusUpper = 'DELIVERED'; statusCode = 3; }
+                else if (rawSt === 4 || rawSt === 'READ') { statusUpper = 'READ'; statusCode = 4; }
+                else if (rawSt === 5 || rawSt === 'PLAYED') { statusUpper = 'PLAYED'; statusCode = 5; }
                 else continue;
 
                 await processOutboundReceiptEvent({
@@ -2515,10 +2536,10 @@ async function initAccountSession(accountId, label = 'WhatsApp Account', options
                     msgId,
                     remoteJid,
                     status: statusUpper,
-                    statusCode: statusNum
+                    statusCode
                 });
                 if (statusUpper === 'DELIVERED' || statusUpper === 'READ' || statusUpper === 'PLAYED') {
-                    console.log(`[Receipt messages.update] account=${accountId} msgId=${msgId} status=${statusUpper} (${statusNum})`);
+                    console.log(`[Receipt messages.update] account=${accountId} msgId=${msgId} status=${statusUpper} (${statusCode})`);
                 }
             }
         });
@@ -3648,127 +3669,56 @@ async function sendWhatsAppMessage(target, text, accountId = null, mediaUrl = nu
         const albumStartMs = Date.now();
         console.log(`[Outbound Album Send via ${activeAcc.connectedNumber || activeAcc.id}] Preparing ${mediaList.length} photos for ${jid}`);
 
-        // Step 1: Load image buffers with higher sliding-window concurrency (10)
-        // (Files live on Hostinger PHP, so downloading them concurrently removes the biggest delay.)
-        const loadedResults = await runWithConcurrency(mediaList, 10, async (mItem) => {
+        // Step 1: Load image buffers concurrently (up to 6 at a time)
+        const loadedResults = await runWithConcurrency(mediaList, 6, async (mItem) => {
             const buf = await getImageBuffer(mItem);
             return (buf && buf.length > 0) ? { buf, mime: detectImageMime(buf) } : null;
         });
         const bufferedImages = loadedResults.filter(Boolean);
 
-        if (bufferedImages.length > 1) {
-            // Step 2 & 3: Pipelined CDN pre-upload (concurrency 8) + ordered instant relay!
-            // Instead of waiting for ALL 20-30 uploads to finish before sending photo #1,
-            // each photo relays to the customer the instant it (and earlier photos) are ready.
-            const userJid = activeAcc.sock?.user?.id || activeAcc.sock?.authState?.creds?.me?.id;
-            const preparedSlots = new Array(bufferedImages.length).fill(null);
-            let nextRelayIdx = 0;
-            let relayRunning = false;
-            let relayDoneResolve = null;
-            const relayAllDone = new Promise((res) => { relayDoneResolve = res; });
-            let firstSent = null;
-            let deliveredCount = 0;
-            let cacheHits = 0;
-            let uploadDoneCount = 0;
-
-            const relaySingleSlot = async (i) => {
-                const entry = preparedSlots[i];
-                if (!entry) return;
-                if (entry.imageMessage) {
-                    try {
-                        const imgMsg = { ...entry.imageMessage };
-                        if (i === 0 && !isGenericPhotoText) {
-                            imgMsg.caption = finalText;
-                        }
-                        const waMsg = generateWAMessageFromContent(jid, {
-                            imageMessage: imgMsg,
-                            messageContextInfo: {
-                                messageSecret: crypto.randomBytes(32)
-                            }
-                        }, {
-                            userJid,
-                            messageId: generateMessageIDV2(userJid)
-                        });
-                        await activeAcc.sock.relayMessage(jid, waMsg.message, { messageId: waMsg.key.id });
-                        if (!firstSent) firstSent = waMsg;
-                        deliveredCount++;
-                    } catch (relayErr) {
-                        console.warn(`[Album Photo #${i + 1} Relay Failed]:`, relayErr.message);
-                        const fallbackOpts = { image: entry.item.buf, mimetype: entry.item.mime };
-                        if (i === 0 && !isGenericPhotoText) fallbackOpts.caption = finalText;
-                        try {
-                            const fbSent = await activeAcc.sock.sendMessage(jid, fallbackOpts);
-                            if (!firstSent) firstSent = fbSent;
-                            deliveredCount++;
-                        } catch (fbErr) {
-                            console.warn(`[Album Photo #${i + 1} Relay Fallback Failed]:`, fbErr.message);
-                        }
-                    }
-                } else {
-                    const fallbackOpts = { image: entry.item.buf, mimetype: entry.item.mime };
-                    if (i === 0 && !isGenericPhotoText) fallbackOpts.caption = finalText;
-                    try {
-                        const fbSent = await activeAcc.sock.sendMessage(jid, fallbackOpts);
-                        if (!firstSent) firstSent = fbSent;
-                        deliveredCount++;
-                    } catch (fbErr) {
-                        console.warn(`[Album Photo #${i + 1} Fallback Failed]:`, fbErr.message);
-                    }
-                }
-            };
-
-            const drainRelayQueue = async () => {
-                if (relayRunning) return;
-                relayRunning = true;
-                try {
-                    while (nextRelayIdx < bufferedImages.length && preparedSlots[nextRelayIdx] !== null) {
-                        const idx = nextRelayIdx++;
-                        await relaySingleSlot(idx);
-                        if (idx < bufferedImages.length - 1) {
-                            await new Promise(r => setTimeout(r, 20));
-                        }
-                    }
-                } finally {
-                    relayRunning = false;
-                    if (nextRelayIdx >= bufferedImages.length && relayDoneResolve) {
-                        relayDoneResolve();
-                        relayDoneResolve = null;
-                    }
-                }
-            };
-
-            await runWithConcurrency(bufferedImages, 8, async (item, idx) => {
-                try {
-                    const prep = await prepareCachedImageMedia(activeAcc, item.buf, item.mime);
-                    if (prep.cacheHit) cacheHits++;
-                    preparedSlots[idx] = { idx, imageMessage: prep.imageMessage, item };
-                } catch (prepErr) {
-                    console.warn(`[Album Photo #${idx + 1} Pre-upload Failed]:`, prepErr.message);
-                    preparedSlots[idx] = { idx, imageMessage: null, item };
-                }
-                uploadDoneCount++;
-                drainRelayQueue();
-            });
-
-            // Flush any remaining slots if workers finished while drainRelayQueue was active
-            while (nextRelayIdx < bufferedImages.length) {
-                await drainRelayQueue();
-                if (nextRelayIdx < bufferedImages.length) {
-                    await new Promise(r => setTimeout(r, 15));
-                }
-            }
-            if (relayRunning) await relayAllDone;
-
-            sent = firstSent;
-            console.log(`[Outbound Album Delivered] ${deliveredCount}/${bufferedImages.length} photo(s) pipelined in ${Date.now() - albumStartMs}ms (cache hits: ${cacheHits}, uploaded: ${uploadDoneCount}) -> ${jid}`);
-        } else if (bufferedImages.length === 1) {
-            const sendOptions = {
-                image: bufferedImages[0].buf,
-                mimetype: bufferedImages[0].mime
-            };
-            if (!isGenericPhotoText) sendOptions.caption = finalText;
-            sent = await activeAcc.sock.sendMessage(jid, sendOptions);
+        if (bufferedImages.length === 0) {
+            throw new Error(`Failed to download/decode all ${mediaList.length} bulk photo(s). Please verify image URLs are reachable.`);
         }
+
+        // Step 2: Send sequentially via standard sock.sendMessage() with fresh media encryption & safe spacing.
+        // (Reusing cached raw imageMessage via relayMessage caused WhatsApp to silently drop/fail decryption on client devices
+        //  and broke per-message receipt/blue-tick tracking.)
+        let firstSent = null;
+        let deliveredCount = 0;
+        let failedCount = 0;
+
+        for (let i = 0; i < bufferedImages.length; i++) {
+            const item = bufferedImages[i];
+            const sendOptions = {
+                image: item.buf,
+                mimetype: item.mime
+            };
+            if (i === 0 && !isGenericPhotoText) {
+                sendOptions.caption = finalText;
+            }
+            try {
+                const msgSent = await activeAcc.sock.sendMessage(jid, sendOptions);
+                if (msgSent) {
+                    cacheWaMessage(activeAcc.id, msgSent);
+                    if (!firstSent) firstSent = msgSent;
+                    deliveredCount++;
+                } else {
+                    failedCount++;
+                }
+            } catch (sendErr) {
+                failedCount++;
+                console.warn(`[Album Photo #${i + 1}/${bufferedImages.length} Send Failed]:`, sendErr.message);
+            }
+            if (i < bufferedImages.length - 1) {
+                await new Promise(r => setTimeout(r, 350));
+            }
+        }
+
+        console.log(`[Outbound Album Delivered] ${deliveredCount}/${bufferedImages.length} photo(s) sent via sendMessage in ${Date.now() - albumStartMs}ms (failed: ${failedCount}, dropped_downloads: ${mediaList.length - bufferedImages.length}) -> ${jid}`);
+        if (deliveredCount === 0 || !firstSent) {
+            throw new Error(`WhatsApp failed to deliver all ${bufferedImages.length} photo(s) to ${jid}.`);
+        }
+        sent = firstSent;
     } else if (primaryMedia) {
         const isVideoMedia = typeof primaryMedia === 'string' && (
             /^data:video\//i.test(primaryMedia) ||
@@ -3805,33 +3755,12 @@ async function sendWhatsAppMessage(target, text, accountId = null, mediaUrl = nu
             const imgBuf = await getImageBuffer(primaryMedia);
             if (imgBuf) {
                 const imgMime = detectImageMime(imgBuf);
-                try {
-                    const prep = await prepareCachedImageMedia(activeAcc, imgBuf, imgMime);
-                    const imgMsg = { ...prep.imageMessage };
-                    if (!isGenericPhotoText) imgMsg.caption = finalText;
-                    const userJid = activeAcc.sock?.user?.id || activeAcc.sock?.authState?.creds?.me?.id;
-                    const waMsg = generateWAMessageFromContent(jid, {
-                        imageMessage: imgMsg,
-                        messageContextInfo: { messageSecret: crypto.randomBytes(32) }
-                    }, {
-                        userJid,
-                        messageId: generateMessageIDV2(userJid)
-                    });
-                    await activeAcc.sock.relayMessage(jid, waMsg.message, { messageId: waMsg.key.id });
-                    sent = waMsg;
-                    console.log(`[Outbound Media Delivered] Image delivered to ${jid} (ID: ${sent?.key?.id}, cacheHit: ${prep.cacheHit})`);
-                } catch (prepErr) {
-                    try {
-                        const sendOptions = { image: imgBuf, mimetype: imgMime };
-                        if (!isGenericPhotoText) sendOptions.caption = finalText;
-                        sent = await activeAcc.sock.sendMessage(jid, sendOptions);
-                        console.log(`[Outbound Media Delivered via Fallback] Image delivered to ${jid} (ID: ${sent?.key?.id})`);
-                    } catch (err) {
-                        console.warn('[Image Send Failed, Falling back to Text]:', err.message);
-                    }
-                }
+                const sendOptions = { image: imgBuf, mimetype: imgMime };
+                if (!isGenericPhotoText) sendOptions.caption = finalText;
+                sent = await activeAcc.sock.sendMessage(jid, sendOptions);
+                console.log(`[Outbound Media Delivered] Image delivered to ${jid} (ID: ${sent?.key?.id})`);
             } else {
-                console.warn(`[Outbound Media] Could not buffer image ${String(primaryMedia).slice(0, 60)}, sending text fallback`);
+                throw new Error(`Could not buffer outbound image from: ${String(primaryMedia).slice(0, 100)}`);
             }
         }
     }
