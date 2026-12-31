@@ -2557,9 +2557,13 @@ function initSocketIO() {
         const matchIds = [waMsgId, msgUid, tempId].filter(Boolean);
         const matchesMsg = (m) => {
           if (!isOutboundMsg(m)) return false;
-          if (accId && m.account_id && String(m.account_id) !== accId) return false;
           const mIds = [m.whatsapp_msg_id, m.message_uid, m.temp_client_id, m.id].filter(Boolean).map(String);
-          return matchIds.some(id => mIds.includes(id));
+          const idMatched = matchIds.some(id => mIds.includes(id));
+          if (!idMatched) return false;
+          // If matched strictly by exact WhatsApp message ID, allow cross-line update (fixes stale/default account_id)
+          if (waMsgId && m.whatsapp_msg_id && String(m.whatsapp_msg_id) === waMsgId) return true;
+          if (accId && m.account_id && String(m.account_id) !== accId) return false;
+          return true;
         };
 
         let effectiveStatus = nextStatus;
@@ -2603,7 +2607,7 @@ function initSocketIO() {
             const candidates = document.querySelectorAll(`[${attr}="${safeId}"]`);
             for (const el of candidates) {
               const domAcc = el.getAttribute('data-wa-account-id');
-              if (!accId || !domAcc || domAcc === accId) {
+              if (attr === 'data-wa-msg-id' || !accId || !domAcc || domAcc === accId) {
                 wrapper = el;
                 break;
               }
@@ -16026,7 +16030,8 @@ async function dispatchWhatsAppOutbound(phone, text, msgRef, jid = null, account
         mediaData: isMultiPhoto ? null : targetBase64,
         mediaDataList: isMultiPhoto ? undefined : bridgeSendMediaUrls,
         customerId: effectiveCustId,
-        message_uid: msgUid
+        message_uid: msgUid,
+        temp_client_id: (msgRef && msgRef.temp_client_id) ? msgRef.temp_client_id : msgUid
       })
     });
     let result = await resp.json();
@@ -17034,7 +17039,11 @@ async function handleSendMessage(event) {
     sendAccountId = 'account_1';
   }
 
-  dispatchWhatsAppOutbound(
+  const photoCountForLoader = isMultiPhoto ? attachedMediaList.length : 0;
+  if (photoCountForLoader > 1 && typeof window.setBulkSendLoaderState === 'function') {
+    window.setBulkSendLoaderState('loading', photoCountForLoader);
+  }
+  const sendPromise = dispatchWhatsAppOutbound(
     destPhone,
     formattedText,
     newMsg,
@@ -17047,7 +17056,108 @@ async function handleSendMessage(event) {
     isMultiPhoto ? attachedMediaList : null,
     isMultiPhoto ? attachedBase64List : null
   );
+  if (photoCountForLoader > 1 && sendPromise && typeof sendPromise.then === 'function') {
+    sendPromise
+      .then((ok) => {
+        if (typeof window.setBulkSendLoaderState === 'function') {
+          window.setBulkSendLoaderState(ok ? 'done' : 'error', photoCountForLoader);
+        }
+      })
+      .catch(() => {
+        if (typeof window.setBulkSendLoaderState === 'function') {
+          window.setBulkSendLoaderState('error', photoCountForLoader);
+        }
+      });
+  }
 }
+
+window._bulkSendLoaderTimer = null;
+window.setBulkSendLoaderState = function (state, count) {
+  const btn = document.getElementById('btn-send-chat');
+  const iconEl = btn ? btn.querySelector('.material-symbols-outlined') : null;
+  const bar = document.getElementById('chat-input-bar-container');
+
+  if (window._bulkSendLoaderTimer) {
+    clearTimeout(window._bulkSendLoaderTimer);
+    window._bulkSendLoaderTimer = null;
+  }
+
+  let banner = document.getElementById('bulk-send-live-banner');
+  if (!banner && bar) {
+    banner = document.createElement('div');
+    banner.id = 'bulk-send-live-banner';
+    banner.className = 'hidden mb-2 px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-2 border shadow-2xs transition-all';
+    bar.insertBefore(banner, bar.firstChild);
+  }
+
+  if (state === 'loading') {
+    if (btn) {
+      btn.disabled = true;
+      btn.classList.add('opacity-80', 'cursor-wait');
+      btn.title = `Sending ${count} photos…`;
+    }
+    if (iconEl) {
+      iconEl.textContent = 'progress_activity';
+      iconEl.classList.add('animate-spin');
+    }
+    if (banner) {
+      banner.className = 'mb-2 px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-2 border border-amber-300 bg-amber-50 text-amber-800 shadow-2xs';
+      banner.innerHTML = `<span class="material-symbols-outlined text-[16px] animate-spin text-amber-600">progress_activity</span><span>Sending ${count} photos to WhatsApp… please wait</span>`;
+    }
+    return;
+  }
+
+  if (state === 'done') {
+    if (btn) {
+      btn.disabled = false;
+      btn.classList.remove('opacity-80', 'cursor-wait');
+      btn.title = `${count} photos sent!`;
+    }
+    if (iconEl) {
+      iconEl.textContent = 'check_circle';
+      iconEl.classList.remove('animate-spin');
+    }
+    if (banner) {
+      banner.className = 'mb-2 px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-2 border border-emerald-300 bg-emerald-50 text-emerald-800 shadow-2xs';
+      banner.innerHTML = `<span class="material-symbols-outlined text-[16px] text-emerald-600">check_circle</span><span>${count} photos sent to WhatsApp!</span>`;
+    }
+    window._bulkSendLoaderTimer = setTimeout(() => window.setBulkSendLoaderState('idle', 0), 3000);
+    return;
+  }
+
+  if (state === 'error') {
+    if (btn) {
+      btn.disabled = false;
+      btn.classList.remove('opacity-80', 'cursor-wait');
+      btn.title = 'Bulk send failed — please retry';
+    }
+    if (iconEl) {
+      iconEl.textContent = 'error';
+      iconEl.classList.remove('animate-spin');
+    }
+    if (banner) {
+      banner.className = 'mb-2 px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-2 border border-rose-300 bg-rose-50 text-rose-700 shadow-2xs';
+      banner.innerHTML = `<span class="material-symbols-outlined text-[16px] text-rose-600">error</span><span>Failed to send ${count} photos — please check Bridge &amp; retry</span>`;
+    }
+    window._bulkSendLoaderTimer = setTimeout(() => window.setBulkSendLoaderState('idle', 0), 5000);
+    return;
+  }
+
+  // idle / restore
+  if (btn) {
+    btn.disabled = false;
+    btn.classList.remove('opacity-80', 'cursor-wait');
+    btn.title = 'Send message';
+  }
+  if (iconEl) {
+    iconEl.textContent = 'send';
+    iconEl.classList.remove('animate-spin');
+  }
+  if (banner) {
+    banner.className = 'hidden mb-2 px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-2 border shadow-2xs transition-all';
+    banner.innerHTML = '';
+  }
+};
 
 function insertQuickReply(type) {
   const input = document.getElementById('chat-input-text');

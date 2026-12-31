@@ -2815,6 +2815,21 @@ if ($action === 'update_message_status' && $_SERVER['REQUEST_METHOD'] === 'POST'
         $curStmt->execute([$lookupId, $lookupId, $messageUid ?: $lookupId, $whatsappMsgId ?: $lookupId, $tempClientId ?: $messageUid, $accountId]);
         $row = $curStmt->fetch(PDO::FETCH_ASSOC);
 
+        // Fallback: if strict account_id didn't match (e.g. account_1 vs account_2 or NULL), match by globally unique whatsapp_msg_id
+        if (!$row && $whatsappMsgId !== '') {
+            $fbStmt = $pdo->prepare("
+                SELECT `id`, `message_uid`, `whatsapp_msg_id`, `remote_jid`, `status`
+                FROM `messages`
+                WHERE (`whatsapp_msg_id` = ? OR `message_uid` = ?)
+                  AND `direction` = 'outbound'
+                ORDER BY `id` DESC
+                LIMIT 1
+                FOR UPDATE
+            ");
+            $fbStmt->execute([$whatsappMsgId, $whatsappMsgId]);
+            $row = $fbStmt->fetch(PDO::FETCH_ASSOC);
+        }
+
         if ($row) {
             $canonicalUid = (string)($row['message_uid'] ?: $canonicalUid);
             $canonicalWaId = (string)($row['whatsapp_msg_id'] ?: $canonicalWaId);
@@ -5847,6 +5862,26 @@ if ($action === 'update_outbound_whatsapp_id' && $_SERVER['REQUEST_METHOD'] === 
         ");
         $stmt->execute([$waId, $waKey, $remoteJid, $accountId, $tempId, $msgUid]);
         $resultCode = $stmt->rowCount() > 0 ? 'updated' : 'unmatched';
+        // Fallback: if account_id didn't match existing row, match by exact temp_client_id/message_uid
+        if ($resultCode === 'unmatched' && ($tempId !== '' || $msgUid !== '')) {
+            $fbStmt = $pdo->prepare("
+                UPDATE `messages`
+                SET `whatsapp_msg_id` = ?,
+                    `whatsapp_key_json` = COALESCE(?, `whatsapp_key_json`),
+                    `remote_jid` = COALESCE(NULLIF(?, ''), `remote_jid`),
+                    `account_id` = COALESCE(NULLIF(`account_id`, ''), ?),
+                    `status` = CASE
+                        WHEN UPPER(COALESCE(`status`, '')) IN ('DELIVERED', 'READ', 'PLAYED') THEN `status`
+                        ELSE 'SENT'
+                    END
+                WHERE `direction` = 'outbound'
+                  AND ((`temp_client_id` != '' AND `temp_client_id` = ?) OR (`message_uid` != '' AND `message_uid` = ?))
+                ORDER BY `id` DESC
+                LIMIT 1
+            ");
+            $fbStmt->execute([$waId, $waKey, $remoteJid, $accountId, $tempId, $msgUid]);
+            $resultCode = $fbStmt->rowCount() > 0 ? 'updated' : 'unmatched';
+        }
     }
     echo json_encode(['status' => 'success', 'result' => $resultCode, 'whatsapp_msg_id' => $waId, 'account_id' => $accountId]);
     exit;

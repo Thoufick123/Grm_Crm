@@ -2377,6 +2377,7 @@ async function initAccountSession(accountId, label = 'WhatsApp Account', options
                             statusCode = 3;
                         }
                         if (ru.key?.id && receiptStatus) {
+                            console.log(`[Receipt message-receipt.update] account=${accountId} msgId=${ru.key.id} status=${receiptStatus}`);
                             await processOutboundReceiptEvent({
                                 accountId,
                                 msgId: ru.key.id,
@@ -2468,6 +2469,9 @@ async function initAccountSession(accountId, label = 'WhatsApp Account', options
                     status: statusUpper,
                     statusCode: statusNum
                 });
+                if (statusUpper === 'DELIVERED' || statusUpper === 'READ' || statusUpper === 'PLAYED') {
+                    console.log(`[Receipt messages.update] account=${accountId} msgId=${msgId} status=${statusUpper} (${statusNum})`);
+                }
             }
         });
 
@@ -3596,43 +3600,32 @@ async function sendWhatsAppMessage(target, text, accountId = null, mediaUrl = nu
         const albumStartMs = Date.now();
         console.log(`[Outbound Album Send via ${activeAcc.connectedNumber || activeAcc.id}] Preparing ${mediaList.length} photos for ${jid}`);
 
-        // Step 1: Load image buffers with sliding-window concurrency (no batch barrier)
-        const loadedResults = await runWithConcurrency(mediaList, 6, async (mItem) => {
+        // Step 1: Load image buffers with higher sliding-window concurrency (10)
+        // (Files live on Hostinger PHP, so downloading them concurrently removes the biggest delay.)
+        const loadedResults = await runWithConcurrency(mediaList, 10, async (mItem) => {
             const buf = await getImageBuffer(mItem);
             return (buf && buf.length > 0) ? { buf, mime: detectImageMime(buf) } : null;
         });
         const bufferedImages = loadedResults.filter(Boolean);
 
         if (bufferedImages.length > 1) {
-            // Step 2: Pre-upload all images to WhatsApp CDN in parallel (sliding window of 6) with SHA-256 cache
-            // Uploading BEFORE creating the album header ensures customers receive every photo together instantly.
-            let cacheHits = 0;
-            const preparedResults = await runWithConcurrency(bufferedImages, 6, async (item, idx) => {
-                try {
-                    const prep = await prepareCachedImageMedia(activeAcc, item.buf, item.mime);
-                    if (prep.cacheHit) cacheHits++;
-                    return { idx, imageMessage: prep.imageMessage, item };
-                } catch (prepErr) {
-                    console.warn(`[Album Photo #${idx + 1} Pre-upload Failed]:`, prepErr.message);
-                    return { idx, imageMessage: null, item };
-                }
-            });
-            const readyCount = preparedResults.filter(p => p && p.imageMessage).length;
-            const uploadMs = Date.now() - albumStartMs;
-            console.log(`[Outbound Album Uploaded] ${readyCount}/${bufferedImages.length} ready in ${uploadMs}ms (cache hits: ${cacheHits}) -> ${jid}`);
-
-            // Step 3: Relay pre-uploaded imageMessage packets directly in exact order
-            // (Skip fragile albumMessage/MEDIA_ALBUM header — WhatsApp silently holds/hides child photos on some clients;
-            //  direct pre-uploaded relays deliver 100% immediately and WhatsApp mobile auto-groups consecutive photos.)
+            // Step 2 & 3: Pipelined CDN pre-upload (concurrency 8) + ordered instant relay!
+            // Instead of waiting for ALL 20-30 uploads to finish before sending photo #1,
+            // each photo relays to the customer the instant it (and earlier photos) are ready.
             const userJid = activeAcc.sock?.user?.id || activeAcc.sock?.authState?.creds?.me?.id;
-            const relayStartMs = Date.now();
+            const preparedSlots = new Array(bufferedImages.length).fill(null);
+            let nextRelayIdx = 0;
+            let relayRunning = false;
+            let relayDoneResolve = null;
+            const relayAllDone = new Promise((res) => { relayDoneResolve = res; });
             let firstSent = null;
             let deliveredCount = 0;
+            let cacheHits = 0;
+            let uploadDoneCount = 0;
 
-            for (let i = 0; i < preparedResults.length; i++) {
-                const entry = preparedResults[i];
-                if (!entry) continue;
-
+            const relaySingleSlot = async (i) => {
+                const entry = preparedSlots[i];
+                if (!entry) return;
                 if (entry.imageMessage) {
                     try {
                         const imgMsg = { ...entry.imageMessage };
@@ -3653,7 +3646,6 @@ async function sendWhatsAppMessage(target, text, accountId = null, mediaUrl = nu
                         deliveredCount++;
                     } catch (relayErr) {
                         console.warn(`[Album Photo #${i + 1} Relay Failed]:`, relayErr.message);
-                        // Fallback to direct sendMessage only if relay itself failed
                         const fallbackOpts = { image: entry.item.buf, mimetype: entry.item.mime };
                         if (i === 0 && !isGenericPhotoText) fallbackOpts.caption = finalText;
                         try {
@@ -3665,7 +3657,6 @@ async function sendWhatsAppMessage(target, text, accountId = null, mediaUrl = nu
                         }
                     }
                 } else {
-                    // Fallback to direct sendMessage only if pre-upload had failed for this specific photo
                     const fallbackOpts = { image: entry.item.buf, mimetype: entry.item.mime };
                     if (i === 0 && !isGenericPhotoText) fallbackOpts.caption = finalText;
                     try {
@@ -3676,13 +3667,52 @@ async function sendWhatsAppMessage(target, text, accountId = null, mediaUrl = nu
                         console.warn(`[Album Photo #${i + 1} Fallback Failed]:`, fbErr.message);
                     }
                 }
+            };
 
-                if (i < preparedResults.length - 1) {
-                    await new Promise(r => setTimeout(r, 35));
+            const drainRelayQueue = async () => {
+                if (relayRunning) return;
+                relayRunning = true;
+                try {
+                    while (nextRelayIdx < bufferedImages.length && preparedSlots[nextRelayIdx] !== null) {
+                        const idx = nextRelayIdx++;
+                        await relaySingleSlot(idx);
+                        if (idx < bufferedImages.length - 1) {
+                            await new Promise(r => setTimeout(r, 20));
+                        }
+                    }
+                } finally {
+                    relayRunning = false;
+                    if (nextRelayIdx >= bufferedImages.length && relayDoneResolve) {
+                        relayDoneResolve();
+                        relayDoneResolve = null;
+                    }
+                }
+            };
+
+            await runWithConcurrency(bufferedImages, 8, async (item, idx) => {
+                try {
+                    const prep = await prepareCachedImageMedia(activeAcc, item.buf, item.mime);
+                    if (prep.cacheHit) cacheHits++;
+                    preparedSlots[idx] = { idx, imageMessage: prep.imageMessage, item };
+                } catch (prepErr) {
+                    console.warn(`[Album Photo #${idx + 1} Pre-upload Failed]:`, prepErr.message);
+                    preparedSlots[idx] = { idx, imageMessage: null, item };
+                }
+                uploadDoneCount++;
+                drainRelayQueue();
+            });
+
+            // Flush any remaining slots if workers finished while drainRelayQueue was active
+            while (nextRelayIdx < bufferedImages.length) {
+                await drainRelayQueue();
+                if (nextRelayIdx < bufferedImages.length) {
+                    await new Promise(r => setTimeout(r, 15));
                 }
             }
+            if (relayRunning) await relayAllDone;
+
             sent = firstSent;
-            console.log(`[Outbound Album Delivered] ${deliveredCount}/${bufferedImages.length} photo(s) relayed in ${Date.now() - relayStartMs}ms (total: ${Date.now() - albumStartMs}ms) -> ${jid}`);
+            console.log(`[Outbound Album Delivered] ${deliveredCount}/${bufferedImages.length} photo(s) pipelined in ${Date.now() - albumStartMs}ms (cache hits: ${cacheHits}, uploaded: ${uploadDoneCount}) -> ${jid}`);
         } else if (bufferedImages.length === 1) {
             const sendOptions = {
                 image: bufferedImages[0].buf,
