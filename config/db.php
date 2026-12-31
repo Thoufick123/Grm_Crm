@@ -2687,7 +2687,7 @@ function seedDefaultDataIfEmpty($pdo) {
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ");
         $stmt->execute([
-            'account_1', 'GRM Garments Business Hub', 'GRM Garments Official', 'Line 1: GRM Business Central', '+91 95009 04638', '109823471928374', '982374619283745', 'QR_CODE_BRIDGE', 'CONNECTED', 'http://localhost:8080/webhook.php'
+            'account_1', 'GRM Garments Business Hub', 'GRM Garments Official', 'Line 1: GRM Business Central', 'Awaiting Link', '109823471928374', '982374619283745', 'QR_CODE_BRIDGE', 'DISCONNECTED', 'http://localhost:8080/webhook.php'
         ]);
     }
 

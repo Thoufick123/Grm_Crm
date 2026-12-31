@@ -2841,7 +2841,7 @@ async function initAccountSession(accountId, label = 'WhatsApp Account', options
                         customer_phone: callerPhone,
                         raw_caller_digits: cleanDigits,
                         masked_phone: maskedPhone,
-                        virtual_number: accountObj.connectedNumber || '+91 95009 04638',
+                        virtual_number: accountObj.connectedNumber || '',
                         status: 'RINGING',
                         voice_room_token: roomToken,
                         is_video: Boolean(call.isVideo),
@@ -3683,7 +3683,7 @@ async function initAccountSession(accountId, label = 'WhatsApp Account', options
                         const connectedDigits10 = String(accountObj.connectedNumber || '').replace(/\D/g, '').slice(-10);
                         
                         // Authorized Admin phones (Jerry +91 99435 57998, Super Admin lines, Business lines)
-                        const authorizedAdminSet = new Set(['9943557998', '8124038585', '9789660115', '8248452433', '8925972476']);
+                        const authorizedAdminSet = new Set(['9943557998', '8248452433', '8925972476']);
                         if (connectedDigits10 && connectedDigits10.length === 10) authorizedAdminSet.add(connectedDigits10);
                         if (typeof configFilePath !== 'undefined' && fs.existsSync(configFilePath)) {
                             try {

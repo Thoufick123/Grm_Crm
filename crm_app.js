@@ -37945,7 +37945,7 @@ function handleSendQuickTestToNumber() {
   }
   const phoneInput = document.getElementById('cfg-phone-number');
   let rawPhone = phoneInput ? phoneInput.value.trim() : CRM_STATE.whatsappAccount.phoneNumber;
-  if (!rawPhone) rawPhone = '9789660115';
+  if (!rawPhone) rawPhone = '';
 
   // Clean & format with +91 if needed
   let cleanDigits = rawPhone.replace(/[^0-9]/g, '');
@@ -45455,7 +45455,7 @@ function handleSocketIncomingCall(data) {
       whatsapp: data.customer_phone || ('+' + rawDigits),
       jid: `${rawDigits}@s.whatsapp.net`,
       accountId: data.account_id || 'account_1',
-      businessNumber: data.virtual_number || '+91 95009 04638',
+      businessNumber: data.virtual_number || '',
       address: '',
       city: 'Inbound Caller',
       customerType: 'Live WhatsApp Lead',
@@ -45487,7 +45487,7 @@ function handleSocketIncomingCall(data) {
         id: `Q-${new Date().getFullYear()}-${Math.floor(100000 + Math.random() * 900000)}`,
         customerId: customer.id,
         accountId: data.account_id || 'account_1',
-        businessNumber: data.virtual_number || '+91 95009 04638',
+        businessNumber: data.virtual_number || '',
         assignedTo: 'UNASSIGNED',
         status: 'NEW',
         priority: 'HIGH',
@@ -45545,7 +45545,7 @@ function handleSocketIncomingCall(data) {
   if (callIdInput) callIdInput.value = data.call_id;
   if (nameEl) nameEl.innerText = customerDisplayName;
   if (phoneEl) phoneEl.innerText = data.masked_phone || formatDisplayPhone(data.customer_phone || '');
-  if (didEl) didEl.innerText = data.virtual_number || '+91 95009 04638';
+  if (didEl) didEl.innerText = data.virtual_number || '';
   if (avatarEl) avatarEl.innerText = (customerDisplayName || 'CU').substring(0, 2).toUpperCase();
 
   if (banner) banner.classList.add('hidden');
@@ -46259,7 +46259,7 @@ async function loadMaskingSettingsAndSessions(btnEl) {
       if (statBusyStaff) statBusyStaff.innerText = m.busy_staff || 0;
 
       // Populate Configuration inputs
-      const virtNum = s.virtual_company_number || '+91 95009 04638';
+      const virtNum = s.virtual_company_number || '';
       const inputVirtual = document.getElementById('masking-config-virtual-num');
       const selTimeout = document.getElementById('masking-config-timeout');
       const selFallback = document.getElementById('masking-config-fallback');
@@ -46370,7 +46370,7 @@ function renderActiveCallsQueueTable(activeCalls) {
           <div class="text-[11px] font-mono text-slate-500">${c.masked_phone || formatDisplayPhone(c.customer_phone)}</div>
         </td>
         <td class="py-3 px-4 font-mono font-bold text-emerald-700">
-          ${c.virtual_number || '+91 95009 04638'}
+          ${c.virtual_number || ''}
         </td>
         <td class="py-3 px-4">
           <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold border ${isRinging ? 'bg-amber-100 text-amber-800 border-amber-300 animate-pulse' : 'bg-emerald-100 text-emerald-800 border-emerald-300'}">
@@ -46463,7 +46463,7 @@ function renderCallSessionsTable(sessions) {
             <div class="text-[11px] font-mono text-slate-500">${call.masked_phone || formatDisplayPhone(call.customer_phone || '')}</div>
           </td>
           <td class="py-3 px-4 font-mono font-bold text-emerald-700">
-            ${call.virtual_number || '+91 95009 04638'}
+            ${call.virtual_number || ''}
           </td>
           <td class="py-3 px-4">
             <span class="px-2 py-0.5 bg-slate-100 text-slate-700 rounded-md font-semibold text-[11px]">
@@ -46557,7 +46557,7 @@ function renderCallSessionsTable(sessions) {
             </div>
             <div class="text-right">
               <div class="text-[10px] text-slate-400 font-medium">${createdDate}</div>
-              <div class="text-[10px] font-semibold text-emerald-700 font-mono mt-0.5">${call.virtual_number || '+91 95009 04638'}</div>
+              <div class="text-[10px] font-semibold text-emerald-700 font-mono mt-0.5">${call.virtual_number || ''}</div>
             </div>
           </div>
 
@@ -46948,7 +46948,7 @@ async function saveMaskingConfigurationForm(event) {
     
     return;
   }
-  const virtNum = document.getElementById('masking-config-virtual-num')?.value?.trim() || '+91 95009 04638';
+  const virtNum = document.getElementById('masking-config-virtual-num')?.value?.trim() || '';
   const timeout = parseInt(document.getElementById('masking-config-timeout')?.value || '30');
   const fallback = document.getElementById('masking-config-fallback')?.value || 'RETURN_TO_POOL';
   const recording = document.getElementById('masking-config-recording')?.checked ? 1 : 0;
