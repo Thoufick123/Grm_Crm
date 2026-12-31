@@ -1815,6 +1815,9 @@ async function forwardToCRM(data, attempt = 1) {
         if (attempt < 3) {
             const delayMs = attempt === 1 ? 2000 : 5000;
             setTimeout(() => { forwardToCRM(data, attempt + 1).catch(() => {}); }, delayMs);
+        } else {
+            const failedId = data.id || data.message_uid;
+            if (failedId) PROCESSED_MESSAGE_IDS.delete(failedId);
         }
         return false;
     } catch (e) {
@@ -1823,6 +1826,9 @@ async function forwardToCRM(data, attempt = 1) {
         if (attempt < 3) {
             const delayMs = attempt === 1 ? 2000 : 5000;
             setTimeout(() => { forwardToCRM(data, attempt + 1).catch(() => {}); }, delayMs);
+        } else {
+            const failedId = data.id || data.message_uid;
+            if (failedId) PROCESSED_MESSAGE_IDS.delete(failedId);
         }
         return false;
     }

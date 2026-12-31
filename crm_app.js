@@ -5281,7 +5281,7 @@ function applyAuthoritativeDatabaseState(data) {
       }
     }
   });
-  if (CRM_STATE?.whatsappAccount?.phoneNumber && CRM_STATE.whatsappAccount.status === 'CONNECTED' && (typeof isStaffMobile !== 'function' || !isStaffMobile(CRM_STATE.whatsappAccount.phoneNumber))) {
+  if (internalBusinessPhones.length === 0 && CRM_STATE?.whatsappAccount?.phoneNumber && CRM_STATE.whatsappAccount.status === 'CONNECTED' && (typeof isStaffMobile !== 'function' || !isStaffMobile(CRM_STATE.whatsappAccount.phoneNumber))) {
     const mainDigits = CRM_STATE.whatsappAccount.phoneNumber.replace(/[^0-9]/g, '');
     if (mainDigits.length >= 10) internalBusinessPhones.push(mainDigits.slice(-10));
   }

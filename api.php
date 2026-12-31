@@ -1659,8 +1659,9 @@ if ($action === 'get_state' || $action === 'get_all') {
             } catch (Exception $eSelfHeal) {}
         }
 
-        // Identify genuine company business line phone numbers so they NEVER appear as customers
-        // Note: Staff mobiles and genuine customer phone numbers are strictly preserved!
+        // Identify genuine currently-connected business line phone numbers so they NEVER appear as customers.
+        // Only fall back to legacy whatsapp_account_config.json when no live connected lines exist in MySQL,
+        // so stale config numbers (e.g. old test/brand numbers) never hide real customer chats.
         $businessPhones10 = [];
         foreach ($waAccounts as $wa) {
             if (!empty($wa['phone_number']) && ($wa['status'] ?? '') === 'CONNECTED' && $wa['phone_number'] !== 'Awaiting Link') {
@@ -1670,15 +1671,17 @@ if ($action === 'get_state' || $action === 'get_all') {
                 }
             }
         }
-        if (!empty($cfgPhone)) {
-            $cp = preg_replace('/[^0-9]/', '', $cfgPhone);
-            if (strlen($cp) >= 10) $businessPhones10[] = substr($cp, -10);
-        }
-        if (!empty($cfgData['connected_lines']) && is_array($cfgData['connected_lines'])) {
-            foreach ($cfgData['connected_lines'] as $cl) {
-                if (!empty($cl['phone_number']) && ($cl['status'] ?? '') === 'CONNECTED' && $cl['phone_number'] !== 'Awaiting Link') {
-                    $cp = preg_replace('/[^0-9]/', '', $cl['phone_number']);
-                    if (strlen($cp) >= 10) $businessPhones10[] = substr($cp, -10);
+        if (empty($businessPhones10)) {
+            if (!empty($cfgPhone)) {
+                $cp = preg_replace('/[^0-9]/', '', $cfgPhone);
+                if (strlen($cp) >= 10) $businessPhones10[] = substr($cp, -10);
+            }
+            if (!empty($cfgData['connected_lines']) && is_array($cfgData['connected_lines'])) {
+                foreach ($cfgData['connected_lines'] as $cl) {
+                    if (!empty($cl['phone_number']) && ($cl['status'] ?? '') === 'CONNECTED' && $cl['phone_number'] !== 'Awaiting Link') {
+                        $cp = preg_replace('/[^0-9]/', '', $cl['phone_number']);
+                        if (strlen($cp) >= 10) $businessPhones10[] = substr($cp, -10);
+                    }
                 }
             }
         }
