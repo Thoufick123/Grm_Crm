@@ -4410,13 +4410,269 @@ async function sendWhatsAppMessage(target, text, accountId = null, mediaUrl = nu
         throw new Error('Recipient JID cannot be the connected WhatsApp account itself.');
     }
 
-    await ensureRecipientDevicesFresh(activeAcc.sock, jid, activeAcc.id);
-
     // Send exact message from CRM without duplicate brand wrapping or bottom tagline
     let finalText = typeof text === 'string' ? text.trim() : String(text || '');
     const isGenericPhotoText = !finalText || finalText === '[Photo Attachment]' || finalText === '[Photo]' || /^\[Photo Album/i.test(finalText);
     const mediaList = normalizeMediaList(mediaUrl, mediaUrls);
     const primaryMedia = mediaList[0] || (typeof mediaUrl === 'string' ? mediaUrl : null);
+
+    // Fast async bulk path: return 200 OK in <20ms so CRM UI unblocks instantly while download + WebP->JPEG + #1..#N run in background
+    if (mediaList.length > 1 && meta?.asyncBulk !== false) {
+        const albumStartMs = Date.now();
+        const bulkAcc = activeAcc;
+        const bulkMeta = {
+            message_uid: meta?.message_uid || null,
+            temp_client_id: meta?.temp_client_id || null
+        };
+        setImmediate(async () => {
+            const diagEntry = {
+                account_id: bulkAcc.id,
+                target_jid: jid,
+                requested: mediaList.length,
+                downloaded: 0,
+                delivered: 0,
+                failed: 0,
+                errors: []
+            };
+            const emitBulkFail = (statusCode, reason) => {
+                diagEntry.ms = Date.now() - albumStartMs;
+                pushDiagEvent('bulkSend', { ...diagEntry, status: statusCode });
+                io.emit('bulk_send:result', {
+                    status: statusCode,
+                    account_id: bulkAcc.id,
+                    message_uid: bulkMeta.message_uid,
+                    temp_client_id: bulkMeta.temp_client_id,
+                    parent_wa_msg_id: null,
+                    remote_jid: jid,
+                    requested: diagEntry.requested,
+                    downloaded: diagEntry.downloaded,
+                    delivered: 0,
+                    failed: diagEntry.requested,
+                    errors: diagEntry.errors.slice(0, 5),
+                    ms: diagEntry.ms
+                });
+                const failPayload = {
+                    message_uid: bulkMeta.message_uid,
+                    temp_client_id: bulkMeta.temp_client_id,
+                    account_id: bulkAcc.id,
+                    remote_jid: jid,
+                    status: 'FAILED',
+                    error: reason
+                };
+                io.emit('message_status_update', failPayload);
+                io.emit('message:status', { ...failPayload, status: 'failed' });
+                if (bulkMeta.message_uid || bulkMeta.temp_client_id) {
+                    callCrmApi('update_message_status', {
+                        message_uid: bulkMeta.message_uid || '',
+                        temp_client_id: bulkMeta.temp_client_id || '',
+                        account_id: bulkAcc.id,
+                        remote_jid: jid,
+                        status: 'FAILED'
+                    }).catch(() => {});
+                }
+            };
+
+            try {
+                await ensureRecipientDevicesFresh(bulkAcc.sock, jid, bulkAcc.id);
+                const loadedResults = await runWithConcurrency(mediaList, 4, async (mItem, idx) => {
+                    try {
+                        const buf = await getImageBuffer(mItem);
+                        if (buf && buf.length > 0) return { buf, mime: detectImageMime(buf), idx };
+                        diagEntry.errors.push(`#${idx + 1}: empty buffer`);
+                        return null;
+                    } catch (dlErr) {
+                        diagEntry.errors.push(`#${idx + 1}: ${dlErr.message}`);
+                        return null;
+                    }
+                });
+                const bufferedImages = loadedResults.filter(Boolean);
+                diagEntry.downloaded = bufferedImages.length;
+                if (bufferedImages.length === 0) {
+                    emitBulkFail('DOWNLOAD_FAILED', `Failed to download all ${mediaList.length} photos`);
+                    return;
+                }
+
+                const sendOnePhoto = async (item, isFirst) => {
+                    const thumbMeta = await buildImageThumbAndDims(item.buf, item.mime);
+                    const finalBuf = thumbMeta?.convertedBuf || item.buf;
+                    const finalMime = thumbMeta?.convertedMime || item.mime;
+                    const sendOptions = {
+                        image: finalBuf,
+                        mimetype: finalMime,
+                        ...(thumbMeta ? { jpegThumbnail: thumbMeta.jpegThumbnail, width: thumbMeta.width, height: thumbMeta.height } : {})
+                    };
+                    if (isFirst && !isGenericPhotoText) sendOptions.caption = finalText;
+                    const retryDelays = [500, 1500];
+                    for (let att = 1; att <= 3; att++) {
+                        try {
+                            const msgSent = await bulkAcc.sock.sendMessage(jid, sendOptions);
+                            if (msgSent) {
+                                cacheWaMessage(bulkAcc.id, msgSent);
+                                const im = msgSent?.message?.imageMessage || null;
+                                pushDiagEvent('sendTrace', {
+                                    kind: 'bulk_image',
+                                    idx: item.idx + 1,
+                                    account_id: bulkAcc.id,
+                                    jid,
+                                    msg_id: msgSent?.key?.id || null,
+                                    remote_jid: msgSent?.key?.remoteJid || null,
+                                    width: im?.width || sendOptions.width || null,
+                                    height: im?.height || sendOptions.height || null,
+                                    thumb_len: im?.jpegThumbnail?.length || sendOptions.jpegThumbnail?.length || 0,
+                                    file_len: Number(im?.fileLength || 0) || finalBuf.length,
+                                    has_url: Boolean(im?.url),
+                                    has_direct_path: Boolean(im?.directPath),
+                                    mimetype: im?.mimetype || sendOptions.mimetype
+                                });
+                                return msgSent;
+                            }
+                        } catch (sendErr) {
+                            if (att === 3) diagEntry.errors.push(`send#${item.idx + 1}: ${sendErr.message}`);
+                            else await new Promise(r => setTimeout(r, retryDelays[att - 1]));
+                        }
+                    }
+                    return null;
+                };
+
+                const registerChildPhotoId = async (parentWaId, childWaId, photoIndex, accId) => {
+                    if (!childWaId) return false;
+                    PROCESSED_MESSAGE_IDS.add(childWaId);
+                    const body = {
+                        parent_wa_msg_id: parentWaId || null,
+                        message_uid: bulkMeta.message_uid,
+                        temp_client_id: bulkMeta.temp_client_id,
+                        child_wa_msg_id: childWaId,
+                        account_id: accId,
+                        photo_index: photoIndex,
+                        status: 'SENT'
+                    };
+                    for (let att = 1; att <= 2; att++) {
+                        try {
+                            const r = await callCrmApi('register_bulk_child_id', body);
+                            if (r && r.status === 'success' && r.result === 'registered') {
+                                flushPendingReceipt(accId, childWaId).catch(() => {});
+                                return true;
+                            }
+                            if (att === 1 && r && r.result === 'parent_not_found') {
+                                await new Promise(res => setTimeout(res, 2000));
+                                continue;
+                            }
+                            break;
+                        } catch (e) {
+                            if (att === 1) await new Promise(res => setTimeout(res, 1500));
+                        }
+                    }
+                    return false;
+                };
+
+                const firstSent = await sendOnePhoto(bufferedImages[0], true);
+                if (!firstSent) {
+                    emitBulkFail('FIRST_SEND_FAILED', `WhatsApp failed to deliver Photo #1 to ${jid}`);
+                    return;
+                }
+                const parentWaId = firstSent?.key?.id || null;
+                const parentKey = firstSent?.key ? {
+                    id: firstSent.key.id || null,
+                    remoteJid: firstSent.key.remoteJid || jid,
+                    fromMe: typeof firstSent.key.fromMe === 'boolean' ? firstSent.key.fromMe : true,
+                    ...(firstSent.key.participant ? { participant: firstSent.key.participant } : {})
+                } : null;
+                if (parentWaId) {
+                    PROCESSED_MESSAGE_IDS.add(parentWaId);
+                    const sentPayload = {
+                        message_uid: bulkMeta.message_uid || parentWaId,
+                        temp_client_id: bulkMeta.temp_client_id,
+                        whatsapp_msg_id: parentWaId,
+                        remote_jid: parentKey?.remoteJid || jid,
+                        account_id: bulkAcc.id,
+                        status: 'SENT'
+                    };
+                    io.emit('message_status_update', sentPayload);
+                    io.emit('message:status', { ...sentPayload, status: 'sent' });
+                    persistOutboundWaIdWithRetry({
+                        temp_client_id: bulkMeta.temp_client_id,
+                        message_uid: bulkMeta.message_uid,
+                        whatsapp_msg_id: parentWaId,
+                        whatsapp_key: parentKey,
+                        remote_jid: parentKey?.remoteJid || jid,
+                        account_id: bulkAcc.id
+                    }, bulkAcc.id, parentWaId).catch(() => {});
+                }
+
+                diagEntry.delivered = 1;
+                diagEntry.failed = Math.max(0, diagEntry.requested - diagEntry.downloaded);
+                diagEntry.registered_children = 0;
+
+                const photoSpacingMs = mediaList.length >= 10 ? 450 : 300;
+                const remaining = bufferedImages.slice(1);
+                const regTasks = [];
+                for (let i = 0; i < remaining.length; i++) {
+                    if (!bulkAcc || !bulkAcc.sock || bulkAcc.status !== 'CONNECTED') {
+                        diagEntry.failed += (remaining.length - i);
+                        diagEntry.errors.push(`socket disconnected at photo #${i + 2}`);
+                        break;
+                    }
+                    await new Promise(r => setTimeout(r, photoSpacingMs));
+                    const okMsg = await sendOnePhoto(remaining[i], false);
+                    if (okMsg) {
+                        diagEntry.delivered++;
+                        const childWaId = okMsg?.key?.id || null;
+                        if (childWaId) {
+                            regTasks.push(
+                                registerChildPhotoId(parentWaId, childWaId, remaining[i].idx + 1, bulkAcc.id)
+                                    .then((ok) => { if (ok) diagEntry.registered_children++; })
+                            );
+                        }
+                    } else {
+                        diagEntry.failed++;
+                    }
+                }
+                if (regTasks.length > 0) await Promise.allSettled(regTasks);
+                diagEntry.ms = Date.now() - albumStartMs;
+                if (diagEntry.errors.length > 10) diagEntry.errors = diagEntry.errors.slice(0, 10);
+                const finalBulkStatus = diagEntry.failed === 0 ? 'ALL_DELIVERED' : 'PARTIAL_FAILURE';
+                console.log(`[Outbound Async Album Finished] ${diagEntry.delivered}/${diagEntry.requested} delivered (failed: ${diagEntry.failed}, children: ${diagEntry.registered_children}) in ${diagEntry.ms}ms -> ${jid}`);
+                pushDiagEvent('bulkSend', { ...diagEntry, status: finalBulkStatus });
+                io.emit('bulk_send:result', {
+                    status: finalBulkStatus,
+                    account_id: bulkAcc.id,
+                    message_uid: bulkMeta.message_uid,
+                    temp_client_id: bulkMeta.temp_client_id,
+                    parent_wa_msg_id: parentWaId,
+                    remote_jid: jid,
+                    requested: diagEntry.requested,
+                    downloaded: diagEntry.downloaded,
+                    delivered: diagEntry.delivered,
+                    failed: diagEntry.failed,
+                    registered_children: diagEntry.registered_children,
+                    errors: diagEntry.errors.slice(0, 5),
+                    ms: diagEntry.ms
+                });
+            } catch (asyncErr) {
+                diagEntry.errors.push(asyncErr.message);
+                emitBulkFail('ERROR', asyncErr.message);
+            }
+        });
+
+        return {
+            status: 'success',
+            queued: true,
+            message_status: 'SENDING',
+            message_id: null,
+            whatsapp_msg_id: null,
+            whatsapp_key: null,
+            remote_jid: jid,
+            account_id: activeAcc.id,
+            sender_phone: activeAcc.connectedNumber,
+            jid,
+            recipient: target,
+            media_url: JSON.stringify(mediaList),
+            media_urls: mediaList,
+            timestamp: new Date().toISOString()
+        };
+    }
+
+    await ensureRecipientDevicesFresh(activeAcc.sock, jid, activeAcc.id);
 
     let sent = null;
     const isAudioMsg = (mediaList.length === 1 && typeof primaryMedia === 'string' && (primaryMedia.includes('audio') || primaryMedia.includes('.mp3') || primaryMedia.includes('.ogg') || primaryMedia.includes('.webm') || primaryMedia.includes('.wav') || primaryMedia.includes('/voice/') || primaryMedia.startsWith('data:audio')));

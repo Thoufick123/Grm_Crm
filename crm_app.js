@@ -2947,7 +2947,7 @@ function initSocketIO() {
 
     // Real-time Chat Read Status Sync (Respects isolated per-user unread tracking)
     SOCKET_IO.on('chat:read_status', (data) => {
-      console.log('⚡ [Socket.IO Chat Read Status Received]:', data);
+      if (window.DEBUG_SOCKET_READ) console.log('⚡ [Socket.IO Chat Read Status Received]:', data);
       if (!data || !data.customer_id) return;
       const curUser = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER) ? CURRENT_USER : ((typeof CRM_AUTH_SESSION !== 'undefined' && CRM_AUTH_SESSION) ? CRM_AUTH_SESSION : null);
       const currentUserId = curUser ? (curUser.id || curUser.staff_id || curUser.username || 'admin') : 'admin';
@@ -17259,8 +17259,11 @@ async function handleSendMessage(event) {
   }
 
   const photoCountForLoader = isMultiPhoto ? attachedMediaList.length : 0;
-  if (photoCountForLoader > 1 && typeof window.setBulkSendLoaderState === 'function') {
-    window.setBulkSendLoaderState('loading', photoCountForLoader);
+  // Clear tray & unlock composer immediately once all multi-photo files are already uploaded; FAILED + Retry handles any background error
+  if (photoCountForLoader > 1) {
+    input.value = '';
+    clearChatAttachedImage();
+    window._isSendingChatMessage = false;
   }
   const sendPromise = dispatchWhatsAppOutbound(
     destPhone,
@@ -17279,23 +17282,23 @@ async function handleSendMessage(event) {
     sendPromise
       .then((ok) => {
         if (ok) {
-          if (pendingPhotos.length > 0) {
+          if (pendingPhotos.length === 1) {
             input.value = '';
             clearChatAttachedImage();
           }
           if (photoCountForLoader > 1 && typeof window.setBulkSendLoaderState === 'function') {
-            window.setBulkSendLoaderState('done', photoCountForLoader);
+            window.setBulkSendLoaderState('queued', photoCountForLoader);
           }
         } else {
-          // Keep photos & caption intact in tray so staff can immediately retry!
-          if (!pendingPhotos.length && !input.value) input.value = prevInputText;
+          // Keep single-photo or caption intact if synchronous dispatch failed
+          if (pendingPhotos.length <= 1 && !input.value) input.value = prevInputText;
           if (photoCountForLoader > 1 && typeof window.setBulkSendLoaderState === 'function') {
             window.setBulkSendLoaderState('error', photoCountForLoader, { error: newMsg._sendError || 'Failed to send — please retry' });
           }
         }
       })
       .catch((err) => {
-        if (!pendingPhotos.length && !input.value) input.value = prevInputText;
+        if (pendingPhotos.length <= 1 && !input.value) input.value = prevInputText;
         if (photoCountForLoader > 1 && typeof window.setBulkSendLoaderState === 'function') {
           window.setBulkSendLoaderState('error', photoCountForLoader, { error: err?.message || 'Failed to send — please retry' });
         }
@@ -17364,6 +17367,24 @@ window.setBulkSendLoaderState = function (state, count, extra) {
     banner.id = 'bulk-send-live-banner';
     banner.className = 'hidden mb-2 px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-2 border shadow-2xs transition-all';
     bar.insertBefore(banner, bar.firstChild);
+  }
+
+  if (state === 'queued') {
+    if (btn) {
+      btn.disabled = false;
+      btn.classList.remove('opacity-80', 'cursor-wait');
+      btn.title = 'Send message';
+    }
+    if (iconEl) {
+      iconEl.textContent = 'send';
+      iconEl.classList.remove('animate-spin');
+    }
+    if (banner) {
+      banner.className = 'mb-2 px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-2 border border-sky-300 bg-sky-50 text-sky-800 shadow-2xs';
+      banner.innerHTML = `<span class="material-symbols-outlined text-[16px] text-sky-600">bolt</span><span>Sending ${count} photos in background — you can keep chatting</span>`;
+    }
+    window._bulkSendLoaderTimer = setTimeout(() => window.setBulkSendLoaderState('idle', 0), 2500);
+    return;
   }
 
   if (state === 'loading') {
