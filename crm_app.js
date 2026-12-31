@@ -10628,9 +10628,11 @@ function renderChatMessages() {
                 const stUpper = String(msg.status || '').trim().toUpperCase();
                 const tickAttrs = `data-wa-msg-id="${escapeHtml(String(msg.whatsapp_msg_id || msg.message_uid || ''))}" data-wa-uid="${escapeHtml(String(msg.message_uid || ''))}" data-wa-temp-id="${escapeHtml(String(msg.temp_client_id || ''))}" data-wa-account-id="${escapeHtml(String(msg.account_id || 'account_1'))}"`;
                 if (stUpper === 'FAILED') {
-                  return `<span class="inline-flex items-center gap-0.5 text-rose-500 font-bold" title="Delivery Failed: WhatsApp Line Disconnected" ${tickAttrs}>
+                  const errTip = escapeHtml(String(msg._sendError || 'Delivery Failed — click Retry to resend'));
+                  return `<span class="inline-flex items-center gap-1 text-rose-600 font-bold" title="${errTip}" ${tickAttrs}>
                     <span class="material-symbols-outlined text-[13px] wa-tick-icon">error</span>
                     <span class="text-[9px]">Failed</span>
+                    <button type="button" onclick="event.stopPropagation(); if(typeof window.retryFailedChatMessage==='function') window.retryFailedChatMessage('${escapeHtml(String(msgId))}');" class="ml-0.5 px-1.5 py-0.2 rounded bg-rose-100 hover:bg-rose-200 border border-rose-300 text-rose-700 text-[9px] font-bold cursor-pointer transition" title="${errTip}">Retry</button>
                   </span>`;
                 }
                 if (stUpper === 'READ' || stUpper === 'PLAYED') {
@@ -16109,7 +16111,46 @@ async function dispatchWhatsAppOutbound(phone, text, msgRef, jid = null, account
     }
   }
 
-  // 2. HTTP Fallback to Node.js Bridge
+  let lastSendError = '';
+  const _setMsgFailed = (errMsg) => {
+    const cleanErr = String(errMsg || lastSendError || 'Failed to send to WhatsApp').trim();
+    if (msgRef) {
+      msgRef.status = 'FAILED';
+      msgRef._sendError = cleanErr;
+    }
+    updateMessageStatusOnBackend((msgRef && msgRef.message_uid) || msgUid, 'FAILED', targetAccId, (msgRef && msgRef.temp_client_id) || msgUid);
+    const sEl = document.getElementById('chat-messages-stream');
+    if (sEl) sEl._lastRenderedFingerprint = null;
+    if (typeof renderChatMessages === 'function') renderChatMessages();
+    if (!silent) {
+      if (typeof window.setBulkSendLoaderState === 'function' && isMultiPhoto) {
+        window.setBulkSendLoaderState('error', resolvedMediaList.length, { error: cleanErr });
+      } else if (typeof CRMNotification === 'function') {
+        CRMNotification(cleanErr, 'error');
+      } else {
+        console.error('[WhatsApp Send Failed]:', cleanErr);
+      }
+    }
+    return false;
+  };
+  const _setMsgSuccess = (resObj) => {
+    if (msgRef) {
+      delete msgRef._sendError;
+      const ackStatus = resObj.message_status || 'SENT';
+      msgRef.status = typeof window.mergeMonotonicWaStatus === 'function'
+        ? window.mergeMonotonicWaStatus(msgRef.status, ackStatus)
+        : ackStatus;
+    }
+    if (typeof window.reconcileOutboundMessageIdentity === 'function') {
+      window.reconcileOutboundMessageIdentity(effectiveCustId, (msgRef && msgRef.temp_client_id) || msgUid, resObj);
+    }
+    const sEl = document.getElementById('chat-messages-stream');
+    if (sEl) sEl._lastRenderedFingerprint = null;
+    if (typeof renderChatMessages === 'function') renderChatMessages();
+    return true;
+  };
+
+  // 2. HTTP Send to Node.js Bridge (primary path for multi-photo albums & Socket.IO fallback)
   try {
     let resp = await fetch(`${getBridgeBaseUrl()}/api/send`, {
       method: 'POST',
@@ -16123,43 +16164,28 @@ async function dispatchWhatsAppOutbound(phone, text, msgRef, jid = null, account
         media_url: isMultiPhoto ? null : (targetBase64 || absoluteMediaUrl),
         mediaUrls: isMultiPhoto ? absoluteMediaUrls : undefined,
         mediaData: isMultiPhoto ? null : targetBase64,
-        mediaDataList: isMultiPhoto ? undefined : bridgeSendMediaUrls,
+        mediaDataList: undefined,
         customerId: effectiveCustId,
         message_uid: msgUid,
         temp_client_id: (msgRef && msgRef.temp_client_id) ? msgRef.temp_client_id : msgUid
       })
     });
-    let result = await resp.json();
-    if (result && result.status === 'success') {
-      if (msgRef) {
-        const ackStatus = result.message_status || 'SENT';
-        msgRef.status = typeof window.mergeMonotonicWaStatus === 'function'
-          ? window.mergeMonotonicWaStatus(msgRef.status, ackStatus)
-          : ackStatus;
-      }
-      if (typeof window.reconcileOutboundMessageIdentity === 'function') {
-        window.reconcileOutboundMessageIdentity(effectiveCustId, (msgRef && msgRef.temp_client_id) || msgUid, result);
-      }
-      if (typeof renderChatMessages === 'function') renderChatMessages();
-      // Routine delivery toast suppressed: ticks on chat bubble indicate send/delivery cleanly
-      return true;
+    let result = await resp.json().catch(() => null);
+    if (resp.ok && result && result.status === 'success') {
+      return _setMsgSuccess(result);
     } else {
-      console.warn('[Bridge Send Notice]:', result);
-      if (result && result.message && (result.message.includes('No WhatsApp account') || result.message.includes('scan QR code'))) {
-        if (msgRef) msgRef.status = 'FAILED';
-        updateMessageStatusOnBackend((msgRef && msgRef.message_uid) || msgUid, 'FAILED', targetAccId, (msgRef && msgRef.temp_client_id) || msgUid);
-        if (typeof renderChatMessages === 'function') renderChatMessages();
-        if (!silent) {
-          
-        }
-        return false;
+      lastSendError = (result && result.message) ? `Bridge HTTP ${resp.status}: ${result.message}` : `Bridge HTTP ${resp.status}`;
+      console.warn('[Bridge Send Notice]:', lastSendError, result);
+      if (resp.status === 409 || (result && result.message && (result.message.includes('No WhatsApp account') || result.message.includes('scan QR code') || result.message.includes('not connected')))) {
+        return _setMsgFailed(lastSendError);
       }
     }
   } catch (err) {
+    lastSendError = `Bridge network error: ${err?.message || err}`;
     console.warn('[Bridge Direct HTTP Error]:', err);
   }
 
-  // 3. Fallback via PHP backend proxy
+  // 3. Fallback via PHP backend proxy (uses uploaded HTTP mediaUrls cleanly)
   try {
     let fResp = await fetch('api.php?action=send_message', {
       method: 'POST',
@@ -16175,39 +16201,24 @@ async function dispatchWhatsAppOutbound(phone, text, msgRef, jid = null, account
         mediaUrls: isMultiPhoto ? resolvedMediaList : undefined,
         media_data: isMultiPhoto ? null : targetBase64,
         mediaData: isMultiPhoto ? null : targetBase64,
-        media_data_list: hasFallbackBase64 ? resolvedBase64List : undefined,
-        mediaDataList: hasFallbackBase64 ? resolvedBase64List : undefined,
         customerId: effectiveCustId,
         message_uid: msgUid,
         temp_client_id: (msgRef && msgRef.temp_client_id) ? msgRef.temp_client_id : msgUid
       })
     });
-    let fResult = await fResp.json();
-    if (fResult && fResult.status === 'success') {
-      if (msgRef) {
-        const ackStatus = fResult.message_status || 'SENT';
-        msgRef.status = typeof window.mergeMonotonicWaStatus === 'function'
-          ? window.mergeMonotonicWaStatus(msgRef.status, ackStatus)
-          : ackStatus;
-      }
-      if (typeof window.reconcileOutboundMessageIdentity === 'function') {
-        window.reconcileOutboundMessageIdentity(effectiveCustId, (msgRef && msgRef.temp_client_id) || msgUid, fResult);
-      }
-      if (typeof renderChatMessages === 'function') renderChatMessages();
-      // Routine delivery toast suppressed: ticks on chat bubble indicate send/delivery cleanly
-      return true;
+    let fResult = await fResp.json().catch(() => null);
+    if (fResp.ok && fResult && fResult.status === 'success') {
+      return _setMsgSuccess(fResult);
     }
+    const phpErr = (fResult && fResult.message) ? `CRM HTTP ${fResp.status}: ${fResult.message}` : `CRM HTTP ${fResp.status}`;
+    lastSendError = lastSendError ? `${lastSendError} | ${phpErr}` : phpErr;
   } catch (e) {
+    const netErr = `CRM proxy error: ${e?.message || e}`;
+    lastSendError = lastSendError ? `${lastSendError} | ${netErr}` : netErr;
     console.warn('[PHP Send Proxy Error]:', e);
   }
 
-  if (msgRef) msgRef.status = 'FAILED';
-  updateMessageStatusOnBackend((msgRef && msgRef.message_uid) || msgUid, 'FAILED', targetAccId, (msgRef && msgRef.temp_client_id) || msgUid);
-  if (typeof renderChatMessages === 'function') renderChatMessages();
-  if (!silent) {
-    
-  }
-  return false;
+  return _setMsgFailed(lastSendError);
 }
 
 function formatOutboundBrandMessage(text) {
@@ -16222,11 +16233,123 @@ function formatOutboundBrandMessage(text) {
   return text;
 }
 
-// 1:1 Live Chat Multi-Photo Attachment Controller
+// 1:1 Live Chat Multi-Photo Attachment Controller (Concurrency-capped uploads, zero silent drops)
 const MAX_CHAT_BULK_IMAGES = 30;
+const MAX_CHAT_UPLOAD_CONCURRENCY = 3;
 let _CHAT_BULK_LIMIT_ALERTED = false;
+let _CHAT_UPLOAD_ACTIVE = 0;
+let _CHAT_UPLOAD_QUEUE = [];
 let CHAT_ATTACHED_IMAGE_DATA = null;
 let CHAT_ATTACHED_IMAGES = [];
+
+function _syncChatSendButtonUploadState() {
+  const btn = document.getElementById('btn-send-chat');
+  if (!btn) return;
+  if (CHAT_ATTACHED_IMAGES.length === 0) {
+    if (btn.dataset.uploadLocked === '1') {
+      delete btn.dataset.uploadLocked;
+      btn.disabled = false;
+      btn.classList.remove('opacity-60', 'cursor-not-allowed');
+      btn.title = 'Send message';
+    }
+    return;
+  }
+  const pending = CHAT_ATTACHED_IMAGES.filter(it => it.uploadStatus === 'queued' || it.uploadStatus === 'uploading').length;
+  const failed = CHAT_ATTACHED_IMAGES.filter(it => it.uploadStatus === 'failed').length;
+  if (pending > 0 || failed > 0) {
+    btn.dataset.uploadLocked = '1';
+    btn.disabled = true;
+    btn.classList.add('opacity-60', 'cursor-not-allowed');
+    btn.title = pending > 0 ? `Uploading ${CHAT_ATTACHED_IMAGES.length - pending - failed}/${CHAT_ATTACHED_IMAGES.length} photo(s)…` : `${failed} photo(s) failed to upload — retry or remove`;
+  } else {
+    delete btn.dataset.uploadLocked;
+    btn.disabled = false;
+    btn.classList.remove('opacity-60', 'cursor-not-allowed');
+    btn.title = `Send ${CHAT_ATTACHED_IMAGES.length} photo(s)`;
+  }
+}
+
+async function _uploadSingleChatImageWithRetry(entry) {
+  const safeName = ((entry.name || 'image').replace(/\.[^.]+$/, '') + '.jpg');
+  let lastErr = 'Upload failed';
+  for (let att = 1; att <= 2; att++) {
+    try {
+      let uploadFile = entry.blob;
+      if (!uploadFile && entry.dataUrl) {
+        const bRes = await fetch(entry.dataUrl);
+        uploadFile = await bRes.blob();
+        entry.blob = uploadFile;
+      }
+      if (!uploadFile) throw new Error('Image buffer unavailable');
+      const formData = new FormData();
+      formData.append('image', uploadFile, safeName);
+      const res = await fetch('api.php?action=upload_chat_attachment', {
+        method: 'POST',
+        body: formData
+      });
+      const json = await res.json().catch(() => null);
+      const u = json?.url || json?.media_url;
+      if (res.ok && json && json.status === 'success' && u) {
+        entry.serverUrl = u;
+        entry.uploadStatus = 'ready';
+        entry.uploadError = null;
+        return u;
+      }
+      lastErr = (json && json.message) ? `HTTP ${res.status}: ${json.message}` : `HTTP ${res.status}`;
+    } catch (err) {
+      lastErr = err?.message || 'Network error';
+    }
+    if (att === 1) await new Promise(r => setTimeout(r, 800));
+  }
+  entry.uploadStatus = 'failed';
+  entry.uploadError = lastErr;
+  console.warn(`[Chat Image Upload Failed] ${entry.name}: ${lastErr}`);
+  return null;
+}
+
+function _pumpChatImageUploads() {
+  while (_CHAT_UPLOAD_ACTIVE < MAX_CHAT_UPLOAD_CONCURRENCY && _CHAT_UPLOAD_QUEUE.length > 0) {
+    const entry = _CHAT_UPLOAD_QUEUE.shift();
+    if (!entry || !CHAT_ATTACHED_IMAGES.some(it => it.id === entry.id)) continue;
+    if (entry.uploadStatus === 'ready') continue;
+    _CHAT_UPLOAD_ACTIVE++;
+    entry.uploadStatus = 'uploading';
+    entry.uploadError = null;
+    renderChatAttachedImagesPreview();
+    _uploadSingleChatImageWithRetry(entry)
+      .then((url) => {
+        if (typeof entry._resolveUpload === 'function') entry._resolveUpload(url);
+      })
+      .finally(() => {
+        _CHAT_UPLOAD_ACTIVE--;
+        if (CHAT_ATTACHED_IMAGES.some(it => it.id === entry.id)) renderChatAttachedImagesPreview();
+        _pumpChatImageUploads();
+      });
+  }
+}
+
+function enqueueChatImageUpload(entry) {
+  entry.uploadStatus = 'queued';
+  entry.uploadError = null;
+  entry.uploadPromise = new Promise((res) => { entry._resolveUpload = res; });
+  if (!_CHAT_UPLOAD_QUEUE.some(it => it.id === entry.id)) {
+    _CHAT_UPLOAD_QUEUE.push(entry);
+  }
+  _pumpChatImageUploads();
+}
+
+window.retryFailedChatImageUploads = function () {
+  const failedItems = CHAT_ATTACHED_IMAGES.filter(it => it && it.uploadStatus === 'failed');
+  failedItems.forEach(item => enqueueChatImageUpload(item));
+  renderChatAttachedImagesPreview();
+};
+
+window.retryChatImageItem = function (itemId) {
+  const item = CHAT_ATTACHED_IMAGES.find(it => String(it.id) === String(itemId));
+  if (!item) return;
+  enqueueChatImageUpload(item);
+  renderChatAttachedImagesPreview();
+};
 
 function renderChatAttachedImagesPreview() {
   const strip = document.getElementById('chat-attached-image-preview');
@@ -16235,6 +16358,7 @@ function renderChatAttachedImagesPreview() {
   const countBadge = document.getElementById('chat-attached-count-badge');
 
   CHAT_ATTACHED_IMAGE_DATA = CHAT_ATTACHED_IMAGES[0] || null;
+  _syncChatSendButtonUploadState();
 
   if (!strip) return;
   if (CHAT_ATTACHED_IMAGES.length === 0) {
@@ -16245,34 +16369,42 @@ function renderChatAttachedImagesPreview() {
 
   const total = CHAT_ATTACHED_IMAGES.length;
   const readyCount = CHAT_ATTACHED_IMAGES.filter(it => it.uploadStatus === 'ready').length;
-  const uploadingCount = CHAT_ATTACHED_IMAGES.filter(it => it.uploadStatus === 'uploading').length;
+  const pendingCount = CHAT_ATTACHED_IMAGES.filter(it => it.uploadStatus === 'uploading' || it.uploadStatus === 'queued').length;
+  const failedCount = CHAT_ATTACHED_IMAGES.filter(it => it.uploadStatus === 'failed').length;
 
   strip.classList.remove('hidden');
   if (countBadge) countBadge.innerText = String(total);
   if (nameEl) {
-    if (uploadingCount > 0) {
-      nameEl.innerText = `Uploading ${readyCount}/${total} photo(s)…`;
+    if (pendingCount > 0) {
+      nameEl.innerHTML = `Uploading <strong>${readyCount}/${total}</strong> photo(s)…` + (failedCount > 0 ? ` <span class="text-rose-600 font-bold">(${failedCount} failed)</span>` : '');
+    } else if (failedCount > 0) {
+      nameEl.innerHTML = `<span class="text-rose-600 font-bold">${failedCount}/${total} photo(s) failed to upload</span> <button type="button" onclick="window.retryFailedChatImageUploads()" class="ml-2 px-2 py-0.5 rounded bg-rose-600 hover:bg-rose-700 text-white text-[10px] font-bold cursor-pointer">Retry Failed</button>`;
     } else if (total === 1) {
-      nameEl.innerText = `${CHAT_ATTACHED_IMAGES[0].name || 'photo.jpg'} — Ready to send`;
+      const safeNm = (typeof escapeHtml === 'function') ? escapeHtml(CHAT_ATTACHED_IMAGES[0].name || 'photo.jpg') : (CHAT_ATTACHED_IMAGES[0].name || 'photo.jpg');
+      nameEl.innerText = `${safeNm} — Ready to send`;
     } else {
-      nameEl.innerText = `${total} photos ready — Will send as album`;
+      nameEl.innerText = `${total}/${total} photos uploaded & ready to send`;
     }
   }
 
   if (thumbsList) {
     thumbsList.innerHTML = CHAT_ATTACHED_IMAGES.map((item, idx) => {
-      const statusDot = item.uploadStatus === 'ready'
+      const isFailed = item.uploadStatus === 'failed';
+      const isReady = item.uploadStatus === 'ready';
+      const safeErr = (typeof escapeHtml === 'function') ? escapeHtml(String(item.uploadError || 'Upload failed — click to retry')) : String(item.uploadError || 'Upload failed');
+      const borderCls = isFailed ? 'border-rose-500 ring-2 ring-rose-300' : (isReady ? 'border-emerald-400' : 'border-amber-300');
+      const statusDot = isReady
         ? `<span class="absolute top-0.5 left-0.5 w-3.5 h-3.5 rounded-full bg-emerald-600 text-white flex items-center justify-center shadow" title="Uploaded & ready"><span class="material-symbols-outlined text-[10px]">check</span></span>`
-        : (item.uploadStatus === 'uploading'
-          ? `<span class="absolute top-0.5 left-0.5 w-3 h-3 rounded-full bg-amber-400 border border-white animate-pulse shadow" title="Uploading…"></span>`
-          : '');
+        : (isFailed
+          ? `<button type="button" onclick="window.retryChatImageItem('${item.id}')" class="absolute inset-0 bg-rose-900/65 text-white flex flex-col items-center justify-center cursor-pointer hover:bg-rose-900/80" title="${safeErr}"><span class="material-symbols-outlined text-[18px]">refresh</span><span class="text-[8px] font-bold leading-none">Retry</span></button>`
+          : `<span class="absolute top-0.5 left-0.5 w-3.5 h-3.5 rounded-full bg-amber-400 border border-white animate-pulse shadow" title="${item.uploadStatus === 'queued' ? 'Waiting in queue…' : 'Uploading…'}"></span>`);
       return `
-      <div class="relative w-14 h-14 rounded-lg overflow-hidden bg-slate-200 shrink-0 border border-emerald-300 shadow-2xs group">
-        <img src="${item.dataUrl}" alt="Photo ${idx + 1}" class="w-full h-full object-cover">
+      <div class="relative w-14 h-14 rounded-lg overflow-hidden bg-slate-200 shrink-0 border ${borderCls} shadow-2xs group">
+        <img src="${item.dataUrl}" alt="Photo ${idx + 1}" class="w-full h-full object-cover ${isFailed ? 'opacity-60' : ''}">
         ${statusDot}
         <span class="absolute bottom-0.5 left-0.5 px-1 rounded bg-slate-900/75 text-white text-[9px] font-bold leading-tight">${idx + 1}</span>
         <button type="button" onclick="removeChatAttachedImage('${item.id}')"
-          class="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-rose-600/90 hover:bg-rose-700 text-white flex items-center justify-center shadow transition cursor-pointer"
+          class="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-rose-600/90 hover:bg-rose-700 text-white flex items-center justify-center shadow transition cursor-pointer z-10"
           title="Remove photo">
           <span class="material-symbols-outlined text-[12px]">close</span>
         </button>
@@ -16283,6 +16415,7 @@ function renderChatAttachedImagesPreview() {
 }
 
 window.removeChatAttachedImage = function (itemId) {
+  _CHAT_UPLOAD_QUEUE = _CHAT_UPLOAD_QUEUE.filter(it => String(it.id) !== String(itemId));
   CHAT_ATTACHED_IMAGES = CHAT_ATTACHED_IMAGES.filter(item => String(item.id) !== String(itemId));
   renderChatAttachedImagesPreview();
 };
@@ -16325,47 +16458,14 @@ function compressAndAttachChatImage(file) {
         const entry = {
           id: itemId,
           dataUrl: compressedDataUrl,
+          blob: null,
           serverUrl: null,
           name: file.name,
           file: file,
-          uploadStatus: 'uploading',
+          uploadStatus: 'queued',
+          uploadError: null,
           uploadPromise: null
         };
-
-        entry.uploadPromise = new Promise((resUpload) => {
-          try {
-            canvas.toBlob((blob) => {
-              const uploadFile = blob || file;
-              const formData = new FormData();
-              formData.append('image', uploadFile, (file.name || 'image').replace(/\.[^.]+$/, '') + '.jpg');
-              fetch('api.php?action=upload_chat_attachment', {
-                method: 'POST',
-                body: formData
-              })
-                .then(res => res.json())
-                .then(json => {
-                  const u = json?.url || json?.media_url;
-                  if (json && json.status === 'success' && u) {
-                    entry.serverUrl = u;
-                    entry.uploadStatus = 'ready';
-                  } else {
-                    entry.uploadStatus = 'fallback';
-                  }
-                  if (CHAT_ATTACHED_IMAGES.some(it => it.id === itemId)) renderChatAttachedImagesPreview();
-                  resUpload(entry.serverUrl);
-                })
-                .catch(err => {
-                  console.warn('[Chat Image Upload Note]:', err);
-                  entry.uploadStatus = 'fallback';
-                  if (CHAT_ATTACHED_IMAGES.some(it => it.id === itemId)) renderChatAttachedImagesPreview();
-                  resUpload(null);
-                });
-            }, 'image/jpeg', 0.74);
-          } catch (err) {
-            entry.uploadStatus = 'fallback';
-            resUpload(null);
-          }
-        });
 
         if (CHAT_ATTACHED_IMAGES.length >= MAX_CHAT_BULK_IMAGES) {
           if (!_CHAT_BULK_LIMIT_ALERTED) {
@@ -16377,6 +16477,11 @@ function compressAndAttachChatImage(file) {
           return;
         }
         CHAT_ATTACHED_IMAGES.push(entry);
+        canvas.toBlob((blob) => {
+          entry.blob = blob || file;
+          enqueueChatImageUpload(entry);
+          renderChatAttachedImagesPreview();
+        }, 'image/jpeg', 0.74);
         renderChatAttachedImagesPreview();
         resolve(entry);
       };
@@ -16792,29 +16897,30 @@ function handleChatImageFileSelected(event) {
     (CURRENT_USER.role === 'admin' || CURRENT_USER.role === 'Super Admin'));
   if (!_isSuperAdminImg && typeof canUserPerformAction === 'function') {
     if (!canUserPerformAction('inbox', 'create')) {
-      if (typeof CRMNotification !== 'undefined') 
+      alert('You do not have permission to send images in the inbox.');
+      event.target.value = '';
       return;
     }
   }
   const files = Array.from(event.target.files || []);
   if (files.length === 0) return;
 
-  const validImages = files.filter(f => f && f.type && f.type.startsWith('image/'));
+  const validImages = files.filter(f => f && ((f.type && f.type.startsWith('image/')) || /\.(jpe?g|png|webp|gif)$/i.test(f.name || '')));
   if (validImages.length === 0) {
-    alert('Please select image files (JPG, PNG, WebP).');
+    alert('Please select image files (JPG, PNG, WebP, GIF).');
     event.target.value = '';
     return;
   }
-  if (validImages.length < files.length && typeof CRMNotification !== 'undefined') {
-    
+  if (validImages.length < files.length) {
+    alert(`${files.length - validImages.length} unsupported file(s) were skipped. Only JPG, PNG, WebP, and GIF images are allowed.`);
   }
 
   // Cap single batch to 30 photos for browser/WhatsApp stability
   const MAX_PHOTOS_BATCH = 30;
   const remainingSlots = Math.max(0, MAX_PHOTOS_BATCH - CHAT_ATTACHED_IMAGES.length);
   const toAttach = validImages.slice(0, remainingSlots);
-  if (validImages.length > remainingSlots && typeof CRMNotification !== 'undefined') {
-    
+  if (validImages.length > remainingSlots) {
+    alert(`Maximum ${MAX_PHOTOS_BATCH} images can be attached at once (${validImages.length - remainingSlots} skipped).`);
   }
 
   event.target.value = '';
@@ -16825,6 +16931,7 @@ function handleChatImageFileSelected(event) {
 }
 
 function clearChatAttachedImage() {
+  _CHAT_UPLOAD_QUEUE = [];
   CHAT_ATTACHED_IMAGES = [];
   CHAT_ATTACHED_IMAGE_DATA = null;
   const fileInput = document.getElementById('chat-image-file-input');
@@ -16834,6 +16941,7 @@ function clearChatAttachedImage() {
   if (strip) strip.classList.add('hidden');
   const thumbsList = document.getElementById('chat-attached-thumbs-list');
   if (thumbsList) thumbsList.innerHTML = '';
+  _syncChatSendButtonUploadState();
 }
 
 // =========================================================================
@@ -16941,7 +17049,8 @@ async function handleSendMessage(event) {
     (CURRENT_USER.role === 'admin' || CURRENT_USER.role === 'Super Admin'));
   if (!_isSuperAdminSend && typeof canUserPerformAction === 'function') {
     if (!canUserPerformAction('inbox', 'create')) {
-      if (typeof CRMNotification !== 'undefined') 
+      window._isSendingChatMessage = false;
+      alert('You do not have permission to send messages in the inbox.');
       return;
     }
   }
@@ -16977,53 +17086,42 @@ async function handleSendMessage(event) {
     : (CHAT_ATTACHED_IMAGE_DATA ? [CHAT_ATTACHED_IMAGE_DATA] : []);
 
   if (pendingPhotos.length > MAX_CHAT_BULK_IMAGES) {
+    window._isSendingChatMessage = false;
     alert(`Maximum ${MAX_CHAT_BULK_IMAGES} images can be sent at once. Please remove ${pendingPhotos.length - MAX_CHAT_BULK_IMAGES} photo(s).`);
     return;
   }
 
+  // Wait for queued/in-flight concurrency-capped uploads (NEVER send raw inline base64 in /api/send)
   if (pendingPhotos.length > 0) {
-    const waitLimitMs = Math.min(15000, Math.max(4000, pendingPhotos.length * 600));
-    const uploadPromises = pendingPhotos.map(p =>
-      (p && p.uploadPromise && !p.serverUrl)
-        ? Promise.race([p.uploadPromise, new Promise(r => setTimeout(r, waitLimitMs))])
-        : Promise.resolve()
-    );
-    await Promise.allSettled(uploadPromises);
-  }
-
-  // Retry any photo whose initial upload_chat_attachment failed before falling back to base64
-  if (pendingPhotos.length > 0) {
-    const failedUploads = pendingPhotos.filter(p => p && !p.serverUrl && p.dataUrl && p.uploadStatus === 'fallback');
-    if (failedUploads.length > 0) {
-      await Promise.allSettled(failedUploads.map(async (p) => {
-        try {
-          const blobResp = await fetch(p.dataUrl);
-          const blob = await blobResp.blob();
-          const fd = new FormData();
-          fd.append('image', blob, ((p.name || 'image').replace(/\.[^.]+$/, '') + '.jpg'));
-          const upResp = await fetch('api.php?action=upload_chat_attachment', { method: 'POST', body: fd });
-          const upJson = await upResp.json();
-          const retryUrl = upJson?.url || upJson?.media_url;
-          if (upJson && upJson.status === 'success' && retryUrl) {
-            p.serverUrl = retryUrl;
-            p.uploadStatus = 'ready';
-          }
-        } catch (eRetry) {
-          console.warn('[Chat Image Upload Retry Failed]:', eRetry);
-        }
-      }));
+    const stillUploading = pendingPhotos.filter(p => p && !p.serverUrl && (p.uploadStatus === 'queued' || p.uploadStatus === 'uploading'));
+    if (stillUploading.length > 0) {
+      const waitLimitMs = Math.min(45000, Math.max(8000, stillUploading.length * 1500));
+      await Promise.allSettled(stillUploading.map(p =>
+        p.uploadPromise ? Promise.race([p.uploadPromise, new Promise(r => setTimeout(r, waitLimitMs))]) : Promise.resolve()
+      ));
+    }
+    const incomplete = pendingPhotos.filter(p => p && !p.serverUrl);
+    if (incomplete.length > 0) {
+      window._isSendingChatMessage = false;
+      renderChatAttachedImagesPreview();
+      const failedNow = incomplete.filter(p => p.uploadStatus === 'failed').length;
+      const msg = failedNow > 0
+        ? `${failedNow}/${pendingPhotos.length} photo(s) failed to upload. Click "Retry Failed" or remove them before sending.`
+        : `${incomplete.length}/${pendingPhotos.length} photo(s) are still uploading. Please wait a moment and try again.`;
+      if (typeof window.setBulkSendLoaderState === 'function') {
+        window.setBulkSendLoaderState('error', pendingPhotos.length, { error: msg });
+      } else {
+        alert(msg);
+      }
+      return;
     }
   }
 
-  const fallbackPhotoCount = pendingPhotos.filter(p => p && !p.serverUrl && p.dataUrl).length;
-  if (fallbackPhotoCount > 0) {
-    console.warn(`[Bulk Photo Upload] ${fallbackPhotoCount}/${pendingPhotos.length} photo(s) fell back to inline base64 after upload retry failed.`);
-  }
-  const attachedMediaList = pendingPhotos.map(p => p.serverUrl || p.dataUrl).filter(Boolean);
-  const attachedBase64List = fallbackPhotoCount > 0 ? pendingPhotos.map(p => p.serverUrl ? null : p.dataUrl) : [];
+  const attachedMediaList = pendingPhotos.map(p => p.serverUrl).filter(Boolean);
+  const attachedBase64List = [];
   const isMultiPhoto = attachedMediaList.length > 1;
   const attachedMedia = isMultiPhoto ? JSON.stringify(attachedMediaList) : (attachedMediaList[0] || null);
-  const attachedBase64 = fallbackPhotoCount > 0 ? (pendingPhotos.find(p => p && !p.serverUrl && p.dataUrl)?.dataUrl || null) : null;
+  const attachedBase64 = null;
 
   // Translate text if outbound Send As language is selected
   let textToSend = rawText;
@@ -17102,8 +17200,8 @@ async function handleSendMessage(event) {
   logAudit('MESSAGE_SENT', 'INBOX', `Staff replied to customer ${customer.name} (${customer.phone}) under brand ${getBrandName()}`);
 
   saveCRMState();
-  input.value = '';
-  clearChatAttachedImage();
+  const prevInputText = input.value;
+  if (!pendingPhotos.length) input.value = '';
   renderChatMessages();
   const qListEl = document.getElementById('conversation-list-container');
   if (qListEl) {
@@ -17177,22 +17275,79 @@ async function handleSendMessage(event) {
     customer.id,
     attachedBase64,
     isMultiPhoto ? attachedMediaList : null,
-    isMultiPhoto ? attachedBase64List : null
+    null
   );
-  if (photoCountForLoader > 1 && sendPromise && typeof sendPromise.then === 'function') {
+  if (sendPromise && typeof sendPromise.then === 'function') {
     sendPromise
       .then((ok) => {
-        if (typeof window.setBulkSendLoaderState === 'function') {
-          window.setBulkSendLoaderState(ok ? 'done' : 'error', photoCountForLoader);
+        if (ok) {
+          if (pendingPhotos.length > 0) {
+            input.value = '';
+            clearChatAttachedImage();
+          }
+          if (photoCountForLoader > 1 && typeof window.setBulkSendLoaderState === 'function') {
+            window.setBulkSendLoaderState('done', photoCountForLoader);
+          }
+        } else {
+          // Keep photos & caption intact in tray so staff can immediately retry!
+          if (!pendingPhotos.length && !input.value) input.value = prevInputText;
+          if (photoCountForLoader > 1 && typeof window.setBulkSendLoaderState === 'function') {
+            window.setBulkSendLoaderState('error', photoCountForLoader, { error: newMsg._sendError || 'Failed to send — please retry' });
+          }
         }
       })
-      .catch(() => {
-        if (typeof window.setBulkSendLoaderState === 'function') {
-          window.setBulkSendLoaderState('error', photoCountForLoader);
+      .catch((err) => {
+        if (!pendingPhotos.length && !input.value) input.value = prevInputText;
+        if (photoCountForLoader > 1 && typeof window.setBulkSendLoaderState === 'function') {
+          window.setBulkSendLoaderState('error', photoCountForLoader, { error: err?.message || 'Failed to send — please retry' });
         }
+      })
+      .finally(() => {
+        window._isSendingChatMessage = false;
       });
+  } else {
+    window._isSendingChatMessage = false;
   }
 }
+
+window.retryFailedChatMessage = async function (msgId) {
+  if (!ACTIVE_CUSTOMER_ID || !CRM_STATE?.conversations?.[ACTIVE_CUSTOMER_ID]) return;
+  const list = CRM_STATE.conversations[ACTIVE_CUSTOMER_ID];
+  const msg = list.find(m => m && (String(m.id) === String(msgId) || String(m.message_uid) === String(msgId) || String(m.temp_client_id) === String(msgId)));
+  if (!msg) return;
+  const customer = (CRM_STATE.customers || []).find(c => c && String(c.id) === String(ACTIVE_CUSTOMER_ID));
+  if (!customer) return;
+  const mediaList = Array.isArray(msg.media_urls) && msg.media_urls.length > 0 ? msg.media_urls : parseMessageMediaUrls(msg);
+  const isMulti = mediaList.length > 1;
+  const destPhone = customer.whatsapp || customer.phone || '';
+  const destJid = customer.jid || null;
+  let sendAccountId = msg.account_id || customer.accountId || ACTIVE_SEND_ACCOUNT_ID || 'account_1';
+  if (sendAccountId === 'all' || !sendAccountId) sendAccountId = 'account_1';
+  msg.status = 'SENDING';
+  delete msg._sendError;
+  const sEl = document.getElementById('chat-messages-stream');
+  if (sEl) sEl._lastRenderedFingerprint = null;
+  renderChatMessages();
+  if (isMulti && typeof window.setBulkSendLoaderState === 'function') {
+    window.setBulkSendLoaderState('loading', mediaList.length);
+  }
+  const ok = await dispatchWhatsAppOutbound(
+    destPhone,
+    msg.text || '',
+    msg,
+    destJid,
+    sendAccountId,
+    false,
+    isMulti ? JSON.stringify(mediaList) : (mediaList[0] || msg.media_url || null),
+    customer.id,
+    null,
+    isMulti ? mediaList : null,
+    null
+  );
+  if (isMulti && typeof window.setBulkSendLoaderState === 'function') {
+    window.setBulkSendLoaderState(ok ? 'done' : 'error', mediaList.length, ok ? undefined : { error: msg._sendError || 'Retry failed' });
+  }
+};
 
 window._bulkSendLoaderTimer = null;
 window.setBulkSendLoaderState = function (state, count, extra) {
@@ -17272,20 +17427,22 @@ window.setBulkSendLoaderState = function (state, count, extra) {
   }
 
   if (state === 'error') {
+    const errMsg = (extra && extra.error) ? String(extra.error) : `Failed to send ${count} photos — please check Bridge & retry`;
+    const safeErr = errMsg.replace(/[<>&"']/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&#39;' }[c]));
     if (btn) {
       btn.disabled = false;
       btn.classList.remove('opacity-80', 'cursor-wait');
-      btn.title = 'Bulk send failed — please retry';
+      btn.title = errMsg;
     }
     if (iconEl) {
       iconEl.textContent = 'error';
       iconEl.classList.remove('animate-spin');
     }
     if (banner) {
-      banner.className = 'mb-2 px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-2 border border-rose-300 bg-rose-50 text-rose-700 shadow-2xs';
-      banner.innerHTML = `<span class="material-symbols-outlined text-[16px] text-rose-600">error</span><span>Failed to send ${count} photos — please check Bridge &amp; retry</span>`;
+      banner.className = 'mb-2 px-3 py-1.5 rounded-xl text-xs font-bold flex items-center justify-between gap-2 border border-rose-300 bg-rose-50 text-rose-700 shadow-2xs';
+      banner.innerHTML = `<div class="flex items-center gap-2 min-w-0" title="${safeErr}"><span class="material-symbols-outlined text-[16px] text-rose-600 shrink-0">error</span><span class="truncate">${safeErr}</span></div><button type="button" onclick="window.setBulkSendLoaderState('idle', 0)" class="text-rose-500 hover:text-rose-800 shrink-0 px-1" title="Dismiss">&times;</button>`;
     }
-    window._bulkSendLoaderTimer = setTimeout(() => window.setBulkSendLoaderState('idle', 0), 5000);
+    window._bulkSendLoaderTimer = setTimeout(() => window.setBulkSendLoaderState('idle', 0), 12000);
     return;
   }
 

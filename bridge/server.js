@@ -293,6 +293,21 @@ function requireBridgeAuth(req, res, next) {
     if (isAuthorizedBridgeRequest(secretHeader, tokenHeader, tokenQuery)) {
         return next();
     }
+    if (p === '/api/send' && typeof pushDiagEvent === 'function') {
+        const mediaCount = Array.isArray(req.body?.mediaUrls) ? req.body.mediaUrls.length : (Array.isArray(req.body?.media_urls) ? req.body.media_urls.length : 0);
+        if (mediaCount > 1 || req.body?.mediaUrls || req.body?.media_urls) {
+            pushDiagEvent('bulkSend', {
+                account_id: req.body?.accountId || null,
+                status: 'REJECTED_HTTP_401',
+                http_status: 401,
+                requested: mediaCount,
+                downloaded: 0,
+                delivered: 0,
+                failed: mediaCount,
+                errors: ['UNAUTHORIZED: Valid bridge authentication required']
+            });
+        }
+    }
     return res.status(401).json({ status: 'error', code: 'UNAUTHORIZED', message: 'Valid bridge authentication required.' });
 }
 app.use(requireBridgeAuth);
@@ -4416,11 +4431,12 @@ async function sendWhatsAppMessage(target, text, accountId = null, mediaUrl = nu
 
         const downloadFailedCount = Math.max(0, diagEntry.requested - diagEntry.downloaded);
 
-        // Helper: send a single photo with 1 retry on transient error
+        // Helper: send a single photo with 2 retries (500ms, 1500ms) on transient errors
         const sendOnePhoto = async (item, isFirst) => {
             const sendOptions = { image: item.buf, mimetype: item.mime };
             if (isFirst && !isGenericPhotoText) sendOptions.caption = finalText;
-            for (let att = 1; att <= 2; att++) {
+            const retryDelays = [500, 1500];
+            for (let att = 1; att <= 3; att++) {
                 try {
                     const msgSent = await activeAcc.sock.sendMessage(jid, sendOptions);
                     if (msgSent) {
@@ -4428,10 +4444,10 @@ async function sendWhatsAppMessage(target, text, accountId = null, mediaUrl = nu
                         return msgSent;
                     }
                 } catch (sendErr) {
-                    if (att === 2) {
+                    if (att === 3) {
                         diagEntry.errors.push(`send#${item.idx + 1}: ${sendErr.message}`);
                     } else {
-                        await new Promise(r => setTimeout(r, 500));
+                        await new Promise(r => setTimeout(r, retryDelays[att - 1]));
                     }
                 }
             }
@@ -4497,7 +4513,8 @@ async function sendWhatsAppMessage(target, text, accountId = null, mediaUrl = nu
         sent = firstSent;
         const parentWaId = firstSent?.key?.id || null;
 
-        // Step 3: Dispatch remaining photos #2..N sequentially in background (fresh encryption + 300ms spacing + retry + child ID persistence)
+        // Step 3: Dispatch remaining photos #2..N sequentially in exact order (300ms for <10, 450ms for 10+)
+        const photoSpacingMs = mediaList.length >= 10 ? 450 : 300;
         const remaining = bufferedImages.slice(1);
         const bulkMeta = {
             message_uid: meta?.message_uid || null,
@@ -4513,7 +4530,7 @@ async function sendWhatsAppMessage(target, text, accountId = null, mediaUrl = nu
                         diagEntry.errors.push(`socket disconnected at photo #${i + 2}`);
                         break;
                     }
-                    await new Promise(r => setTimeout(r, 300));
+                    await new Promise(r => setTimeout(r, photoSpacingMs));
                     const okMsg = await sendOnePhoto(remaining[i], false);
                     if (okMsg) {
                         diagEntry.delivered++;
@@ -5926,13 +5943,56 @@ app.post('/api/bulk_request/event', (req, res) => {
     }
 });
 
-app.post('/api/send', async (req, res) => {
+function recordBulkRejectionIfApplicable(body, sendMediaList, httpStatus, message) {
     try {
-        const { phone, text, jid, accountId, mediaUrl, media_url, mediaUrls, media_urls, mediaData, media_data, mediaDataList, image, imageUrl } = req.body;
+        const count = Array.isArray(sendMediaList) ? sendMediaList.length : 0;
+        if (count > 1) {
+            pushDiagEvent('bulkSend', {
+                account_id: body?.accountId || null,
+                status: `REJECTED_HTTP_${httpStatus}`,
+                http_status: httpStatus,
+                requested: count,
+                downloaded: 0,
+                delivered: 0,
+                failed: count,
+                errors: [String(message || 'Rejected before send').slice(0, 180)]
+            });
+        }
+    } catch (e) {}
+}
+
+async function persistOutboundWaIdWithRetry(payload, actualAccId, actualWaMsgId) {
+    if (!actualWaMsgId) return;
+    const delays = [1500, 4000];
+    for (let att = 1; att <= 3; att++) {
+        try {
+            const idRes = await callCrmApi('update_outbound_whatsapp_id', payload);
+            if (idRes && idRes.status === 'success' && idRes.result === 'updated') {
+                flushPendingReceipt(actualAccId, actualWaMsgId).catch(() => {});
+                return;
+            }
+            if (att <= delays.length && (!idRes || idRes.result === 'unmatched')) {
+                await new Promise(r => setTimeout(r, delays[att - 1]));
+                continue;
+            }
+            return;
+        } catch (e) {
+            if (att <= delays.length) {
+                await new Promise(r => setTimeout(r, delays[att - 1]));
+            }
+        }
+    }
+}
+
+app.post('/api/send', async (req, res) => {
+    let sendMediaList = [];
+    try {
+        const { phone, text, jid, accountId, mediaUrl, media_url, mediaUrls, media_urls, mediaData, media_data, mediaDataList, image, imageUrl } = req.body || {};
+        sendMediaList = normalizeMediaList(mediaData || media_data || mediaUrl || media_url || image || imageUrl, mediaDataList || mediaUrls || media_urls);
         if (!phone && !jid) {
+            recordBulkRejectionIfApplicable(req.body, sendMediaList, 400, 'Phone or JID is required');
             return res.status(400).json({ status: 'error', message: 'Phone or JID is required' });
         }
-        const sendMediaList = normalizeMediaList(mediaData || media_data || mediaUrl || media_url || image || imageUrl, mediaDataList || mediaUrls || media_urls);
         const persistMediaList = normalizeMediaList(mediaUrl || media_url || mediaData || media_data || image || imageUrl, mediaUrls || media_urls || mediaDataList);
         if (!text && sendMediaList.length === 0) {
             return res.status(400).json({ status: 'error', message: 'Text or media is required' });
@@ -5945,9 +6005,11 @@ app.post('/api/send', async (req, res) => {
             if (accounts.has(requestedAccId) && accounts.get(requestedAccId).status === 'CONNECTED' && accounts.get(requestedAccId).sock) {
                 activeAcc = accounts.get(requestedAccId);
             } else {
+                const errMsg = `Selected WhatsApp account (${requestedAccId}) is not connected. Please connect it or switch to an active line.`;
+                recordBulkRejectionIfApplicable(req.body, sendMediaList, 409, errMsg);
                 return res.status(409).json({
                     status: 'error',
-                    message: `Selected WhatsApp account (${requestedAccId}) is not connected. Please connect it or switch to an active line.`
+                    message: errMsg
                 });
             }
         } else {
@@ -5981,21 +6043,18 @@ app.post('/api/send', async (req, res) => {
         const actualAccId = result?.account_id || accountId || 'account_1';
         const actualWaMsgId = result?.whatsapp_msg_id || result?.message_id || null;
         if (actualWaMsgId) PROCESSED_MESSAGE_IDS.add(actualWaMsgId);
-        callCrmApi('update_outbound_whatsapp_id', {
+        persistOutboundWaIdWithRetry({
             temp_client_id: req.body?.temp_client_id || null,
             message_uid: req.body?.message_uid || req.body?.messageUid || null,
             whatsapp_msg_id: actualWaMsgId,
             whatsapp_key: result?.whatsapp_key || null,
             remote_jid: result?.remote_jid || result?.jid || jid || null,
             account_id: actualAccId
-        }).then((idRes) => {
-            if (actualWaMsgId && idRes && idRes.status === 'success' && idRes.result === 'updated') {
-                flushPendingReceipt(actualAccId, actualWaMsgId).catch(() => {});
-            }
-        }).catch(() => {});
+        }, actualAccId, actualWaMsgId).catch(() => {});
         res.json(result);
     } catch (err) {
         console.error('[REST Send Error]:', err.message);
+        recordBulkRejectionIfApplicable(req.body, sendMediaList, 500, err.message);
         res.status(500).json({ status: 'error', message: err.message });
     }
 });

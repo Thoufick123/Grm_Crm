@@ -6644,13 +6644,17 @@ if ($action === 'send_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     }
     $bridgeMediaUrls = null;
     if ($isMultiPhoto) {
-        $rawBridgeList = !empty($mediaDataList) ? extractMediaUrlsList($mediaDataList) : extractMediaUrlsList($mediaUrl);
+        // Always prefer non-empty uploaded HTTP URLs from mediaUrls/mediaUrl; never drop slots due to null entries in mediaDataList
+        $baseBridgeList = !empty($resolvedList) ? $resolvedList : extractMediaUrlsList($mediaUrl);
+        $fallbackList = is_array($mediaDataList) ? $mediaDataList : [];
         $bridgeMediaUrls = [];
-        foreach ($rawBridgeList as $bu) {
-            if (strpos($bu, 'http') !== 0 && strpos($bu, 'data:') !== 0) {
-                $bu = $scheme . '://' . $host . '/' . ltrim($bu, '/');
+        foreach ($baseBridgeList as $idx => $bu) {
+            $chosen = (is_string($bu) && trim($bu) !== '') ? trim($bu) : ((isset($fallbackList[$idx]) && is_string($fallbackList[$idx]) && trim($fallbackList[$idx]) !== '') ? trim($fallbackList[$idx]) : '');
+            if ($chosen === '') continue;
+            if (strpos($chosen, 'http') !== 0 && strpos($chosen, 'data:') !== 0) {
+                $chosen = $scheme . '://' . $host . '/' . ltrim($chosen, '/');
             }
-            $bridgeMediaUrls[] = $bu;
+            $bridgeMediaUrls[] = $chosen;
         }
     }
 
@@ -6839,14 +6843,16 @@ if ($action === 'send_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         echo json_encode([
             "status" => "error",
             "message" => $decRes['message'] ?? "WhatsApp bridge rejected delivery",
+            "http_code" => $httpCode,
             "bridge_response" => $decRes
         ]);
         exit;
     } else {
-        http_response_code(502);
+        $bridgeErrMsg = is_array($decRes) && !empty($decRes['message']) ? $decRes['message'] : ($bRes['error'] ?? '');
+        http_response_code(($httpCode >= 400 && $httpCode < 600) ? $httpCode : 502);
         echo json_encode([
             "status" => "error",
-            "message" => "WhatsApp Bridge unreachable at " . getEffectiveBridgeUrl() . ". Message could not be sent to WhatsApp.",
+            "message" => $bridgeErrMsg ? "Bridge HTTP {$httpCode}: {$bridgeErrMsg}" : ("WhatsApp Bridge unreachable at " . getEffectiveBridgeUrl() . ". Message could not be sent to WhatsApp."),
             "http_code" => $httpCode,
             "curl_error" => $bRes['error'] ?? ''
         ]);
