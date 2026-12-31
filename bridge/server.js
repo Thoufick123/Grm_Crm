@@ -816,7 +816,7 @@ async function getImageBuffer(url) {
                     signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(12000) : undefined,
                     headers: {
                         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-                        'Accept': 'image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8'
+                        'Accept': 'image/jpeg,image/png,*/*;q=0.8'
                     }
                 });
                 if (!res.ok) throw new Error(`HTTP ${res.status} downloading ${url.slice(0, 80)}`);
@@ -4368,8 +4368,9 @@ function detectImageMime(imgBuf) {
     return 'image/jpeg';
 }
 
-// Helper: Generate WhatsApp jpegThumbnail, width, and height via jimp@1.6.1 AND convert WebP/GIF to JPEG for Android compatibility
+// Helper: Generate WhatsApp jpegThumbnail, width, and height via jimp@1.6.1 (with sharp fallback for real WebP/AVIF -> JPEG)
 let _cachedJimpMod = null;
+let _cachedSharpMod = null;
 async function buildImageThumbAndDims(imgBuf, imgMime = 'image/jpeg') {
     if (!Buffer.isBuffer(imgBuf) || imgBuf.length === 0) return null;
     try {
@@ -4377,7 +4378,7 @@ async function buildImageThumbAndDims(imgBuf, imgMime = 'image/jpeg') {
             _cachedJimpMod = await import('jimp');
         }
         const JimpCls = _cachedJimpMod?.Jimp || _cachedJimpMod?.default?.Jimp || _cachedJimpMod?.default;
-        if (!JimpCls || typeof JimpCls.read !== 'function') return null;
+        if (!JimpCls || typeof JimpCls.read !== 'function') throw new Error('Jimp unavailable');
         const img = await JimpCls.read(imgBuf);
         const width = Number(img?.bitmap?.width || img?.width || 0) || undefined;
         const height = Number(img?.bitmap?.height || img?.height || 0) || undefined;
@@ -4399,6 +4400,28 @@ async function buildImageThumbAndDims(imgBuf, imgMime = 'image/jpeg') {
             convertedMime
         };
     } catch (e) {
+        // Fallback to sharp when jimp cannot decode WebP/AVIF/modern formats
+        try {
+            if (!_cachedSharpMod) {
+                _cachedSharpMod = await import('sharp');
+            }
+            const sharpFn = _cachedSharpMod?.default || _cachedSharpMod;
+            if (typeof sharpFn === 'function') {
+                const meta = await sharpFn(imgBuf).metadata();
+                const thumbBuf = await sharpFn(imgBuf).resize({ width: 48 }).jpeg({ quality: 75 }).toBuffer();
+                const needsJpegConvert = (imgMime !== 'image/jpeg' && imgMime !== 'image/png');
+                const convertedBuf = needsJpegConvert ? await sharpFn(imgBuf).jpeg({ quality: 88 }).toBuffer() : null;
+                return {
+                    jpegThumbnail: thumbBuf,
+                    width: meta?.width || undefined,
+                    height: meta?.height || undefined,
+                    convertedBuf,
+                    convertedMime: convertedBuf ? 'image/jpeg' : null
+                };
+            }
+        } catch (eSharp) {
+            console.warn('[Image Thumb/Sharp Notice]:', eSharp.message);
+        }
         console.warn('[Image Thumb Notice]:', e.message);
         return null;
     }
