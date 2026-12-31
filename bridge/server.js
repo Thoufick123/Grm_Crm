@@ -716,12 +716,13 @@ async function getImageBuffer(url) {
         if (typeof url === 'string' && (url.startsWith('http://') || url.startsWith('https://'))) {
             if (typeof fetch === 'function') {
                 const res = await fetch(url, {
+                    signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(12000) : undefined,
                     headers: {
                         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
                         'Accept': 'image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8'
                     }
                 });
-                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                if (!res.ok) throw new Error(`HTTP ${res.status} downloading ${url.slice(0, 80)}`);
                 const arrayBuf = await res.arrayBuffer();
                 return Buffer.from(arrayBuf);
             }
@@ -1167,7 +1168,8 @@ const BRIDGE_EVENT_DIAG = {
     inbound: [],
     receipts: [],
     crmApi: [],
-    readSync: []
+    readSync: [],
+    bulkSend: []
 };
 function pushDiagEvent(bucket, entry, maxLen = 30) {
     try {
@@ -1176,6 +1178,36 @@ function pushDiagEvent(bucket, entry, maxLen = 30) {
         arr.push({ ts: new Date().toISOString(), ...entry });
         if (arr.length > maxLen) arr.splice(0, arr.length - maxLen);
     } catch (e) {}
+}
+
+// Max-2 concurrency limiter for receipt persistence (prevents hitting Hostinger MySQL connection caps during bulk-album READ bursts)
+let _receiptActiveCount = 0;
+const _receiptWaitQueue = [];
+function runWithReceiptLimit(fn) {
+    return new Promise((resolve, reject) => {
+        const run = () => {
+            _receiptActiveCount++;
+            Promise.resolve()
+                .then(fn)
+                .then(resolve, reject)
+                .finally(() => {
+                    _receiptActiveCount--;
+                    if (_receiptWaitQueue.length > 0 && _receiptActiveCount < 2) {
+                        const next = _receiptWaitQueue.shift();
+                        next();
+                    }
+                });
+        };
+        if (_receiptActiveCount < 2) {
+            run();
+        } else {
+            // Keep wait queue bounded so extreme bursts don't bloat memory
+            if (_receiptWaitQueue.length >= 200) {
+                _receiptWaitQueue.shift();
+            }
+            _receiptWaitQueue.push(run);
+        }
+    });
 }
 
 async function processOutboundReceiptEvent({ accountId, msgId, remoteJid = null, status, statusCode = null, retryCount = 0 }) {
@@ -1198,7 +1230,7 @@ async function processOutboundReceiptEvent({ accountId, msgId, remoteJid = null,
     let attemptResult = null;
     for (let attempt = 1; attempt <= 2; attempt++) {
         try {
-            attemptResult = await callCrmApi('update_message_status', payload);
+            attemptResult = await runWithReceiptLimit(() => callCrmApi('update_message_status', payload));
             if (attemptResult && attemptResult.status === 'success') {
                 if (attemptResult.result === 'unmatched') {
                     shouldStorePending = true;
@@ -3773,56 +3805,95 @@ async function sendWhatsAppMessage(target, text, accountId = null, mediaUrl = nu
         const albumStartMs = Date.now();
         console.log(`[Outbound Album Send via ${activeAcc.connectedNumber || activeAcc.id}] Preparing ${mediaList.length} photos for ${jid}`);
 
-        // Step 1: Load image buffers concurrently (up to 6 at a time)
-        const loadedResults = await runWithConcurrency(mediaList, 6, async (mItem) => {
-            const buf = await getImageBuffer(mItem);
-            return (buf && buf.length > 0) ? { buf, mime: detectImageMime(buf) } : null;
+        const diagEntry = {
+            account_id: activeAcc.id,
+            target_jid: jid,
+            requested: mediaList.length,
+            downloaded: 0,
+            delivered: 0,
+            failed: 0,
+            errors: []
+        };
+
+        // Step 1: Load image buffers concurrently (up to 4 at a time)
+        const loadedResults = await runWithConcurrency(mediaList, 4, async (mItem, idx) => {
+            try {
+                const buf = await getImageBuffer(mItem);
+                if (buf && buf.length > 0) {
+                    return { buf, mime: detectImageMime(buf), idx };
+                }
+                diagEntry.errors.push(`#${idx + 1}: empty buffer for ${String(mItem).slice(0, 60)}`);
+                return null;
+            } catch (dlErr) {
+                diagEntry.errors.push(`#${idx + 1}: ${dlErr.message}`);
+                return null;
+            }
         });
         const bufferedImages = loadedResults.filter(Boolean);
+        diagEntry.downloaded = bufferedImages.length;
 
         if (bufferedImages.length === 0) {
+            pushDiagEvent('bulkSend', { ...diagEntry, status: 'DOWNLOAD_FAILED' });
             throw new Error(`Failed to download/decode all ${mediaList.length} bulk photo(s). Please verify image URLs are reachable.`);
         }
 
-        // Step 2: Send sequentially via standard sock.sendMessage() with fresh media encryption & safe spacing.
-        // (Reusing cached raw imageMessage via relayMessage caused WhatsApp to silently drop/fail decryption on client devices
-        //  and broke per-message receipt/blue-tick tracking.)
-        let firstSent = null;
-        let deliveredCount = 0;
-        let failedCount = 0;
-
-        for (let i = 0; i < bufferedImages.length; i++) {
-            const item = bufferedImages[i];
-            const sendOptions = {
-                image: item.buf,
-                mimetype: item.mime
-            };
-            if (i === 0 && !isGenericPhotoText) {
-                sendOptions.caption = finalText;
-            }
-            try {
-                const msgSent = await activeAcc.sock.sendMessage(jid, sendOptions);
-                if (msgSent) {
-                    cacheWaMessage(activeAcc.id, msgSent);
-                    if (!firstSent) firstSent = msgSent;
-                    deliveredCount++;
-                } else {
-                    failedCount++;
+        // Helper: send a single photo with 1 retry on transient error
+        const sendOnePhoto = async (item, isFirst) => {
+            const sendOptions = { image: item.buf, mimetype: item.mime };
+            if (isFirst && !isGenericPhotoText) sendOptions.caption = finalText;
+            for (let att = 1; att <= 2; att++) {
+                try {
+                    const msgSent = await activeAcc.sock.sendMessage(jid, sendOptions);
+                    if (msgSent) {
+                        cacheWaMessage(activeAcc.id, msgSent);
+                        return msgSent;
+                    }
+                } catch (sendErr) {
+                    if (att === 2) {
+                        diagEntry.errors.push(`send#${item.idx + 1}: ${sendErr.message}`);
+                    } else {
+                        await new Promise(r => setTimeout(r, 500));
+                    }
                 }
-            } catch (sendErr) {
-                failedCount++;
-                console.warn(`[Album Photo #${i + 1}/${bufferedImages.length} Send Failed]:`, sendErr.message);
             }
-            if (i < bufferedImages.length - 1) {
-                await new Promise(r => setTimeout(r, 350));
-            }
-        }
+            return null;
+        };
 
-        console.log(`[Outbound Album Delivered] ${deliveredCount}/${bufferedImages.length} photo(s) sent via sendMessage in ${Date.now() - albumStartMs}ms (failed: ${failedCount}, dropped_downloads: ${mediaList.length - bufferedImages.length}) -> ${jid}`);
-        if (deliveredCount === 0 || !firstSent) {
-            throw new Error(`WhatsApp failed to deliver all ${bufferedImages.length} photo(s) to ${jid}.`);
+        // Step 2: Send Photo #1 immediately so /api/send returns 200 OK fast (NEVER hits Hostinger 30-60s HTTP timeout!)
+        const firstSent = await sendOnePhoto(bufferedImages[0], true);
+        if (!firstSent) {
+            diagEntry.failed++;
+            pushDiagEvent('bulkSend', { ...diagEntry, status: 'FIRST_SEND_FAILED' });
+            throw new Error(`WhatsApp failed to deliver the first photo to ${jid}.`);
         }
+        diagEntry.delivered = 1;
         sent = firstSent;
+
+        // Step 3: Dispatch remaining photos #2..N sequentially in background (fresh encryption + 300ms spacing + retry)
+        const remaining = bufferedImages.slice(1);
+        if (remaining.length > 0) {
+            const bulkAcc = activeAcc;
+            setImmediate(async () => {
+                for (let i = 0; i < remaining.length; i++) {
+                    if (!bulkAcc || !bulkAcc.sock || bulkAcc.status !== 'CONNECTED') {
+                        diagEntry.failed += (remaining.length - i);
+                        diagEntry.errors.push(`socket disconnected at photo #${i + 2}`);
+                        break;
+                    }
+                    await new Promise(r => setTimeout(r, 300));
+                    const okMsg = await sendOnePhoto(remaining[i], false);
+                    if (okMsg) diagEntry.delivered++;
+                    else diagEntry.failed++;
+                }
+                diagEntry.ms = Date.now() - albumStartMs;
+                if (diagEntry.errors.length > 10) diagEntry.errors = diagEntry.errors.slice(0, 10);
+                console.log(`[Outbound Album Finished] ${diagEntry.delivered}/${diagEntry.requested} delivered (failed: ${diagEntry.failed}, downloaded: ${diagEntry.downloaded}) in ${diagEntry.ms}ms -> ${jid}`);
+                pushDiagEvent('bulkSend', { ...diagEntry, status: diagEntry.failed === 0 ? 'ALL_DELIVERED' : 'PARTIAL_FAILURE' });
+            });
+        } else {
+            diagEntry.ms = Date.now() - albumStartMs;
+            pushDiagEvent('bulkSend', { ...diagEntry, status: 'ALL_DELIVERED' });
+        }
     } else if (primaryMedia) {
         const isVideoMedia = typeof primaryMedia === 'string' && (
             /^data:video\//i.test(primaryMedia) ||

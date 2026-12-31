@@ -2872,33 +2872,24 @@ if ($action === 'update_message_status' && $_SERVER['REQUEST_METHOD'] === 'POST'
         $canonicalWaId = $whatsappMsgId !== '' ? $whatsappMsgId : $messageUid;
         $finalStatus = $newStatus;
 
-        $pdo->beginTransaction();
-        $curStmt = $pdo->prepare("
-            SELECT `id`, `message_uid`, `whatsapp_msg_id`, `remote_jid`, `status`
-            FROM `messages`
-            WHERE (`whatsapp_msg_id` = ? OR `message_uid` = ? OR `whatsapp_msg_id` = ? OR `message_uid` = ? OR (`temp_client_id` IS NOT NULL AND `temp_client_id` != '' AND `temp_client_id` = ?))
-              AND `account_id` = ?
-              AND `direction` = 'outbound'
-            ORDER BY `id` DESC
-            LIMIT 1
-            FOR UPDATE
-        ");
-        $curStmt->execute([$lookupId, $lookupId, $messageUid ?: $lookupId, $whatsappMsgId ?: $lookupId, $tempClientId ?: $messageUid, $accountId]);
-        $row = $curStmt->fetch(PDO::FETCH_ASSOC);
-
-        // Fallback: if strict account_id didn't match (e.g. account_1 vs account_2 or NULL), match by globally unique whatsapp_msg_id
-        if (!$row && $whatsappMsgId !== '') {
-            $fbStmt = $pdo->prepare("
-                SELECT `id`, `message_uid`, `whatsapp_msg_id`, `remote_jid`, `status`
-                FROM `messages`
-                WHERE (`whatsapp_msg_id` = ? OR `message_uid` = ?)
-                  AND `direction` = 'outbound'
-                ORDER BY `id` DESC
-                LIMIT 1
-                FOR UPDATE
-            ");
-            $fbStmt->execute([$whatsappMsgId, $whatsappMsgId]);
-            $row = $fbStmt->fetch(PDO::FETCH_ASSOC);
+        // Lock-free indexed lookup (avoids InnoDB gap-lock deadlocks & OR full-scans under bulk-album receipt bursts)
+        $row = null;
+        if ($whatsappMsgId !== '') {
+            $s1 = $pdo->prepare("SELECT `id`, `message_uid`, `whatsapp_msg_id`, `remote_jid`, `status` FROM `messages` WHERE `whatsapp_msg_id` = ? AND `direction` = 'outbound' ORDER BY `id` DESC LIMIT 1");
+            $s1->execute([$whatsappMsgId]);
+            $row = $s1->fetch(PDO::FETCH_ASSOC);
+        }
+        if (!$row && $messageUid !== '') {
+            $s2 = $pdo->prepare("SELECT `id`, `message_uid`, `whatsapp_msg_id`, `remote_jid`, `status` FROM `messages` WHERE `message_uid` = ? AND `direction` = 'outbound' ORDER BY `id` DESC LIMIT 1");
+            $s2->execute([$messageUid]);
+            $row = $s2->fetch(PDO::FETCH_ASSOC);
+        }
+        if (!$row && $tempClientId !== '') {
+            try {
+                $s3 = $pdo->prepare("SELECT `id`, `message_uid`, `whatsapp_msg_id`, `remote_jid`, `status` FROM `messages` WHERE `temp_client_id` = ? AND `direction` = 'outbound' ORDER BY `id` DESC LIMIT 1");
+                $s3->execute([$tempClientId]);
+                $row = $s3->fetch(PDO::FETCH_ASSOC);
+            } catch (Exception $eTmpCol) {}
         }
 
         if ($row) {
@@ -2918,16 +2909,27 @@ if ($action === 'update_message_status' && $_SERVER['REQUEST_METHOD'] === 'POST'
             }
 
             if ($shouldUpdate) {
-                $upStmt = $pdo->prepare("UPDATE `messages` SET `status` = ? WHERE `id` = ?");
-                $upStmt->execute([$newStatus, $row['id']]);
-                $resultCode = 'updated';
+                // Single atomic monotonic UPDATE (no beginTransaction / no FOR UPDATE)
+                $upStmt = $pdo->prepare("
+                    UPDATE `messages`
+                    SET `status` = ?
+                    WHERE `id` = ?
+                      AND (
+                        (? IN ('FAILED', 'UNKNOWN') AND UPPER(COALESCE(`status`, '')) NOT IN ('DELIVERED', 'READ', 'PLAYED'))
+                        OR (? = 'PLAYED' AND UPPER(COALESCE(`status`, '')) != 'PLAYED')
+                        OR (? = 'READ' AND UPPER(COALESCE(`status`, '')) NOT IN ('READ', 'PLAYED'))
+                        OR (? = 'DELIVERED' AND UPPER(COALESCE(`status`, '')) NOT IN ('DELIVERED', 'READ', 'PLAYED'))
+                        OR (? = 'SENT' AND UPPER(COALESCE(`status`, '')) NOT IN ('SENT', 'DELIVERED', 'READ', 'PLAYED'))
+                      )
+                ");
+                $upStmt->execute([$newStatus, $row['id'], $newStatus, $newStatus, $newStatus, $newStatus, $newStatus]);
+                $resultCode = ($upStmt->rowCount() > 0) ? 'updated' : 'unchanged';
                 $finalStatus = $newStatus;
             } else {
                 $resultCode = 'unchanged';
                 $finalStatus = $curStatus ?: $newStatus;
             }
         }
-        $pdo->commit();
 
         if ($resultCode === 'updated' && function_exists('publishRealtimeEvent')) {
             publishRealtimeEvent($pdo, 'message_status_update', [

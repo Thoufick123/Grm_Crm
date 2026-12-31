@@ -32229,11 +32229,11 @@ async function handleDirectShareSubmit(e) {
         cust.id
       );
       if (delivered) {
-        newMsg.status = 'DELIVERED';
-        successCount++;
-      } else {
         newMsg.status = 'SENT';
         successCount++;
+      } else {
+        newMsg.status = 'FAILED';
+        failCount++;
       }
     } catch (err) {
       console.warn(`[Direct WA Dispatch Error for ${rawPhone}]:`, err);
@@ -32272,11 +32272,11 @@ async function handleDirectShareSubmit(e) {
         null
       );
       if (delivered) {
-        customMsg.status = 'DELIVERED';
-        successCount++;
-      } else {
         customMsg.status = 'SENT';
         successCount++;
+      } else {
+        customMsg.status = 'FAILED';
+        failCount++;
       }
     } catch (err) {
       console.warn(`[Direct WA Custom Phone Error for ${phone}]:`, err);
@@ -48065,11 +48065,10 @@ window.executeForwardToSelectedContacts = async function () {
           destCustId
         );
         if (delivered) {
-          newMsg.status = 'DELIVERED';
-          contactDelivered = true;
-        } else {
           newMsg.status = 'SENT';
           contactDelivered = true;
+        } else {
+          newMsg.status = 'FAILED';
         }
       } catch (err) {
         console.warn('[Forward dispatch failed for ' + cleanPhone + ']:', err);
