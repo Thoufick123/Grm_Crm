@@ -420,7 +420,89 @@ async function runWithOutboundDedup(rawUid, fn) {
     return entry.promise;
 }
 // Track unread incoming message keys for two-way read receipts (Scenario B: CRM -> WhatsApp)
-const UNREAD_KEYS_BY_CHAT = new Map(); // phone/jid/customer_id -> [{ key, messageTimestamp }]
+const UNREAD_KEYS_BY_CHAT = new Map(); // phone/jid/customer_id -> [{ key, accountId, messageTimestamp }]
+const CONTACTS_CACHE_MAX = 3000;
+const UNREAD_KEYS_BY_CHAT_MAX = 800;
+const UNREAD_KEYS_TTL_SEC = 72 * 3600; // 72h RAM expiry only (NEVER deletes MySQL/WhatsApp messages)
+const JID_MAP_MAX = 4000;
+const PROCESSED_MESSAGE_IDS_MAX = 5000;
+
+function trimMapToMax(map, maxSize) {
+    if (!(map instanceof Map) || map.size <= maxSize) return 0;
+    const excess = map.size - maxSize;
+    let removed = 0;
+    for (const key of map.keys()) {
+        map.delete(key);
+        if (++removed >= excess) break;
+    }
+    return removed;
+}
+
+function trimMemoryCaches() {
+    const stats = { contacts: 0, unreadChats: 0, unreadKeysExpired: 0, jidMap: 0, processedIds: 0, outboundUids: 0, pendingReceipts: 0 };
+    try {
+        stats.contacts = trimMapToMax(CONTACTS_CACHE, CONTACTS_CACHE_MAX);
+        stats.jidMap = trimMapToMax(jidMap, JID_MAP_MAX);
+
+        // Expire stale unread receipt keys in RAM (>72h) and cap tracked chats
+        const nowSec = Math.floor(Date.now() / 1000);
+        for (const [chatKey, arr] of UNREAD_KEYS_BY_CHAT.entries()) {
+            if (!Array.isArray(arr) || arr.length === 0) {
+                UNREAD_KEYS_BY_CHAT.delete(chatKey);
+                stats.unreadChats++;
+                continue;
+            }
+            const kept = arr.filter(item => {
+                const ts = Number(item?.messageTimestamp || 0);
+                const tsSec = ts > 1e11 ? Math.floor(ts / 1000) : ts;
+                return !tsSec || (nowSec - tsSec) <= UNREAD_KEYS_TTL_SEC;
+            });
+            if (kept.length !== arr.length) {
+                stats.unreadKeysExpired += (arr.length - kept.length);
+                if (kept.length === 0) {
+                    UNREAD_KEYS_BY_CHAT.delete(chatKey);
+                    stats.unreadChats++;
+                } else {
+                    UNREAD_KEYS_BY_CHAT.set(chatKey, kept);
+                }
+            }
+        }
+        stats.unreadChats += trimMapToMax(UNREAD_KEYS_BY_CHAT, UNREAD_KEYS_BY_CHAT_MAX);
+
+        if (PROCESSED_MESSAGE_IDS instanceof Set && PROCESSED_MESSAGE_IDS.size > PROCESSED_MESSAGE_IDS_MAX) {
+            const excess = PROCESSED_MESSAGE_IDS.size - 2500;
+            let removed = 0;
+            for (const k of PROCESSED_MESSAGE_IDS) {
+                PROCESSED_MESSAGE_IDS.delete(k);
+                if (++removed >= excess) break;
+            }
+            stats.processedIds = removed;
+        }
+
+        const nowMs = Date.now();
+        if (RECENT_OUTBOUND_UIDS instanceof Map) {
+            for (const [k, v] of RECENT_OUTBOUND_UIDS.entries()) {
+                if (nowMs - (v?.ts || 0) > OUTBOUND_DEDUP_TTL_MS) {
+                    RECENT_OUTBOUND_UIDS.delete(k);
+                    stats.outboundUids++;
+                }
+            }
+            stats.outboundUids += trimMapToMax(RECENT_OUTBOUND_UIDS, 1000);
+        }
+
+        if (typeof PENDING_RECEIPTS !== 'undefined' && PENDING_RECEIPTS instanceof Map) {
+            for (const [k, v] of PENDING_RECEIPTS.entries()) {
+                if (nowMs - (v?.ts || 0) > PENDING_RECEIPTS_TTL_MS) {
+                    PENDING_RECEIPTS.delete(k);
+                    stats.pendingReceipts++;
+                }
+            }
+        }
+    } catch (e) {
+        console.warn('[Memory Hygiene Notice]:', e.message);
+    }
+    return stats;
+}
 // Track live inbound Baileys WhatsApp calls for instant atomic pickup & ringing control
 const ACTIVE_BAILEYS_CALLS = new Map(); // callId -> { callId, accountId, sock, callFrom, chatId, callerPn, customerName, callerPhone, cleanDigits, roomToken }
 
@@ -949,7 +1031,126 @@ const DEFAULT_ACCOUNT_DEFINITIONS = [
     { id: 'account_2', label: 'WhatsApp Business (account_2)' }
 ];
 
-// Helper to get all accounts summary
+// Persistent Slot-to-Phone Pinning (prevents account_1 <-> account_2 swaps across restarts)
+const SLOT_PINS_FILE = path.join(SESSIONS_BASE_DIR, '.slot_pins.json');
+const SLOT_PHONE_PINS = new Map(); // slotId -> phone10
+const ENV_PINNED_PHONES = new Map(); // optional PINNED_ACCOUNT_PHONES="account_1=+91...,account_2=+91..."
+
+function extractPhone10(val) {
+    if (!val) return '';
+    const digits = String(val).split(':')[0].split('@')[0].replace(/[^0-9]/g, '');
+    return digits.length >= 10 ? digits.slice(-10) : '';
+}
+
+function parseEnvPinnedPhones() {
+    ENV_PINNED_PHONES.clear();
+    const raw = String(process.env.PINNED_ACCOUNT_PHONES || '').trim();
+    if (!raw) return;
+    for (const pair of raw.split(',')) {
+        const idx = pair.indexOf('=');
+        if (idx <= 0) continue;
+        const slot = pair.slice(0, idx).trim();
+        const phone10 = extractPhone10(pair.slice(idx + 1).trim());
+        if (slot && phone10.length === 10) {
+            ENV_PINNED_PHONES.set(slot, phone10);
+        }
+    }
+}
+
+function loadSlotPinsFromDisk() {
+    parseEnvPinnedPhones();
+    SLOT_PHONE_PINS.clear();
+    try {
+        if (fs.existsSync(SLOT_PINS_FILE)) {
+            const parsed = JSON.parse(fs.readFileSync(SLOT_PINS_FILE, 'utf8'));
+            if (parsed && typeof parsed === 'object') {
+                for (const [slot, val] of Object.entries(parsed)) {
+                    const phone10 = extractPhone10(val);
+                    if (slot && phone10.length === 10) {
+                        SLOT_PHONE_PINS.set(slot, phone10);
+                    }
+                }
+            }
+        }
+    } catch (e) {
+        console.warn('[Slot Guard] Could not load .slot_pins.json:', e.message);
+    }
+    // Environment overrides take highest precedence
+    for (const [slot, phone10] of ENV_PINNED_PHONES.entries()) {
+        SLOT_PHONE_PINS.set(slot, phone10);
+    }
+}
+
+function saveSlotPinsToDisk() {
+    try {
+        if (!fs.existsSync(SESSIONS_BASE_DIR)) {
+            fs.mkdirSync(SESSIONS_BASE_DIR, { recursive: true });
+        }
+        const obj = {};
+        for (const [slot, phone10] of SLOT_PHONE_PINS.entries()) {
+            if (slot && phone10 && phone10.length === 10) obj[slot] = phone10;
+        }
+        const tmp = `${SLOT_PINS_FILE}.tmp`;
+        fs.writeFileSync(tmp, JSON.stringify(obj, null, 2), 'utf8');
+        fs.renameSync(tmp, SLOT_PINS_FILE);
+    } catch (e) {
+        console.warn('[Slot Guard] Could not persist .slot_pins.json:', e.message);
+    }
+}
+
+function checkSlotPhonePin(accountId, rawPhone) {
+    const actual10 = extractPhone10(rawPhone);
+    if (actual10.length !== 10) return { ok: true, phone10: '' };
+
+    // 1. Check explicit env pin for this slot first
+    if (ENV_PINNED_PHONES.has(accountId)) {
+        const envExpected = ENV_PINNED_PHONES.get(accountId);
+        if (envExpected !== actual10) {
+            return { ok: false, code: 'PINNED_PHONE_MISMATCH', slot: accountId, expected_phone_10: envExpected, actual_phone_10: actual10 };
+        }
+    }
+
+    // 2. Check if another slot owns this exact phone number (swap / duplicate guard)
+    for (const [otherSlot, pinned10] of ENV_PINNED_PHONES.entries()) {
+        if (otherSlot !== accountId && pinned10 === actual10) {
+            return { ok: false, code: 'SLOT_PHONE_SWAP', slot: accountId, owner_slot: otherSlot, expected_phone_10: ENV_PINNED_PHONES.get(accountId) || SLOT_PHONE_PINS.get(accountId) || null, actual_phone_10: actual10 };
+        }
+    }
+    for (const [otherSlot, pinned10] of SLOT_PHONE_PINS.entries()) {
+        if (otherSlot !== accountId && pinned10 === actual10) {
+            return { ok: false, code: 'SLOT_PHONE_SWAP', slot: accountId, owner_slot: otherSlot, expected_phone_10: SLOT_PHONE_PINS.get(accountId) || null, actual_phone_10: actual10 };
+        }
+    }
+
+    // 3. Check persisted pin for this slot (blocks silent replacement without disconnect/reset)
+    if (SLOT_PHONE_PINS.has(accountId)) {
+        const expected10 = SLOT_PHONE_PINS.get(accountId);
+        if (expected10 && expected10 !== actual10) {
+            return { ok: false, code: 'SLOT_PHONE_CHANGED', slot: accountId, expected_phone_10: expected10, actual_phone_10: actual10 };
+        }
+    }
+
+    return { ok: true, phone10: actual10 };
+}
+
+function recordSlotPhonePin(accountId, rawPhone) {
+    const phone10 = extractPhone10(rawPhone);
+    if (!accountId || phone10.length !== 10) return;
+    if (SLOT_PHONE_PINS.get(accountId) === phone10) return;
+    SLOT_PHONE_PINS.set(accountId, phone10);
+    saveSlotPinsToDisk();
+}
+
+function clearSlotPhonePin(accountId) {
+    if (!accountId || ENV_PINNED_PHONES.has(accountId)) return;
+    if (SLOT_PHONE_PINS.delete(accountId)) {
+        saveSlotPinsToDisk();
+    }
+}
+
+loadSlotPinsFromDisk();
+
+// Helper to get all accounts summary (sorted numerically so account_1 is always primary)
 function getAccountsSummary() {
     const list = [];
     const seen = new Set();
@@ -961,11 +1162,13 @@ function getAccountsSummary() {
             status: acc.status,
             connected_number: acc.connectedNumber,
             connected_name: acc.connectedName,
+            pinned_phone_10: SLOT_PHONE_PINS.get(id) || null,
+            slot_mismatch: acc.slotMismatch || null,
             qr_image: acc.qrImage,
             last_active: acc.lastActive
         });
     }
-    // Only include Primary account (account_1) if not yet actively started
+    // Include default slots if not yet actively started
     for (const def of DEFAULT_ACCOUNT_DEFINITIONS) {
         if (!seen.has(def.id)) {
             list.push({
@@ -974,25 +1177,28 @@ function getAccountsSummary() {
                 status: 'DISCONNECTED',
                 connected_number: null,
                 connected_name: null,
+                pinned_phone_10: SLOT_PHONE_PINS.get(def.id) || null,
+                slot_mismatch: null,
                 qr_image: null,
                 last_active: null
             });
         }
     }
+    list.sort((a, b) => String(a.id).localeCompare(String(b.id), undefined, { numeric: true }));
     return list;
 }
 
 // Broadcast Status update to all connected Socket.IO clients
 function broadcastAccountsUpdate() {
     const summary = getAccountsSummary();
+    const primary = summary.find(a => a.id === 'account_1') || summary[0] || { status: 'DISCONNECTED', connected_number: null, qr_image: null };
     io.emit('bridge:accounts', {
         status: 'success',
         accounts: summary,
-        primary_account: summary[0] || null,
+        primary_account: primary,
         timestamp: new Date().toISOString()
     });
 
-    const primary = summary[0] || { status: 'DISCONNECTED', connected_number: null, qr_image: null };
     io.emit('bridge:status', {
         status: 'success',
         connection: primary.status,
@@ -1169,7 +1375,8 @@ const BRIDGE_EVENT_DIAG = {
     receipts: [],
     crmApi: [],
     readSync: [],
-    bulkSend: []
+    bulkSend: [],
+    slotGuard: []
 };
 function pushDiagEvent(bucket, entry, maxLen = 30) {
     try {
@@ -1397,6 +1604,72 @@ async function callCrmApi(action, postData) {
     return firstSuccess;
 }
 
+// Binary multipart media uploader (eliminates +33% base64 JSON overhead; returns null on failure so caller falls back to base64)
+async function uploadBridgeMediaBuffer(buf, mime, ext, prefix = 'media') {
+    if (!Buffer.isBuffer(buf) || buf.length === 0) return null;
+    const isRemoteEnv = Boolean(process.env.REMOTE_BRIDGE || process.env.RENDER || process.env.HOSTINGER || __dirname.includes('hostingersite'));
+    const rawCandidates = isRemoteEnv ? [
+        normalizeEnvUrl(process.env.CRM_URL),
+        normalizeEnvUrl(process.env.PHP_API_BASE),
+        normalizeEnvUrl(process.env.APP_URL),
+        CRM_BASE_URL
+    ].filter(Boolean) : [
+        normalizeEnvUrl(process.env.PHP_API_BASE),
+        CRM_BASE_URL
+    ].filter(Boolean);
+    const candidateUrls = [];
+    if (_lastWorkingCrmBase) candidateUrls.push(_lastWorkingCrmBase);
+    for (const u of rawCandidates) {
+        if (!candidateUrls.includes(u)) candidateUrls.push(u);
+    }
+    if (candidateUrls.length === 0) return null;
+
+    const boundary = '----GrmBridgeBoundary' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+    const cleanMime = String(mime || 'application/octet-stream').split(';')[0].trim().toLowerCase();
+    const cleanExt = String(ext || 'bin').replace(/[^a-z0-9]/gi, '') || 'bin';
+    const fileName = `${prefix}_${Date.now()}.${cleanExt}`;
+
+    const head = Buffer.from(
+        `--${boundary}\r\n` +
+        `Content-Disposition: form-data; name="mime"\r\n\r\n${cleanMime}\r\n` +
+        `--${boundary}\r\n` +
+        `Content-Disposition: form-data; name="media"; filename="${fileName}"\r\n` +
+        `Content-Type: ${cleanMime}\r\n\r\n`,
+        'utf8'
+    );
+    const tail = Buffer.from(`\r\n--${boundary}--\r\n`, 'utf8');
+    const multipartBody = Buffer.concat([head, buf, tail]);
+
+    for (let i = 0; i < candidateUrls.length; i++) {
+        const base = candidateUrls[i];
+        try {
+            const headers = {
+                'Content-Type': `multipart/form-data; boundary=${boundary}`,
+                'Content-Length': String(multipartBody.length)
+            };
+            if (BRIDGE_RECEIPT_SECRET) headers['X-Bridge-Secret'] = BRIDGE_RECEIPT_SECRET;
+            const resp = await fetch(`${base}/api.php?action=upload_bridge_media`, {
+                method: 'POST',
+                headers,
+                body: multipartBody,
+                signal: AbortSignal.timeout(20000)
+            });
+            if (resp.ok) {
+                const json = await resp.json().catch(() => null);
+                const relUrl = json?.url || json?.media_url;
+                if (json && json.status === 'success' && relUrl) {
+                    _lastWorkingCrmBase = base;
+                    return relUrl;
+                }
+            }
+            console.warn(`[Bridge Media Upload] ${base} returned HTTP ${resp.status}; falling back to base64 if needed.`);
+        } catch (err) {
+            console.warn(`[Bridge Media Upload Error] ${base}:`, err.message);
+        }
+    }
+    return null;
+}
+
 // Forward inbound WhatsApp call to CRM PHP API
 async function forwardCallToCRM(data) {
     try {
@@ -1425,7 +1698,7 @@ initVoiceSignaling({ app, io, callCrmApi });
 async function syncAccountStatusToCrm() {
     try {
         for (const [accId, accObj] of accounts.entries()) {
-            if (accObj.status === 'CONNECTED' && accObj.connectedNumber) {
+            if (accObj.status === 'CONNECTED' && accObj.connectedNumber && !accObj.slotMismatch) {
                 await callCrmApi('sync_account_status', {
                     account_slot: accId,
                     status: 'CONNECTED',
@@ -1447,7 +1720,7 @@ setInterval(syncAccountStatusToCrm, 5 * 60 * 1000);
 // Ensures devices NEVER stay disconnected unless Admin/Staff explicitly clicked Disconnect in CRM or unlinked on phone
 setInterval(async () => {
     for (const [accId, accObj] of accounts.entries()) {
-        if (accObj.status === 'CONNECTED' && accObj.connectedNumber) {
+        if (accObj.status === 'CONNECTED' && accObj.connectedNumber && !accObj.slotMismatch) {
             const res = await callCrmApi('sync_account_status', {
                 account_slot: accId,
                 status: 'CONNECTED',
@@ -1457,7 +1730,7 @@ setInterval(async () => {
                 label: accObj.label
             }).catch(e => ({ err: e.message }));
             if (process.env.DEBUG) console.log(`[Status Keeper] ${accId} (${accObj.connectedNumber}) -> synced:`, res?.message || res?.status);
-        } else if (!accObj.intentionalLogout && accObj.status !== 'LOGGED_OUT' && accObj.status !== 'SCAN_QR' && accObj.status !== 'CONNECTION_CONFLICT' && !accObj.isStarting && !reconnectTimers.has(accId)) {
+        } else if (!accObj.intentionalLogout && accObj.status !== 'LOGGED_OUT' && accObj.status !== 'SCAN_QR' && accObj.status !== 'CONNECTION_CONFLICT' && accObj.status !== 'SLOT_MISMATCH' && !accObj.isStarting && !reconnectTimers.has(accId)) {
             if (hasRegisteredSession(accId)) {
                 console.log(`[Session Watchdog] ${accId} is ${accObj.status} with saved credentials; auto-reconnecting...`);
                 initAccountSession(accId, accObj.label || 'WhatsApp Account');
@@ -1583,6 +1856,120 @@ function extractAlbumParentId(outerMessage, innerMessage) {
                   outerMessage?.associatedChildMessage?.message?.messageContextInfo?.messageAssociation ||
                   null;
     return assoc?.parentMessageKey?.id || null;
+}
+
+// Safe limits & allowlist for inbound + admin-phone-direct videos and documents
+const MAX_VIDEO_DOWNLOAD_BYTES = 12 * 1024 * 1024;
+const MAX_DOC_DOWNLOAD_BYTES = 10 * 1024 * 1024;
+const SAFE_DOC_MIME_TO_EXT = {
+    'application/pdf': 'pdf',
+    'application/msword': 'doc',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx',
+    'application/vnd.ms-excel': 'xls',
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'xlsx',
+    'application/vnd.ms-powerpoint': 'ppt',
+    'application/vnd.openxmlformats-officedocument.presentationml.presentation': 'pptx',
+    'text/plain': 'txt',
+    'text/csv': 'csv',
+    'application/zip': 'zip',
+    'application/x-zip-compressed': 'zip'
+};
+
+function getMediaFileLength(mediaObj) {
+    const raw = mediaObj?.fileLength;
+    if (raw == null) return 0;
+    if (typeof raw === 'number') return Number.isFinite(raw) ? raw : 0;
+    if (typeof raw === 'string') return parseInt(raw, 10) || 0;
+    if (typeof raw.toNumber === 'function') return raw.toNumber() || 0;
+    if (typeof raw.low === 'number') return (raw.high ? raw.high * 4294967296 : 0) + (raw.low >>> 0);
+    return 0;
+}
+
+async function downloadWaMediaSafe(msg, rawMsg, sock, label) {
+    try {
+        return await downloadMediaMessage(
+            { key: msg.key, message: rawMsg },
+            'buffer',
+            {},
+            { logger: pino({ level: 'silent' }), reuploadRequest: sock.updateMediaMessage }
+        );
+    } catch (e1) {
+        try {
+            return await downloadMediaMessage(
+                msg,
+                'buffer',
+                {},
+                { logger: pino({ level: 'silent' }), reuploadRequest: sock.updateMediaMessage }
+            );
+        } catch (e2) {
+            console.warn(`[${label} Download Failed]:`, e2.message || e1.message);
+            return null;
+        }
+    }
+}
+
+// Inbound album grouper (merges WhatsApp albumMessage child photos into 1 CRM album event/DB row)
+const INBOUND_ALBUM_BUFFERS = new Map(); // `${accountId}::${parentId}` -> { expected, items, timer, flush }
+const INBOUND_ALBUM_MAX = 100;
+const INBOUND_ALBUM_FLUSH_MS = 4000;
+
+function registerInboundAlbumHeader(accountId, parentId, expectedCount) {
+    if (!accountId || !parentId) return;
+    const key = `${accountId}::${parentId}`;
+    if (INBOUND_ALBUM_BUFFERS.size >= INBOUND_ALBUM_MAX) {
+        const oldestKey = INBOUND_ALBUM_BUFFERS.keys().next().value;
+        if (oldestKey) {
+            const old = INBOUND_ALBUM_BUFFERS.get(oldestKey);
+            if (old?.timer) clearTimeout(old.timer);
+            INBOUND_ALBUM_BUFFERS.delete(oldestKey);
+            if (old && typeof old.flush === 'function') old.flush();
+        }
+    }
+    const existing = INBOUND_ALBUM_BUFFERS.get(key) || { expected: 0, items: [], timer: null, flush: null };
+    existing.expected = Math.max(existing.expected || 0, Number(expectedCount) || 0);
+    INBOUND_ALBUM_BUFFERS.set(key, existing);
+}
+
+function enqueueInboundAlbumItem(accountId, parentId, payload, emitFn) {
+    const key = `${accountId}::${parentId}`;
+    let entry = INBOUND_ALBUM_BUFFERS.get(key);
+    if (!entry) {
+        entry = { expected: 0, items: [], timer: null, flush: null };
+        INBOUND_ALBUM_BUFFERS.set(key, entry);
+    }
+    const flushNow = () => {
+        if (!INBOUND_ALBUM_BUFFERS.has(key)) return;
+        const current = INBOUND_ALBUM_BUFFERS.get(key);
+        INBOUND_ALBUM_BUFFERS.delete(key);
+        if (current?.timer) clearTimeout(current.timer);
+        if (!current || current.items.length === 0) return;
+        if (current.items.length === 1) {
+            emitFn(current.items[0]);
+            return;
+        }
+        const first = current.items[0];
+        const urls = current.items.map(it => it.media_url).filter(Boolean);
+        const captionItem = current.items.find(it => it.message_text && !/^\[Photo Attachment\]$/i.test(String(it.message_text).trim()));
+        const albumText = captionItem ? captionItem.message_text : `[Photo Album (${urls.length} photos)]`;
+        emitFn({
+            ...first,
+            media_url: JSON.stringify(urls),
+            media_urls: urls,
+            message_text: albumText,
+            text: albumText,
+            type: 'image'
+        });
+    };
+    entry.flush = flushNow;
+    if (!entry.items.some(it => it.message_uid === payload.message_uid)) {
+        entry.items.push(payload);
+    }
+    if (entry.timer) clearTimeout(entry.timer);
+    if (entry.expected > 0 && entry.items.length >= entry.expected) {
+        flushNow();
+        return;
+    }
+    entry.timer = setTimeout(flushNow, INBOUND_ALBUM_FLUSH_MS);
 }
 
 /**
@@ -1875,8 +2262,26 @@ async function initAccountSession(accountId, label = 'WhatsApp Account', options
             const rawNum = state.creds.me.id.split(':')[0].split('@')[0];
             const clean10 = rawNum.replace(/[^0-9]/g, '').slice(-10);
 
-            // PERMANENT PRE-CONNECT GUARD: Never open a second socket for a WhatsApp number already owned by another slot!
+            // PERMANENT PRE-CONNECT GUARD: Block both duplicates AND cross-slot phone swaps!
             if (clean10.length === 10) {
+                const pinCheck = checkSlotPhonePin(accountId, clean10);
+                if (!pinCheck.ok) {
+                    console.error(`[Slot Guard - ${accountId}] BLOCKED pre-connect for +${rawNum}: ${pinCheck.code}`, pinCheck);
+                    pushDiagEvent('slotGuard', { stage: 'pre_connect', ...pinCheck });
+                    logBridgeEvent('ERROR', 'SLOT_PHONE_MISMATCH_BLOCKED', { account_id: accountId, stage: 'pre_connect', ...pinCheck });
+                    clearReconnectTimer(accountId);
+                    accountObj.intentionalLogout = true;
+                    accountObj.slotMismatch = pinCheck;
+                    accountObj.status = 'SLOT_MISMATCH';
+                    accountObj.connectedNumber = rawNum.startsWith('+') ? rawNum : ('+' + rawNum);
+                    accountObj.connectedName = state.creds.me.name || null;
+                    accountObj.isStarting = false;
+                    lock.isConnecting = false;
+                    accountLocks.set(accountId, lock);
+                    releaseAccountLock(accountId).catch(() => {});
+                    broadcastAccountsUpdate();
+                    return accountObj;
+                }
                 for (const [otherId, otherObj] of accounts.entries()) {
                     if (otherId !== accountId && !otherObj.intentionalLogout && otherObj.connectedNumber) {
                         const other10 = String(otherObj.connectedNumber).replace(/[^0-9]/g, '').slice(-10);
@@ -1942,7 +2347,9 @@ async function initAccountSession(accountId, label = 'WhatsApp Account', options
         sock.ev.on('creds.update', async () => {
             try {
                 await saveCreds();
-                scheduleDebouncedSessionBackup(accountId, sessionDir, 15000);
+                if (!accountObj.slotMismatch) {
+                    scheduleDebouncedSessionBackup(accountId, sessionDir, 15000);
+                }
             } catch (e) {
                 console.warn(`[Creds Save Notice for ${accountId}]:`, e.message);
             }
@@ -2028,10 +2435,12 @@ async function initAccountSession(accountId, label = 'WhatsApp Account', options
                     }
 
                     accountObj.status = 'LOGGED_OUT';
+                    accountObj.slotMismatch = null;
                     accountObj.qrImage = null;
                     accountObj.connectedNumber = null;
                     accountObj.connectedName = null;
                     accountObj.isStarting = false;
+                    clearSlotPhonePin(accountId);
 
                     try {
                         if (fs.existsSync(sessionDir)) {
@@ -2193,8 +2602,26 @@ async function initAccountSession(accountId, label = 'WhatsApp Account', options
                 const cleanNum = rawId.split(':')[0].split('@')[0];
                 const cleanNum10 = cleanNum.replace(/[^0-9]/g, '').slice(-10);
 
-                // Prevent multiple independent Baileys sessions from connecting to the same WhatsApp number
+                // Prevent duplicate sessions AND cross-slot phone swaps on open
                 if (cleanNum10.length === 10) {
+                    const pinCheck = checkSlotPhonePin(accountId, cleanNum10);
+                    if (!pinCheck.ok) {
+                        console.error(`[Slot Guard - ${accountId}] BLOCKED session open for ${cleanNum}: ${pinCheck.code}`, pinCheck);
+                        pushDiagEvent('slotGuard', { stage: 'on_open', ...pinCheck });
+                        logBridgeEvent('ERROR', 'SLOT_PHONE_MISMATCH_BLOCKED', { account_id: accountId, stage: 'on_open', ...pinCheck });
+                        clearReconnectTimer(accountId);
+                        accountObj.intentionalLogout = true;
+                        accountObj.slotMismatch = pinCheck;
+                        accountObj.status = 'SLOT_MISMATCH';
+                        accountObj.connectedNumber = cleanNum.startsWith('+') ? cleanNum : ('+' + cleanNum);
+                        accountObj.connectedName = sock.user?.name || null;
+                        accountObj.isStarting = false;
+                        accountObj.sock = null;
+                        try { sock.ev.removeAllListeners(); sock.end(undefined); } catch (e) {}
+                        releaseAccountLock(accountId).catch(() => {});
+                        broadcastAccountsUpdate();
+                        return;
+                    }
                     for (const [otherId, otherObj] of accounts.entries()) {
                         if (otherId !== accountId && otherObj.status === 'CONNECTED' && otherObj.connectedNumber) {
                             const other10 = String(otherObj.connectedNumber).replace(/[^0-9]/g, '').slice(-10);
@@ -2214,6 +2641,8 @@ async function initAccountSession(accountId, label = 'WhatsApp Account', options
                             }
                         }
                     }
+                    accountObj.slotMismatch = null;
+                    recordSlotPhonePin(accountId, cleanNum10);
                 }
 
                 accountObj.connectedNumber = cleanNum.startsWith('+') ? cleanNum : ('+' + cleanNum);
@@ -2796,7 +3225,12 @@ async function initAccountSession(accountId, label = 'WhatsApp Account', options
                         };
                         const trackUnreadKey = (mapKey) => {
                             if (!mapKey) return;
-                            if (!UNREAD_KEYS_BY_CHAT.has(mapKey)) UNREAD_KEYS_BY_CHAT.set(mapKey, []);
+                            if (!UNREAD_KEYS_BY_CHAT.has(mapKey)) {
+                                if (UNREAD_KEYS_BY_CHAT.size >= UNREAD_KEYS_BY_CHAT_MAX + 100) {
+                                    trimMapToMax(UNREAD_KEYS_BY_CHAT, UNREAD_KEYS_BY_CHAT_MAX);
+                                }
+                                UNREAD_KEYS_BY_CHAT.set(mapKey, []);
+                            }
                             const arr = UNREAD_KEYS_BY_CHAT.get(mapKey);
                             if (!arr.some(k => k.key.id === msg.key.id)) {
                                 arr.push(msgKeyEntry);
@@ -2860,9 +3294,11 @@ async function initAccountSession(accountId, label = 'WhatsApp Account', options
                             };
                         }
 
-                        // Skip empty WhatsApp album container headers (individual child images arrive separately)
+                        // Register WhatsApp album container header so child photos merge into 1 album event/DB row
                         if (rawMsg.albumMessage && !rawMsg.imageMessage && !rawMsg.videoMessage && !rawMsg.documentMessage) {
-                            console.log(`🖼️ [Inbound Album Header] Expecting ${rawMsg.albumMessage.expectedImageCount || 0} photo(s) from ${senderName} (Parent ID: ${msgId})`);
+                            const expectedCnt = Number(rawMsg.albumMessage.expectedImageCount || 0);
+                            registerInboundAlbumHeader(accountId, msgId, expectedCnt);
+                            console.log(`🖼️ [Inbound Album Header] Expecting ${expectedCnt} photo(s) from ${senderName} (Parent ID: ${msgId})`);
                             continue;
                         }
 
@@ -2886,9 +3322,10 @@ async function initAccountSession(accountId, label = 'WhatsApp Account', options
                                     { logger: pino({ level: 'silent' }), reuploadRequest: sock.updateMediaMessage }
                                 );
                                 if (audioBuffer) {
-                                    // Send base64 data URI so remote Hostinger PHP receives actual file bytes and writes to uploads/voice/
-                                    mediaUrl = 'data:audio/ogg; codecs=opus;base64,' + audioBuffer.toString('base64');
-                                    console.log(`[Audio Downloaded & Base64 Encoded] (${audioBuffer.length} bytes) from ${senderName}`);
+                                    // Upload binary multipart first (avoids +33% base64 JSON bloat); fall back to base64 only if upload fails
+                                    const uploadedAudioUrl = await uploadBridgeMediaBuffer(audioBuffer, 'audio/ogg', 'ogg', 'voice');
+                                    mediaUrl = uploadedAudioUrl || ('data:audio/ogg; codecs=opus;base64,' + audioBuffer.toString('base64'));
+                                    console.log(`[Audio ${uploadedAudioUrl ? 'Uploaded Binary' : 'Base64 Fallback'}] (${audioBuffer.length} bytes) from ${senderName}`);
 
                                     // Also cache locally on bridge filesystem
                                     try {
@@ -2905,9 +3342,13 @@ async function initAccountSession(accountId, label = 'WhatsApp Account', options
                                                 const mp3Path = path.join(uploadsDir, mp3FileName);
                                                 const { execSync } = require('child_process');
                                                 execSync(`"${ffmpegBinPath}" -y -i "${filePath}" -c:a libmp3lame -q:a 4 "${mp3Path}"`, { stdio: 'ignore', timeout: 6000 });
-                                            } catch (eMp3) {}
+                                            } catch (eMp3) {
+                                                console.warn('[Audio MP3 Transcode Warning]:', eMp3.message);
+                                            }
                                         }
-                                    } catch (e) {}
+                                    } catch (e) {
+                                        console.warn('[Audio Local Cache Write Warning]:', e.message);
+                                    }
                                 }
                             } catch (err) {
                                 console.error('[Audio Download Error]:', err.message);
@@ -2937,7 +3378,9 @@ async function initAccountSession(accountId, label = 'WhatsApp Account', options
                                             {},
                                             { logger: pino({ level: 'silent' }), reuploadRequest: sock.updateMediaMessage }
                                         );
-                                    } catch (e2) {}
+                                    } catch (e2) {
+                                        console.warn('[Image Retry Download Warning]:', e2.message);
+                                    }
                                 }
 
                                 // Fallback to embedded jpegThumbnail if network download from CDN failed
@@ -2956,9 +3399,10 @@ async function initAccountSession(accountId, label = 'WhatsApp Account', options
                                         mime = 'image/png';
                                     }
 
-                                    // Send base64 data URI so remote Hostinger PHP receives actual file bytes and writes to uploads/media/
-                                    mediaUrl = `data:${mime};base64,` + imgBuffer.toString('base64');
-                                    console.log(`[Image Downloaded & Base64 Encoded] (${imgBuffer.length} bytes, ${ext}) from ${senderName}`);
+                                    // Upload binary multipart first (avoids +33% base64 JSON bloat); fall back to base64 only if upload fails
+                                    const uploadedImgUrl = await uploadBridgeMediaBuffer(imgBuffer, mime, ext, 'img');
+                                    mediaUrl = uploadedImgUrl || (`data:${mime};base64,` + imgBuffer.toString('base64'));
+                                    console.log(`[Image ${uploadedImgUrl ? 'Uploaded Binary' : 'Base64 Fallback'}] (${imgBuffer.length} bytes, ${ext}) from ${senderName}`);
                                     
                                     // Also cache locally on bridge filesystem
                                     try {
@@ -2966,21 +3410,71 @@ async function initAccountSession(accountId, label = 'WhatsApp Account', options
                                         if (!fs.existsSync(uploadsDir)) fs.mkdirSync(uploadsDir, { recursive: true });
                                         const fileName = `img_${Date.now()}_${Math.floor(Math.random() * 10000)}.${ext}`;
                                         fs.writeFileSync(path.join(uploadsDir, fileName), imgBuffer);
-                                    } catch (e) {}
+                                    } catch (e) {
+                                        console.warn('[Image Local Cache Write Warning]:', e.message);
+                                    }
                                 }
                             } catch (err) {
                                 console.error('[Image Download Error]:', err.message);
                             }
                         }
-                        // 3. Check for Video Attachment
+                        // 3. Check for Video Attachment (size-capped at 12 MB to protect Node/PHP memory)
                         else if (rawMsg.videoMessage) {
                             msgType = 'video';
-                            messageText = rawMsg.videoMessage.caption ? ('[Video] ' + rawMsg.videoMessage.caption) : '[Video Attachment]';
+                            const vidCaption = rawMsg.videoMessage.caption || '';
+                            const vidBytes = getMediaFileLength(rawMsg.videoMessage);
+                            if (vidBytes > MAX_VIDEO_DOWNLOAD_BYTES) {
+                                const mb = (vidBytes / (1024 * 1024)).toFixed(1);
+                                messageText = vidCaption ? `[Video (${mb} MB — view on phone)] ${vidCaption}` : `[Video Attachment (${mb} MB — view on WhatsApp phone)]`;
+                            } else {
+                                messageText = vidCaption ? ('[Video] ' + vidCaption) : '[Video Attachment]';
+                                const vidBuf = await downloadWaMediaSafe(msg, rawMsg, sock, 'Inbound Video');
+                                if (vidBuf && vidBuf.length > 0 && vidBuf.length <= MAX_VIDEO_DOWNLOAD_BYTES) {
+                                    const rawMime = String(rawMsg.videoMessage.mimetype || 'video/mp4').split(';')[0].trim().toLowerCase();
+                                    const vidMime = rawMime.startsWith('video/') ? rawMime : 'video/mp4';
+                                    const vidExt = vidMime.includes('webm') ? 'webm' : (vidMime.includes('quicktime') ? 'mov' : 'mp4');
+                                    const uploadedVidUrl = await uploadBridgeMediaBuffer(vidBuf, vidMime, vidExt, 'vid');
+                                    mediaUrl = uploadedVidUrl || (`data:${vidMime};base64,` + vidBuf.toString('base64'));
+                                    try {
+                                        const uploadsDir = path.resolve(__dirname, '..', 'uploads', 'media');
+                                        if (!fs.existsSync(uploadsDir)) fs.mkdirSync(uploadsDir, { recursive: true });
+                                        fs.writeFileSync(path.join(uploadsDir, `vid_${Date.now()}_${Math.floor(Math.random() * 10000)}.${vidExt}`), vidBuf);
+                                    } catch (eVidDisk) {
+                                        console.warn('[Video Local Cache Write Warning]:', eVidDisk.message);
+                                    }
+                                } else if (vidBuf && vidBuf.length > MAX_VIDEO_DOWNLOAD_BYTES) {
+                                    const mb = (vidBuf.length / (1024 * 1024)).toFixed(1);
+                                    messageText = `[Video Attachment (${mb} MB — view on WhatsApp phone)]`;
+                                }
+                            }
                         }
-                        // 4. Check for Document
+                        // 4. Check for Document (allowlisted safe types, size-capped at 10 MB)
                         else if (rawMsg.documentMessage) {
                             msgType = 'document';
-                            messageText = `[Document: ${rawMsg.documentMessage.fileName || 'file'}]`;
+                            const docName = String(rawMsg.documentMessage.fileName || 'file').replace(/[\r\n]/g, ' ').trim();
+                            const docMime = String(rawMsg.documentMessage.mimetype || '').split(';')[0].trim().toLowerCase();
+                            const docExt = SAFE_DOC_MIME_TO_EXT[docMime] || null;
+                            const docBytes = getMediaFileLength(rawMsg.documentMessage);
+                            if (!docExt) {
+                                messageText = `[Document: ${docName} (unsupported type — view on WhatsApp phone)]`;
+                            } else if (docBytes > MAX_DOC_DOWNLOAD_BYTES) {
+                                const mb = (docBytes / (1024 * 1024)).toFixed(1);
+                                messageText = `[Document: ${docName} (${mb} MB — view on WhatsApp phone)]`;
+                            } else {
+                                messageText = `[Document: ${docName}]`;
+                                const docBuf = await downloadWaMediaSafe(msg, rawMsg, sock, 'Inbound Document');
+                                if (docBuf && docBuf.length > 0 && docBuf.length <= MAX_DOC_DOWNLOAD_BYTES) {
+                                    const uploadedDocUrl = await uploadBridgeMediaBuffer(docBuf, docMime, docExt, 'doc');
+                                    mediaUrl = uploadedDocUrl || (`data:${docMime};base64,` + docBuf.toString('base64'));
+                                    try {
+                                        const docsDir = path.resolve(__dirname, '..', 'uploads', 'docs');
+                                        if (!fs.existsSync(docsDir)) fs.mkdirSync(docsDir, { recursive: true });
+                                        fs.writeFileSync(path.join(docsDir, `doc_${Date.now()}_${Math.floor(Math.random() * 10000)}.${docExt}`), docBuf);
+                                    } catch (eDocDisk) {
+                                        console.warn('[Document Local Cache Write Warning]:', eDocDisk.message);
+                                    }
+                                }
+                            }
                         }
                         // 5. Check for Location
                         else if (rawMsg.locationMessage) {
@@ -3294,24 +3788,30 @@ async function initAccountSession(accountId, label = 'WhatsApp Account', options
                             lid: originalLid
                         };
 
-                        console.log(`📥 [WhatsApp Inbound Received] (${m.type}) From: "${senderName}" (${senderNumber}) | UID: ${payload.message_uid} | Type: ${msgType} | Text: "${(messageText || '').slice(0, 50)}"`);
-                        pushDiagEvent('inbound', {
-                            upsert_type: m.type,
-                            account_id: accountId,
-                            msg_id: payload.message_uid,
-                            sender_jid: senderJid,
-                            sender_phone: senderNumber,
-                            type: msgType,
-                            active_clients: io.sockets.sockets ? io.sockets.sockets.size : 0
-                        });
+                        const emitAndForwardInbound = (finalPayload) => {
+                            console.log(`📥 [WhatsApp Inbound Received] (${m.type}) From: "${finalPayload.sender_name}" (${finalPayload.sender_phone}) | UID: ${finalPayload.message_uid} | Type: ${finalPayload.type} | Text: "${(finalPayload.message_text || '').slice(0, 50)}"`);
+                            pushDiagEvent('inbound', {
+                                upsert_type: m.type,
+                                account_id: finalPayload.account_id,
+                                msg_id: finalPayload.message_uid,
+                                sender_jid: finalPayload.sender_jid,
+                                sender_phone: finalPayload.sender_phone,
+                                type: finalPayload.type,
+                                active_clients: io.sockets.sockets ? io.sockets.sockets.size : 0
+                            });
+                            // 1. Emit live to CRM UI over WebSocket (Instant!)
+                            io.emit('whatsapp:inbound', finalPayload);
+                            const activeClientCount = io.sockets.sockets ? io.sockets.sockets.size : 0;
+                            console.log(`📢 [Socket Event Emitted] 'whatsapp:inbound' broadcasted to ${activeClientCount} active client(s) for message UID: ${finalPayload.message_uid}`);
+                            // 2. Forward to CRM PHP API for persistent storage
+                            forwardToCRM(finalPayload);
+                        };
 
-                        // 1. Emit live to CRM UI over WebSocket (Instant!)
-                        io.emit('whatsapp:inbound', payload);
-                        const activeClientCount = io.sockets.sockets ? io.sockets.sockets.size : 0;
-                        console.log(`📢 [Socket Event Emitted] 'whatsapp:inbound' broadcasted to ${activeClientCount} active client(s) for message UID: ${payload.message_uid}`);
-
-                        // 2. Forward to CRM PHP API for persistent file storage
-                        forwardToCRM(payload);
+                        if (msgType === 'image' && albumParentId && mediaUrl) {
+                            enqueueInboundAlbumItem(accountId, albumParentId, payload, emitAndForwardInbound);
+                        } else {
+                            emitAndForwardInbound(payload);
+                        }
 
                         // 3. Server-Side Autonomous Intelligent Auto-Responder Engine
                         if (autoReplyConfig.enabled) {
@@ -3551,7 +4051,8 @@ async function initAccountSession(accountId, label = 'WhatsApp Account', options
                                 }
 
                                 if (imgBuffer && imgBuffer.length > 0) {
-                                    outMediaUrl = 'data:image/jpeg;base64,' + imgBuffer.toString('base64');
+                                    const uploadedOutImg = await uploadBridgeMediaBuffer(imgBuffer, 'image/jpeg', 'jpg', 'img_out');
+                                    outMediaUrl = uploadedOutImg || ('data:image/jpeg;base64,' + imgBuffer.toString('base64'));
                                     try {
                                         const uploadsDir = path.resolve(__dirname, '..', 'uploads', 'media');
                                         if (!fs.existsSync(uploadsDir)) fs.mkdirSync(uploadsDir, { recursive: true });
@@ -3559,8 +4060,63 @@ async function initAccountSession(accountId, label = 'WhatsApp Account', options
                                         const filePath = path.join(uploadsDir, fileName);
                                         fs.writeFileSync(filePath, imgBuffer);
                                         console.log(`[Admin Phone Outbound Image Saved Locally]: ${fileName} (${imgBuffer.length} bytes)`);
-                                    } catch (eDisk) {}
+                                    } catch (eDisk) {
+                                        console.warn('[Admin Phone Outbound Image Cache Warning]:', eDisk.message);
+                                    }
                                 }
+                            } else if (rawMsg.stickerMessage) {
+                                outType = 'image';
+                                outText = '[Sticker]';
+                                let stBuf = await downloadWaMediaSafe(msg, rawMsg, sock, 'Admin Outbound Sticker');
+                                if (!stBuf && rawMsg.stickerMessage.jpegThumbnail) {
+                                    stBuf = Buffer.from(rawMsg.stickerMessage.jpegThumbnail);
+                                }
+                                if (stBuf && stBuf.length > 0) {
+                                    const uploadedSt = await uploadBridgeMediaBuffer(stBuf, 'image/webp', 'webp', 'sticker');
+                                    outMediaUrl = uploadedSt || ('data:image/webp;base64,' + stBuf.toString('base64'));
+                                }
+                            } else if (rawMsg.videoMessage) {
+                                outType = 'video';
+                                const vCap = rawMsg.videoMessage.caption || '';
+                                const vBytes = getMediaFileLength(rawMsg.videoMessage);
+                                if (vBytes > MAX_VIDEO_DOWNLOAD_BYTES) {
+                                    const mb = (vBytes / (1024 * 1024)).toFixed(1);
+                                    outText = vCap ? `[Video (${mb} MB — sent on phone)] ${vCap}` : `[Video Attachment (${mb} MB — sent on phone)]`;
+                                } else {
+                                    outText = vCap ? ('[Video] ' + vCap) : '[Video Attachment]';
+                                    const vBuf = await downloadWaMediaSafe(msg, rawMsg, sock, 'Admin Outbound Video');
+                                    if (vBuf && vBuf.length > 0 && vBuf.length <= MAX_VIDEO_DOWNLOAD_BYTES) {
+                                        const rawMime = String(rawMsg.videoMessage.mimetype || 'video/mp4').split(';')[0].trim().toLowerCase();
+                                        const vMime = rawMime.startsWith('video/') ? rawMime : 'video/mp4';
+                                        const vExt = vMime.includes('webm') ? 'webm' : (vMime.includes('quicktime') ? 'mov' : 'mp4');
+                                        const uploadedV = await uploadBridgeMediaBuffer(vBuf, vMime, vExt, 'vid_out');
+                                        outMediaUrl = uploadedV || (`data:${vMime};base64,` + vBuf.toString('base64'));
+                                    }
+                                }
+                            } else if (rawMsg.documentMessage) {
+                                outType = 'document';
+                                const dName = String(rawMsg.documentMessage.fileName || 'file').replace(/[\r\n]/g, ' ').trim();
+                                const dMime = String(rawMsg.documentMessage.mimetype || '').split(';')[0].trim().toLowerCase();
+                                const dExt = SAFE_DOC_MIME_TO_EXT[dMime] || null;
+                                const dBytes = getMediaFileLength(rawMsg.documentMessage);
+                                if (!dExt) {
+                                    outText = `[Document: ${dName} (unsupported type — sent on phone)]`;
+                                } else if (dBytes > MAX_DOC_DOWNLOAD_BYTES) {
+                                    const mb = (dBytes / (1024 * 1024)).toFixed(1);
+                                    outText = `[Document: ${dName} (${mb} MB — sent on phone)]`;
+                                } else {
+                                    outText = `[Document: ${dName}]`;
+                                    const dBuf = await downloadWaMediaSafe(msg, rawMsg, sock, 'Admin Outbound Document');
+                                    if (dBuf && dBuf.length > 0 && dBuf.length <= MAX_DOC_DOWNLOAD_BYTES) {
+                                        const uploadedD = await uploadBridgeMediaBuffer(dBuf, dMime, dExt, 'doc_out');
+                                        outMediaUrl = uploadedD || (`data:${dMime};base64,` + dBuf.toString('base64'));
+                                    }
+                                }
+                            } else if (rawMsg.locationMessage) {
+                                outType = 'location';
+                                const lat = rawMsg.locationMessage.degreesLatitude;
+                                const lng = rawMsg.locationMessage.degreesLongitude;
+                                outText = `📍 Location shared (${lat}, ${lng}) https://maps.google.com/?q=${lat},${lng}`;
                             } else if (rawMsg.audioMessage) {
                                 outType = 'audio';
                                 outText = rawMsg.audioMessage.ptt ? '🎙️ Voice Message' : '🎵 Audio Message';
@@ -3584,7 +4140,8 @@ async function initAccountSession(accountId, label = 'WhatsApp Account', options
                                         } catch (e2) {}
                                     }
                                     if (audioBuffer) {
-                                        outMediaUrl = 'data:audio/ogg; codecs=opus;base64,' + audioBuffer.toString('base64');
+                                        const uploadedOutAudio = await uploadBridgeMediaBuffer(audioBuffer, 'audio/ogg', 'ogg', 'voice_out');
+                                        outMediaUrl = uploadedOutAudio || ('data:audio/ogg; codecs=opus;base64,' + audioBuffer.toString('base64'));
                                         try {
                                             const uploadsDir = path.resolve(__dirname, '..', 'uploads', 'voice');
                                             if (!fs.existsSync(uploadsDir)) fs.mkdirSync(uploadsDir, { recursive: true });
@@ -3597,11 +4154,17 @@ async function initAccountSession(accountId, label = 'WhatsApp Account', options
                                                     const mp3Path = path.join(uploadsDir, mp3FileName);
                                                     const { execSync } = require('child_process');
                                                     execSync(`"${ffmpegBinPath}" -y -i "${filePath}" -c:a libmp3lame -q:a 4 "${mp3Path}"`, { stdio: 'ignore', timeout: 6000 });
-                                                } catch (eMp3) {}
+                                                } catch (eMp3) {
+                                                    console.warn('[Admin Phone Audio MP3 Warning]:', eMp3.message);
+                                                }
                                             }
-                                        } catch (e) {}
+                                        } catch (e) {
+                                            console.warn('[Admin Phone Audio Cache Warning]:', e.message);
+                                        }
                                     }
-                                } catch (e) {}
+                                } catch (e) {
+                                    console.warn('[Admin Phone Audio Download Warning]:', e.message);
+                                }
                             } else if (rawMsg.conversation) {
                                 outText = rawMsg.conversation;
                             } else if (rawMsg.extendedTextMessage?.text) {
@@ -3707,7 +4270,7 @@ function detectImageMime(imgBuf) {
 }
 
 // Core Function to Send WhatsApp Message (Supports Text, Audio, Single Image & Multi-Photo Albums)
-async function sendWhatsAppMessage(target, text, accountId = null, mediaUrl = null, mediaUrls = null) {
+async function sendWhatsAppMessage(target, text, accountId = null, mediaUrl = null, mediaUrls = null, meta = {}) {
     let activeAcc = null;
     const requestedAccId = accountId ? String(accountId).trim() : '';
 
@@ -3834,8 +4397,24 @@ async function sendWhatsAppMessage(target, text, accountId = null, mediaUrl = nu
 
         if (bufferedImages.length === 0) {
             pushDiagEvent('bulkSend', { ...diagEntry, status: 'DOWNLOAD_FAILED' });
+            io.emit('bulk_send:result', {
+                status: 'DOWNLOAD_FAILED',
+                account_id: activeAcc.id,
+                message_uid: meta?.message_uid || null,
+                temp_client_id: meta?.temp_client_id || null,
+                parent_wa_msg_id: null,
+                remote_jid: jid,
+                requested: diagEntry.requested,
+                downloaded: 0,
+                delivered: 0,
+                failed: diagEntry.requested,
+                errors: diagEntry.errors.slice(0, 5),
+                ms: Date.now() - albumStartMs
+            });
             throw new Error(`Failed to download/decode all ${mediaList.length} bulk photo(s). Please verify image URLs are reachable.`);
         }
+
+        const downloadFailedCount = Math.max(0, diagEntry.requested - diagEntry.downloaded);
 
         // Helper: send a single photo with 1 retry on transient error
         const sendOnePhoto = async (item, isFirst) => {
@@ -3859,21 +4438,75 @@ async function sendWhatsAppMessage(target, text, accountId = null, mediaUrl = nu
             return null;
         };
 
+        // Helper: persist child photo WhatsApp ID (#2..N) so READ receipts match instead of returning unmatched
+        const registerChildPhotoId = async (parentWaId, childWaId, photoIndex, accId) => {
+            if (!childWaId) return false;
+            PROCESSED_MESSAGE_IDS.add(childWaId);
+            const body = {
+                parent_wa_msg_id: parentWaId || null,
+                message_uid: meta?.message_uid || null,
+                temp_client_id: meta?.temp_client_id || null,
+                child_wa_msg_id: childWaId,
+                account_id: accId,
+                photo_index: photoIndex,
+                status: 'SENT'
+            };
+            for (let att = 1; att <= 2; att++) {
+                try {
+                    const r = await callCrmApi('register_bulk_child_id', body);
+                    if (r && r.status === 'success' && r.result === 'registered') {
+                        flushPendingReceipt(accId, childWaId).catch(() => {});
+                        return true;
+                    }
+                    if (att === 1 && r && r.result === 'parent_not_found') {
+                        await new Promise(res => setTimeout(res, 2000));
+                        continue;
+                    }
+                    break;
+                } catch (e) {
+                    if (att === 1) await new Promise(res => setTimeout(res, 1500));
+                }
+            }
+            return false;
+        };
+
         // Step 2: Send Photo #1 immediately so /api/send returns 200 OK fast (NEVER hits Hostinger 30-60s HTTP timeout!)
         const firstSent = await sendOnePhoto(bufferedImages[0], true);
         if (!firstSent) {
-            diagEntry.failed++;
+            diagEntry.failed = diagEntry.requested;
             pushDiagEvent('bulkSend', { ...diagEntry, status: 'FIRST_SEND_FAILED' });
+            io.emit('bulk_send:result', {
+                status: 'FIRST_SEND_FAILED',
+                account_id: activeAcc.id,
+                message_uid: meta?.message_uid || null,
+                temp_client_id: meta?.temp_client_id || null,
+                parent_wa_msg_id: null,
+                remote_jid: jid,
+                requested: diagEntry.requested,
+                downloaded: diagEntry.downloaded,
+                delivered: 0,
+                failed: diagEntry.requested,
+                errors: diagEntry.errors.slice(0, 5),
+                ms: Date.now() - albumStartMs
+            });
             throw new Error(`WhatsApp failed to deliver the first photo to ${jid}.`);
         }
         diagEntry.delivered = 1;
+        diagEntry.failed = downloadFailedCount;
+        diagEntry.registered_children = 0;
         sent = firstSent;
+        const parentWaId = firstSent?.key?.id || null;
 
-        // Step 3: Dispatch remaining photos #2..N sequentially in background (fresh encryption + 300ms spacing + retry)
+        // Step 3: Dispatch remaining photos #2..N sequentially in background (fresh encryption + 300ms spacing + retry + child ID persistence)
         const remaining = bufferedImages.slice(1);
+        const bulkMeta = {
+            message_uid: meta?.message_uid || null,
+            temp_client_id: meta?.temp_client_id || null
+        };
         if (remaining.length > 0) {
             const bulkAcc = activeAcc;
             setImmediate(async () => {
+                const regTasks = [];
                 for (let i = 0; i < remaining.length; i++) {
                     if (!bulkAcc || !bulkAcc.sock || bulkAcc.status !== 'CONNECTED') {
                         diagEntry.failed += (remaining.length - i);
@@ -3882,17 +4515,62 @@ async function sendWhatsAppMessage(target, text, accountId = null, mediaUrl = nu
                     }
                     await new Promise(r => setTimeout(r, 300));
                     const okMsg = await sendOnePhoto(remaining[i], false);
-                    if (okMsg) diagEntry.delivered++;
-                    else diagEntry.failed++;
+                    if (okMsg) {
+                        diagEntry.delivered++;
+                        const childWaId = okMsg?.key?.id || null;
+                        if (childWaId) {
+                            regTasks.push(
+                                registerChildPhotoId(parentWaId, childWaId, remaining[i].idx + 1, bulkAcc.id)
+                                    .then((ok) => { if (ok) diagEntry.registered_children++; })
+                            );
+                        }
+                    } else {
+                        diagEntry.failed++;
+                    }
+                }
+                if (regTasks.length > 0) {
+                    await Promise.allSettled(regTasks);
                 }
                 diagEntry.ms = Date.now() - albumStartMs;
                 if (diagEntry.errors.length > 10) diagEntry.errors = diagEntry.errors.slice(0, 10);
-                console.log(`[Outbound Album Finished] ${diagEntry.delivered}/${diagEntry.requested} delivered (failed: ${diagEntry.failed}, downloaded: ${diagEntry.downloaded}) in ${diagEntry.ms}ms -> ${jid}`);
-                pushDiagEvent('bulkSend', { ...diagEntry, status: diagEntry.failed === 0 ? 'ALL_DELIVERED' : 'PARTIAL_FAILURE' });
+                const finalBulkStatus = diagEntry.failed === 0 ? 'ALL_DELIVERED' : 'PARTIAL_FAILURE';
+                console.log(`[Outbound Album Finished] ${diagEntry.delivered}/${diagEntry.requested} delivered (failed: ${diagEntry.failed}, downloaded: ${diagEntry.downloaded}, children_registered: ${diagEntry.registered_children}) in ${diagEntry.ms}ms -> ${jid}`);
+                pushDiagEvent('bulkSend', { ...diagEntry, status: finalBulkStatus });
+                io.emit('bulk_send:result', {
+                    status: finalBulkStatus,
+                    account_id: bulkAcc.id,
+                    message_uid: bulkMeta.message_uid,
+                    temp_client_id: bulkMeta.temp_client_id,
+                    parent_wa_msg_id: parentWaId,
+                    remote_jid: jid,
+                    requested: diagEntry.requested,
+                    downloaded: diagEntry.downloaded,
+                    delivered: diagEntry.delivered,
+                    failed: diagEntry.failed,
+                    registered_children: diagEntry.registered_children,
+                    errors: diagEntry.errors.slice(0, 5),
+                    ms: diagEntry.ms
+                });
             });
         } else {
             diagEntry.ms = Date.now() - albumStartMs;
-            pushDiagEvent('bulkSend', { ...diagEntry, status: 'ALL_DELIVERED' });
+            const finalBulkStatus = diagEntry.failed === 0 ? 'ALL_DELIVERED' : 'PARTIAL_FAILURE';
+            pushDiagEvent('bulkSend', { ...diagEntry, status: finalBulkStatus });
+            io.emit('bulk_send:result', {
+                status: finalBulkStatus,
+                account_id: activeAcc.id,
+                message_uid: bulkMeta.message_uid,
+                temp_client_id: bulkMeta.temp_client_id,
+                parent_wa_msg_id: parentWaId,
+                remote_jid: jid,
+                requested: diagEntry.requested,
+                downloaded: diagEntry.downloaded,
+                delivered: diagEntry.delivered,
+                failed: diagEntry.failed,
+                registered_children: 0,
+                errors: diagEntry.errors.slice(0, 5),
+                ms: diagEntry.ms
+            });
         }
     } else if (primaryMedia) {
         const isVideoMedia = typeof primaryMedia === 'string' && (
@@ -4113,17 +4791,40 @@ async function initializeAllSessions(retryAttempt = 0) {
     }
     syncAutoReplyFromCrm();
     try {
+        loadSlotPinsFromDisk();
         // Discover all configured account slots (supports 10+ WhatsApp accounts)
         let slotsToCheck = [...DEFAULT_ACCOUNT_DEFINITIONS];
         try {
             const accRes = await callCrmApi('get_whatsapp_accounts', null);
             if (accRes && accRes.status === 'success' && Array.isArray(accRes.accounts)) {
+                let pinSeeded = false;
                 for (const a of accRes.accounts) {
                     const slotId = a.account_slot || a.id;
                     if (slotId && !slotsToCheck.some(s => s.id === slotId)) {
                         slotsToCheck.push({ id: slotId, label: a.display_name || a.label || slotId });
                     }
+                    // Seed unpinned slots from authoritative MySQL mapping on first boot
+                    const dbPhone10 = (String(a.status || '').toUpperCase() === 'CONNECTED') ? extractPhone10(a.phone_number) : '';
+                    if (slotId && dbPhone10.length === 10) {
+                        const existingPin = SLOT_PHONE_PINS.get(slotId);
+                        if (!existingPin && !ENV_PINNED_PHONES.has(slotId)) {
+                            let ownerOfDbPhone = null;
+                            for (const [s, p] of SLOT_PHONE_PINS.entries()) {
+                                if (s !== slotId && p === dbPhone10) { ownerOfDbPhone = s; break; }
+                            }
+                            if (!ownerOfDbPhone) {
+                                SLOT_PHONE_PINS.set(slotId, dbPhone10);
+                                pinSeeded = true;
+                            } else {
+                                pushDiagEvent('slotGuard', { stage: 'boot_db_seed', code: 'SLOT_DB_CONFLICT', slot: slotId, owner_slot: ownerOfDbPhone, actual_phone_10: dbPhone10 });
+                            }
+                        } else if (existingPin && existingPin !== dbPhone10) {
+                            console.warn(`[Slot Guard - ${slotId}] DB phone (${dbPhone10}) differs from pinned phone (${existingPin}); keeping pinned mapping.`);
+                            pushDiagEvent('slotGuard', { stage: 'boot_db_check', code: 'SLOT_PIN_CONFLICT_DB', slot: slotId, expected_phone_10: existingPin, actual_phone_10: dbPhone10 });
+                        }
+                    }
                 }
+                if (pinSeeded) saveSlotPinsToDisk();
             }
         } catch (eAcc) {}
 
@@ -4187,6 +4888,23 @@ async function initializeAllSessions(retryAttempt = 0) {
                     const rawId = creds?.me?.id || '';
                     if (rawId) phone10 = rawId.split(':')[0].split('@')[0].replace(/[^0-9]/g, '').slice(-10);
                 } catch (e) {}
+                if (phone10.length === 10) {
+                    const pinCheck = checkSlotPhonePin(dir, phone10);
+                    if (!pinCheck.ok) {
+                        console.error(`[Slot Guard - Boot] BLOCKED ${dir} (phone ending ${phone10.slice(-4)}): ${pinCheck.code}`, pinCheck);
+                        pushDiagEvent('slotGuard', { stage: 'boot_disk_check', ...pinCheck });
+                        logBridgeEvent('ERROR', 'SLOT_PHONE_MISMATCH_BLOCKED', { account_id: dir, stage: 'boot_disk_check', ...pinCheck });
+                        const misObj = accounts.get(dir);
+                        if (misObj) {
+                            misObj.intentionalLogout = true;
+                            misObj.slotMismatch = pinCheck;
+                            misObj.status = 'SLOT_MISMATCH';
+                            misObj.connectedNumber = `+${phone10}`;
+                            misObj.connectedName = null;
+                        }
+                        return;
+                    }
+                }
                 if (phone10.length === 10 && claimedNumbers10.has(phone10)) {
                     const ownerSlot = claimedNumbers10.get(phone10);
                     console.warn(`[Bridge Boot] Skipping duplicate slot ${dir} (shares phone ending ${phone10.slice(-4)} with ${ownerSlot}).`);
@@ -4298,7 +5016,7 @@ io.on('connection', (socket) => {
     // Handle outbound message sending from CRM client over WebSocket
     socket.on('whatsapp:send', async (data, callback) => {
         try {
-            const { phone, text, jid, accountId, messageUid, message_uid, mediaUrl, media_url, mediaUrls, media_urls, mediaData, media_data, mediaDataList, image, imageUrl } = data;
+            const { phone, text, jid, accountId, messageUid, message_uid, temp_client_id, mediaUrl, media_url, mediaUrls, media_urls, mediaData, media_data, mediaDataList, image, imageUrl } = data;
             const cleanP = String(phone || '').replace(/[^0-9]/g, '');
             const directPhoneJid = (cleanP.length === 10 || (cleanP.length === 12 && cleanP.startsWith('91')))
                 ? `${cleanP.length === 10 ? ('91' + cleanP) : cleanP}@s.whatsapp.net`
@@ -4309,7 +5027,10 @@ io.on('connection', (socket) => {
             const imageTarget = sendMediaList.length > 1 ? JSON.stringify(sendMediaList) : (sendMediaList[0] || null);
             const persistTarget = persistMediaList.length > 1 ? JSON.stringify(persistMediaList) : (persistMediaList[0] || imageTarget);
             const result = await runWithOutboundDedup(message_uid || messageUid, () =>
-                sendWhatsAppMessage(target, text, accountId, imageTarget, sendMediaList)
+                sendWhatsAppMessage(target, text, accountId, imageTarget, sendMediaList, {
+                    message_uid: message_uid || messageUid || null,
+                    temp_client_id: temp_client_id || null
+                })
             );
             const actualAccId = result?.account_id || accountId || 'account_1';
             const actualWaMsgId = result?.whatsapp_msg_id || result?.message_id || null;
@@ -4750,6 +5471,7 @@ function triggerAccountRefreshQr(accountId, forceReset = true) {
         }
         if (forceReset) {
             acc.status = 'DISCONNECTED';
+            acc.slotMismatch = null;
             acc.connectedNumber = null;
             acc.connectedName = null;
             acc.qrImage = null;
@@ -4758,7 +5480,10 @@ function triggerAccountRefreshQr(accountId, forceReset = true) {
 
     const sessionDir = path.join(SESSIONS_BASE_DIR, targetId);
 
-    // When forceReset is explicitly requested, wipe stale credentials so a clean QR code is generated for new scans
+    // When forceReset is explicitly requested, wipe stale credentials and slot pin so a clean QR code is generated for new scans
+    if (forceReset) {
+        clearSlotPhonePin(targetId);
+    }
     if (forceReset && fs.existsSync(sessionDir)) {
         try { fs.rmSync(sessionDir, { recursive: true, force: true }); } catch (e) { }
         if (targetId === 'account_1') {
@@ -4864,10 +5589,12 @@ async function disconnectAccountSession(targetId = 'account_1') {
 
         acc.sock = null;
         acc.status = 'DISCONNECTED';
+        acc.slotMismatch = null;
         acc.connectedNumber = null;
         acc.connectedName = null;
         acc.qrImage = null;
         acc.isStarting = false;
+        clearSlotPhonePin(targetId);
 
         const sessionDir = path.join(SESSIONS_BASE_DIR, targetId);
         if (fs.existsSync(sessionDir)) {
@@ -5025,12 +5752,20 @@ app.get('/api/health', (req, res) => {
         service: 'GRM_WHATSAPP_BAILEYS_BRIDGE',
         uptime_seconds: Math.floor(process.uptime()),
         memory_usage_mb: Math.round(process.memoryUsage().rss / (1024 * 1024)),
+        caches: {
+            wa_messages: WA_MESSAGE_CACHE.size,
+            contacts: CONTACTS_CACHE.size,
+            unread_chats: UNREAD_KEYS_BY_CHAT.size,
+            processed_ids: PROCESSED_MESSAGE_IDS.size,
+            pending_receipts: PENDING_RECEIPTS.size,
+            jid_map: jidMap.size
+        },
         total_accounts: summary.length,
         connected_accounts: connectedAccounts.length,
         receipt_secret_configured: Boolean(BRIDGE_RECEIPT_SECRET),
         crm_api_base: CRM_BASE_URL,
         last_api_error: _lastApiError,
-        accounts: summary.map(a => ({ id: a.id, status: a.status, phone: a.connected_number })),
+        accounts: summary.map(a => ({ id: a.id, status: a.status, phone: a.connected_number, pinned_phone_10: a.pinned_phone_10 || null, slot_mismatch: a.slot_mismatch || null })),
         timestamp: new Date().toISOString()
     });
 });
@@ -5238,7 +5973,10 @@ app.post('/api/send', async (req, res) => {
         const target = directPhoneJid || (jid && !jid.includes('@lid') ? jid : (directPhoneJid || jid || phone));
         const reqMsgUid = req.body?.message_uid || req.body?.messageUid || null;
         const result = await runWithOutboundDedup(reqMsgUid, () =>
-            sendWhatsAppMessage(target, finalTextToSend, accountId, imageTarget, sendMediaList)
+            sendWhatsAppMessage(target, finalTextToSend, accountId, imageTarget, sendMediaList, {
+                message_uid: reqMsgUid,
+                temp_client_id: req.body?.temp_client_id || null
+            })
         );
         const actualAccId = result?.account_id || accountId || 'account_1';
         const actualWaMsgId = result?.whatsapp_msg_id || result?.message_id || null;
@@ -5273,25 +6011,21 @@ server.listen(PORT, () => {
     initializeAllSessions();
 });
 
-// Periodic memory hygiene (every 15m) to keep RSS well below PM2 memory limits
+// Periodic memory hygiene (every 10m) — caps RAM caches only; NEVER deletes MySQL or WhatsApp messages
 setInterval(() => {
     try {
-        if (typeof processedMessageIds !== 'undefined' && processedMessageIds instanceof Set && processedMessageIds.size > 5000) {
-            const excess = processedMessageIds.size - 2000;
-            let removed = 0;
-            for (const k of processedMessageIds) {
-                processedMessageIds.delete(k);
-                if (++removed >= excess) break;
-            }
-        }
-        if (typeof recentSendFailures !== 'undefined' && recentSendFailures instanceof Map && recentSendFailures.size > 500) {
-            recentSendFailures.clear();
+        const stats = trimMemoryCaches();
+        const totalTrimmed = stats.contacts + stats.unreadChats + stats.unreadKeysExpired + stats.jidMap + stats.processedIds + stats.outboundUids + stats.pendingReceipts;
+        if (totalTrimmed > 0) {
+            console.log(`[Memory Hygiene] Trimmed RAM caches: ${JSON.stringify(stats)}`);
         }
         if (typeof global.gc === 'function') {
             global.gc();
         }
-    } catch (e) {}
-}, 15 * 60 * 1000).unref();
+    } catch (e) {
+        console.warn('[Memory Hygiene Error]:', e.message);
+    }
+}, 10 * 60 * 1000).unref();
 
 // Graceful Shutdown (SIGTERM / SIGINT): Flush pending auth state, release locks, and close sockets without logging out
 async function handleGracefulShutdown(signal) {

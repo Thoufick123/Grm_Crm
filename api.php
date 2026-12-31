@@ -1,29 +1,67 @@
 <?php
 /**
  * Universal Base64 Media Decoder & File Persister
- * Safely decodes data:image/... and data:audio/... (single string, array, or JSON array) to Hostinger uploads/ storage.
+ * Safely decodes data:image/..., data:audio/..., data:video/..., and allowlisted documents to Hostinger uploads/ storage.
  */
 function saveSingleBase64Media($mediaUrl, $type = null) {
     if (empty($mediaUrl) || !is_string($mediaUrl)) return $mediaUrl;
     if (strpos($mediaUrl, 'data:') !== 0 || strpos($mediaUrl, ';base64,') === false) return $mediaUrl;
 
     list($meta, $b64data) = explode(';base64,', $mediaUrl, 2);
-    $mime = strtolower(substr($meta, 5));
+    $mime = strtolower(trim(explode(';', substr($meta, 5))[0]));
 
-    $isImg = (strpos($mime, 'image') !== false || $type === 'image');
-    $isAudio = (strpos($mime, 'audio') !== false || strpos($mime, 'ogg') !== false || strpos($mime, 'webm') !== false || strpos($mime, 'opus') !== false || $type === 'audio');
+    $isVideo = (strpos($mime, 'video/') === 0 || $type === 'video');
+    $isImg = (!$isVideo && (strpos($mime, 'image/') === 0 || $type === 'image'));
+    $isAudio = (!$isVideo && !$isImg && (strpos($mime, 'audio/') === 0 || strpos($mime, 'ogg') !== false || strpos($mime, 'opus') !== false || $type === 'audio'));
+    $isDoc = (!$isVideo && !$isImg && !$isAudio && $type === 'document');
 
-    $subDir = $isImg ? 'media' : ($isAudio ? 'voice' : 'media');
+    $docMimeMap = [
+        'application/pdf' => 'pdf',
+        'application/msword' => 'doc',
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document' => 'docx',
+        'application/vnd.ms-excel' => 'xls',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' => 'xlsx',
+        'application/vnd.ms-powerpoint' => 'ppt',
+        'application/vnd.openxmlformats-officedocument.presentationml.presentation' => 'pptx',
+        'text/plain' => 'txt',
+        'text/csv' => 'csv',
+        'application/zip' => 'zip',
+        'application/x-zip-compressed' => 'zip'
+    ];
 
+    $subDir = 'media';
+    $prefix = 'img_';
     $ext = 'bin';
-    if ($isImg) {
+    if ($isVideo) {
+        $subDir = 'media';
+        $prefix = 'vid_';
+        $ext = (strpos($mime, 'webm') !== false) ? 'webm' : ((strpos($mime, 'quicktime') !== false || strpos($mime, 'mov') !== false) ? 'mov' : 'mp4');
+    } elseif ($isImg) {
+        $subDir = 'media';
+        $prefix = 'img_';
         $ext = (strpos($mime, 'png') !== false) ? 'png' : ((strpos($mime, 'webp') !== false) ? 'webp' : ((strpos($mime, 'gif') !== false) ? 'gif' : 'jpg'));
     } elseif ($isAudio) {
-        $ext = (strpos($mime, 'webm') !== false) ? 'webm' : ((strpos($mime, 'mp3') !== false) ? 'mp3' : 'ogg');
+        $subDir = 'voice';
+        $prefix = 'voice_';
+        $ext = (strpos($mime, 'webm') !== false) ? 'webm' : ((strpos($mime, 'mp3') !== false || strpos($mime, 'mpeg') !== false) ? 'mp3' : ((strpos($mime, 'mp4') !== false || strpos($mime, 'm4a') !== false) ? 'm4a' : 'ogg'));
+    } elseif ($isDoc || isset($docMimeMap[$mime])) {
+        if (!isset($docMimeMap[$mime])) {
+            error_log('[Media Save] Blocked disallowed document MIME: ' . $mime);
+            return null;
+        }
+        $subDir = 'docs';
+        $prefix = 'doc_';
+        $ext = $docMimeMap[$mime];
+    } else {
+        error_log('[Media Save] Blocked unsupported base64 MIME: ' . $mime);
+        return null;
     }
 
     $dir = __DIR__ . '/uploads/' . $subDir;
-    if (!file_exists($dir)) @mkdir($dir, 0777, true);
+    if (!file_exists($dir) && !@mkdir($dir, 0777, true) && !is_dir($dir)) {
+        error_log('[Media Save] Failed to create directory: ' . $dir);
+        return $mediaUrl;
+    }
 
     $cleanB64 = str_replace(["\r", "\n", " "], '', $b64data);
     $rawBytes = base64_decode($cleanB64);
@@ -38,8 +76,12 @@ function saveSingleBase64Media($mediaUrl, $type = null) {
             }
         }
         $randToken = function_exists('random_bytes') ? bin2hex(random_bytes(4)) : substr(str_replace('.', '', uniqid('', true)), -8);
-        $fileName = ($isImg ? 'img_' : 'voice_') . time() . '_' . $randToken . '.' . $ext;
-        file_put_contents($dir . '/' . $fileName, $rawBytes);
+        $fileName = $prefix . time() . '_' . $randToken . '.' . $ext;
+        $written = @file_put_contents($dir . '/' . $fileName, $rawBytes);
+        if ($written === false) {
+            error_log('[Media Save] file_put_contents failed for ' . $dir . '/' . $fileName . ' (' . strlen($rawBytes) . ' bytes)');
+            return $mediaUrl;
+        }
         return 'uploads/' . $subDir . '/' . $fileName;
     }
     return $mediaUrl;
@@ -1145,6 +1187,8 @@ if (!in_array($action, $publicActions)) {
         'verify_bridge_auth',
         'update_message_status',
         'update_outbound_whatsapp_id',
+        'register_bulk_child_id',
+        'upload_bridge_media',
         'save_auth_session',
         'get_auth_session',
         'clear_auth_session',
@@ -2892,19 +2936,72 @@ if ($action === 'update_message_status' && $_SERVER['REQUEST_METHOD'] === 'POST'
             } catch (Exception $eTmpCol) {}
         }
 
+        // Check bulk album child photo IDs (photos #2..N) via PRIMARY KEY lookup
+        $childUpdated = false;
+        $childParentAggStatus = null;
+        if (!$row && $whatsappMsgId !== '') {
+            try {
+                $chStmt = $pdo->prepare("SELECT `child_wa_msg_id`, `parent_message_id`, `parent_wa_msg_id`, `status` FROM `message_bulk_children` WHERE `child_wa_msg_id` = ? LIMIT 1");
+                $chStmt->execute([$whatsappMsgId]);
+                $childRow = $chStmt->fetch(PDO::FETCH_ASSOC);
+                if ($childRow) {
+                    $chCur = strtoupper(trim((string)($childRow['status'] ?? 'SENT')));
+                    $chCurRank = array_key_exists($chCur, $rank) ? $rank[$chCur] : -1;
+                    $chNewRank = array_key_exists($newStatus, $rank) ? $rank[$newStatus] : -1;
+                    $isChildFail = in_array($newStatus, ['FAILED', 'UNKNOWN'], true);
+                    if (($isChildFail && $chCurRank < 2 && $chCur !== $newStatus) || (!$isChildFail && $chNewRank > $chCurRank)) {
+                        $pdo->prepare("UPDATE `message_bulk_children` SET `status` = ? WHERE `child_wa_msg_id` = ?")
+                            ->execute([$newStatus, $whatsappMsgId]);
+                        $childUpdated = true;
+                    }
+                    $parentId = (int)$childRow['parent_message_id'];
+                    if ($parentId > 0) {
+                        $pStmt = $pdo->prepare("SELECT `id`, `message_uid`, `whatsapp_msg_id`, `remote_jid`, `status` FROM `messages` WHERE `id` = ? LIMIT 1");
+                        $pStmt->execute([$parentId]);
+                        $row = $pStmt->fetch(PDO::FETCH_ASSOC) ?: null;
+                        // Aggregate children so parent advances to DELIVERED/READ once all tracked children reach that rank
+                        $sibStmt = $pdo->prepare("SELECT `status` FROM `message_bulk_children` WHERE `parent_message_id` = ?");
+                        $sibStmt->execute([$parentId]);
+                        $sibStatuses = $sibStmt->fetchAll(PDO::FETCH_COLUMN);
+                        if (!empty($sibStatuses)) {
+                            $minRank = 99;
+                            foreach ($sibStatuses as $st) {
+                                $su = strtoupper(trim((string)$st));
+                                $sr = array_key_exists($su, $rank) ? $rank[$su] : 0;
+                                if ($sr < $minRank) $minRank = $sr;
+                            }
+                            if ($minRank === 4) $childParentAggStatus = 'PLAYED';
+                            elseif ($minRank === 3) $childParentAggStatus = 'READ';
+                            elseif ($minRank === 2) $childParentAggStatus = 'DELIVERED';
+                            elseif ($minRank === 1) $childParentAggStatus = 'SENT';
+                        }
+                        if ($childParentAggStatus === null) {
+                            $childParentAggStatus = $row ? strtoupper(trim((string)($row['status'] ?? 'SENT'))) : $newStatus;
+                        }
+                    }
+                    if (!$row) {
+                        $resultCode = $childUpdated ? 'child_updated' : 'unchanged';
+                    }
+                }
+            } catch (Exception $eBulkChild) {
+                // Table may not exist yet before the first bulk photo #2..N registers
+            }
+        }
+
         if ($row) {
             $canonicalUid = (string)($row['message_uid'] ?: $canonicalUid);
             $canonicalWaId = (string)($row['whatsapp_msg_id'] ?: $canonicalWaId);
             $curStatus = strtoupper(trim((string)($row['status'] ?? 'SENDING')));
             $curRank = array_key_exists($curStatus, $rank) ? $rank[$curStatus] : -1;
-            $isFailureUpdate = in_array($newStatus, ['FAILED', 'UNKNOWN'], true);
+            $targetStatus = ($childParentAggStatus !== null) ? $childParentAggStatus : $newStatus;
+            $isFailureUpdate = in_array($targetStatus, ['FAILED', 'UNKNOWN'], true);
             $isConfirmedState = in_array($curStatus, ['DELIVERED', 'READ', 'PLAYED'], true);
 
             $shouldUpdate = false;
             if ($isFailureUpdate) {
-                $shouldUpdate = !$isConfirmedState && ($curStatus !== $newStatus);
+                $shouldUpdate = !$isConfirmedState && ($curStatus !== $targetStatus);
             } else {
-                $newRank = $rank[$newStatus];
+                $newRank = array_key_exists($targetStatus, $rank) ? $rank[$targetStatus] : -1;
                 $shouldUpdate = ($newRank > $curRank);
             }
 
@@ -2922,12 +3019,12 @@ if ($action === 'update_message_status' && $_SERVER['REQUEST_METHOD'] === 'POST'
                         OR (? = 'SENT' AND UPPER(COALESCE(`status`, '')) NOT IN ('SENT', 'DELIVERED', 'READ', 'PLAYED'))
                       )
                 ");
-                $upStmt->execute([$newStatus, $row['id'], $newStatus, $newStatus, $newStatus, $newStatus, $newStatus]);
-                $resultCode = ($upStmt->rowCount() > 0) ? 'updated' : 'unchanged';
-                $finalStatus = $newStatus;
+                $upStmt->execute([$targetStatus, $row['id'], $targetStatus, $targetStatus, $targetStatus, $targetStatus, $targetStatus]);
+                $resultCode = ($upStmt->rowCount() > 0) ? 'updated' : ($childUpdated ? 'child_updated' : 'unchanged');
+                $finalStatus = $targetStatus;
             } else {
-                $resultCode = 'unchanged';
-                $finalStatus = $curStatus ?: $newStatus;
+                $resultCode = $childUpdated ? 'child_updated' : 'unchanged';
+                $finalStatus = $curStatus ?: $targetStatus;
             }
         }
 
@@ -3140,7 +3237,38 @@ if ($action === 'sync_account_status' && $_SERVER['REQUEST_METHOD'] === 'POST') 
 
     // If explicit disconnect or forced unbind is provided by authenticated admin, allow the update immediately!
     $isExplicitDisconnect = !empty($data['force_disconnect']) || !empty($data['explicit_disconnect']) || !empty($data['force']);
+    $isForceReassign = !empty($data['force_reassign']);
     $hasValidQr = ($status === 'SCAN_QR' && !empty($qrCode));
+
+    // Cross-slot phone swap / duplicate guard: never let slot A overwrite MySQL/config with a phone already CONNECTED on slot B
+    if ($status === 'CONNECTED' && !empty($phoneNumber) && !$isForceReassign && $pdo) {
+        $incomingDigits = preg_replace('/\D/', '', (string)$phoneNumber);
+        $incoming10 = strlen($incomingDigits) >= 10 ? substr($incomingDigits, -10) : '';
+        if (strlen($incoming10) === 10) {
+            try {
+                $dupStmt = $pdo->prepare("SELECT `account_slot`, `phone_number` FROM `whatsapp_accounts` WHERE `account_slot` <> ? AND `status` = 'CONNECTED'");
+                $dupStmt->execute([$slotId]);
+                $otherRows = $dupStmt->fetchAll(PDO::FETCH_ASSOC);
+                foreach ($otherRows as $otherRow) {
+                    $otherDigits = preg_replace('/\D/', '', (string)($otherRow['phone_number'] ?? ''));
+                    $other10 = strlen($otherDigits) >= 10 ? substr($otherDigits, -10) : '';
+                    if ($other10 === $incoming10) {
+                        $ownerSlot = $otherRow['account_slot'];
+                        error_log("[Slot Guard] Blocked sync_account_status: $slotId attempted to claim $incoming10 already CONNECTED on $ownerSlot.");
+                        http_response_code(409);
+                        echo json_encode([
+                            "status" => "error",
+                            "code" => "SLOT_PHONE_CONFLICT",
+                            "message" => "Phone ending " . substr($incoming10, -4) . " is already connected on $ownerSlot; refusing to overwrite $slotId."
+                        ]);
+                        exit;
+                    }
+                }
+            } catch (Exception $eSlotChk) {
+                error_log("[Slot Guard] Conflict check error: " . $eSlotChk->getMessage());
+            }
+        }
+    }
 
     if (($status === 'DISCONNECTED' || $status === 'LOGGED_OUT' || ($status === 'SCAN_QR' && empty($qrCode))) && !$isExplicitDisconnect) {
         $alreadyConnected = false;
@@ -5960,6 +6088,88 @@ if ($action === 'update_outbound_whatsapp_id' && $_SERVER['REQUEST_METHOD'] === 
     exit;
 }
 
+if ($action === 'register_bulk_child_id' && $_SERVER['REQUEST_METHOD'] === 'POST') {
+    $data = json_decode(file_get_contents('php://input'), true) ?: $_POST;
+    $childWaId = trim((string)($data['child_wa_msg_id'] ?? ''));
+    $parentWaId = trim((string)($data['parent_wa_msg_id'] ?? ''));
+    $msgUid = trim((string)($data['message_uid'] ?? ''));
+    $tempId = trim((string)($data['temp_client_id'] ?? ''));
+    $accountId = trim((string)($data['account_id'] ?? 'account_1'));
+    $photoIndex = isset($data['photo_index']) ? max(1, (int)$data['photo_index']) : 2;
+    $initStatus = strtoupper(trim((string)($data['status'] ?? 'SENT')));
+    if (!in_array($initStatus, ['SENDING', 'SENT', 'DELIVERED', 'READ', 'PLAYED', 'FAILED'], true)) {
+        $initStatus = 'SENT';
+    }
+    if ($childWaId === '' || !$pdo) {
+        http_response_code(400);
+        echo json_encode(['status' => 'error', 'result' => 'rejected', 'message' => 'child_wa_msg_id and DB required']);
+        exit;
+    }
+    try {
+        static $bulkChildTableReady = false;
+        if (!$bulkChildTableReady) {
+            $pdo->exec("
+                CREATE TABLE IF NOT EXISTS `message_bulk_children` (
+                    `child_wa_msg_id` VARCHAR(128) NOT NULL,
+                    `parent_message_id` INT NOT NULL,
+                    `parent_wa_msg_id` VARCHAR(128) NULL,
+                    `account_id` VARCHAR(64) NOT NULL,
+                    `photo_index` SMALLINT NOT NULL DEFAULT 2,
+                    `status` VARCHAR(20) NOT NULL DEFAULT 'SENT',
+                    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY (`child_wa_msg_id`),
+                    KEY `idx_mbc_parent` (`parent_message_id`)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+            ");
+            $bulkChildTableReady = true;
+        }
+        $parentRow = null;
+        if ($parentWaId !== '') {
+            $ps = $pdo->prepare("SELECT `id`, `whatsapp_msg_id` FROM `messages` WHERE `whatsapp_msg_id` = ? AND `direction` = 'outbound' ORDER BY `id` DESC LIMIT 1");
+            $ps->execute([$parentWaId]);
+            $parentRow = $ps->fetch(PDO::FETCH_ASSOC);
+        }
+        if (!$parentRow && $msgUid !== '') {
+            $ps = $pdo->prepare("SELECT `id`, `whatsapp_msg_id` FROM `messages` WHERE `message_uid` = ? AND `direction` = 'outbound' ORDER BY `id` DESC LIMIT 1");
+            $ps->execute([$msgUid]);
+            $parentRow = $ps->fetch(PDO::FETCH_ASSOC);
+        }
+        if (!$parentRow && $tempId !== '') {
+            try {
+                $ps = $pdo->prepare("SELECT `id`, `whatsapp_msg_id` FROM `messages` WHERE `temp_client_id` = ? AND `direction` = 'outbound' ORDER BY `id` DESC LIMIT 1");
+                $ps->execute([$tempId]);
+                $parentRow = $ps->fetch(PDO::FETCH_ASSOC);
+            } catch (Exception $eTmp) {}
+        }
+        if (!$parentRow) {
+            echo json_encode(['status' => 'success', 'result' => 'parent_not_found', 'child_wa_msg_id' => $childWaId]);
+            exit;
+        }
+        $parentId = (int)$parentRow['id'];
+        $resolvedParentWaId = $parentWaId !== '' ? $parentWaId : ($parentRow['whatsapp_msg_id'] ?? null);
+        $ins = $pdo->prepare("
+            INSERT INTO `message_bulk_children` (`child_wa_msg_id`, `parent_message_id`, `parent_wa_msg_id`, `account_id`, `photo_index`, `status`)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON DUPLICATE KEY UPDATE
+                `parent_message_id` = VALUES(`parent_message_id`),
+                `parent_wa_msg_id` = COALESCE(VALUES(`parent_wa_msg_id`), `parent_wa_msg_id`)
+        ");
+        $ins->execute([$childWaId, $parentId, $resolvedParentWaId, $accountId, $photoIndex, $initStatus]);
+        echo json_encode([
+            'status' => 'success',
+            'result' => 'registered',
+            'parent_message_id' => $parentId,
+            'parent_wa_msg_id' => $resolvedParentWaId,
+            'child_wa_msg_id' => $childWaId
+        ]);
+    } catch (Exception $e) {
+        error_log('[register_bulk_child_id] ' . $e->getMessage());
+        http_response_code(500);
+        echo json_encode(['status' => 'error', 'result' => 'error', 'message' => $e->getMessage()]);
+    }
+    exit;
+}
+
 if ($action === 'auto_assign_settings') {
     $existing = getAutoAssignSettings($pdo);
     if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -6474,6 +6684,7 @@ if ($action === 'send_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         'jid' => $cleanBridgeJid,
         'accountId' => $sendAccSlot,
         'message_uid' => $postData['message_uid'] ?? ($postData['id'] ?? null),
+        'temp_client_id' => $postData['temp_client_id'] ?? null,
         'mediaUrl' => $bridgeMediaUrl,
         'media_url' => $bridgeMediaUrl,
         'mediaUrls' => $bridgeMediaUrls,
@@ -6494,9 +6705,21 @@ if ($action === 'send_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         try {
             $clean10 = !empty($phone) ? substr(preg_replace('/[^0-9]/', '', $phone), -10) : '';
             if (!empty($clean10)) {
-                $cStmt = $pdo->prepare("SELECT `id` FROM `customers` WHERE `id` = ? OR REPLACE(REPLACE(REPLACE(REPLACE(`phone`, ' ', ''), '+', ''), '-', ''), '(', '') LIKE ? OR REPLACE(REPLACE(REPLACE(REPLACE(`whatsapp`, ' ', ''), '+', ''), '-', ''), '(', '') LIKE ? LIMIT 1");
-                $cStmt->execute([$effectiveCustId ?: '', "%$clean10", "%$clean10"]);
-                $foundId = $cStmt->fetchColumn();
+                $foundId = false;
+                try {
+                    $cStmt = $pdo->prepare("SELECT `id` FROM `customers` WHERE `id` = ? OR `phone10` = ? LIMIT 1");
+                    $cStmt->execute([$effectiveCustId ?: '', $clean10]);
+                    $foundId = $cStmt->fetchColumn();
+                } catch (Exception $ePh10) {
+                    $cStmt = $pdo->prepare("SELECT `id` FROM `customers` WHERE `id` = ? OR REPLACE(REPLACE(REPLACE(REPLACE(`phone`, ' ', ''), '+', ''), '-', ''), '(', '') LIKE ? OR REPLACE(REPLACE(REPLACE(REPLACE(`whatsapp`, ' ', ''), '+', ''), '-', ''), '(', '') LIKE ? LIMIT 1");
+                    $cStmt->execute([$effectiveCustId ?: '', "%$clean10", "%$clean10"]);
+                    $foundId = $cStmt->fetchColumn();
+                }
+                if (!$foundId) {
+                    $cFb = $pdo->prepare("SELECT `id` FROM `customers` WHERE REPLACE(REPLACE(REPLACE(REPLACE(`whatsapp`, ' ', ''), '+', ''), '-', ''), '(', '') LIKE ? LIMIT 1");
+                    $cFb->execute(["%$clean10"]);
+                    $foundId = $cFb->fetchColumn();
+                }
                 if ($foundId) {
                     $effectiveCustId = $foundId;
                 }
@@ -6711,9 +6934,21 @@ if ($action === 'record_outbound_message' && $_SERVER['REQUEST_METHOD'] === 'POS
     if ($pdo && (!empty($phone) || !empty($effectiveCustId))) {
         try {
             if (!empty($clean10)) {
-                $cStmt = $pdo->prepare("SELECT `id`, `name` FROM `customers` WHERE `id` = ? OR REPLACE(REPLACE(REPLACE(REPLACE(`phone`, ' ', ''), '+', ''), '-', ''), '(', '') LIKE ? OR REPLACE(REPLACE(REPLACE(REPLACE(`whatsapp`, ' ', ''), '+', ''), '-', ''), '(', '') LIKE ? LIMIT 1");
-                $cStmt->execute([$effectiveCustId ?: '', "%$clean10", "%$clean10"]);
-                $foundCust = $cStmt->fetch(PDO::FETCH_ASSOC);
+                $foundCust = false;
+                try {
+                    $cStmt = $pdo->prepare("SELECT `id`, `name` FROM `customers` WHERE `id` = ? OR `phone10` = ? LIMIT 1");
+                    $cStmt->execute([$effectiveCustId ?: '', $clean10]);
+                    $foundCust = $cStmt->fetch(PDO::FETCH_ASSOC);
+                } catch (Exception $ePh10Out) {
+                    $cStmt = $pdo->prepare("SELECT `id`, `name` FROM `customers` WHERE `id` = ? OR REPLACE(REPLACE(REPLACE(REPLACE(`phone`, ' ', ''), '+', ''), '-', ''), '(', '') LIKE ? OR REPLACE(REPLACE(REPLACE(REPLACE(`whatsapp`, ' ', ''), '+', ''), '-', ''), '(', '') LIKE ? LIMIT 1");
+                    $cStmt->execute([$effectiveCustId ?: '', "%$clean10", "%$clean10"]);
+                    $foundCust = $cStmt->fetch(PDO::FETCH_ASSOC);
+                }
+                if (!$foundCust) {
+                    $cFbOut = $pdo->prepare("SELECT `id`, `name` FROM `customers` WHERE REPLACE(REPLACE(REPLACE(REPLACE(`whatsapp`, ' ', ''), '+', ''), '-', ''), '(', '') LIKE ? LIMIT 1");
+                    $cFbOut->execute(["%$clean10"]);
+                    $foundCust = $cFbOut->fetch(PDO::FETCH_ASSOC);
+                }
                 if ($foundCust) {
                     $effectiveCustId = $foundCust['id'];
                     // Auto-sync real contact name if currently generic or placeholder
@@ -7054,20 +7289,37 @@ if ($action === 'receive_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 // Single unified lookup across accounts (prevents _account_2 duplicates and avoids LIKE '%' when phone is empty)
                 $existingCustRows = [];
                 if ($hasValidClean10) {
-                    $checkCust = $pdo->prepare("
-                        SELECT `id`, `name`, `phone`, `account_id`, `assigned_to`
-                        FROM `customers`
-                        WHERE `id` = ?
-                           OR `id` = ?
-                           OR (REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(`phone`, ' ', ''), '+', ''), '-', ''), '(', ''), ')', '') LIKE ?
-                               OR REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(`whatsapp`, ' ', ''), '+', ''), '-', ''), '(', ''), ')', '') LIKE ?)
-                        ORDER BY
-                            (CASE WHEN `id` = ? THEN 0 WHEN `id` = ? THEN 1 ELSE 2 END),
-                            (CASE WHEN `assigned_to` IS NOT NULL AND `assigned_to` != '' AND UPPER(`assigned_to`) != 'UNASSIGNED' THEN 0 ELSE 1 END)
-                        LIMIT 5
-                    ");
-                    $checkCust->execute([$canonicalCustId, $altAccountCustId, "%$clean10", "%$clean10", $canonicalCustId, $altAccountCustId]);
-                    $existingCustRows = $checkCust->fetchAll(PDO::FETCH_ASSOC) ?: [];
+                    try {
+                        $checkCust = $pdo->prepare("
+                            SELECT `id`, `name`, `phone`, `account_id`, `assigned_to`
+                            FROM `customers`
+                            WHERE `id` = ? OR `id` = ? OR `phone10` = ?
+                            ORDER BY
+                                (CASE WHEN `id` = ? THEN 0 WHEN `id` = ? THEN 1 ELSE 2 END),
+                                (CASE WHEN `assigned_to` IS NOT NULL AND `assigned_to` != '' AND UPPER(`assigned_to`) != 'UNASSIGNED' THEN 0 ELSE 1 END)
+                            LIMIT 5
+                        ");
+                        $checkCust->execute([$canonicalCustId, $altAccountCustId, $clean10, $canonicalCustId, $altAccountCustId]);
+                        $existingCustRows = $checkCust->fetchAll(PDO::FETCH_ASSOC) ?: [];
+                    } catch (Exception $ePh10In) {
+                        $existingCustRows = [];
+                    }
+                    if (empty($existingCustRows)) {
+                        $checkCust = $pdo->prepare("
+                            SELECT `id`, `name`, `phone`, `account_id`, `assigned_to`
+                            FROM `customers`
+                            WHERE `id` = ?
+                               OR `id` = ?
+                               OR (REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(`phone`, ' ', ''), '+', ''), '-', ''), '(', ''), ')', '') LIKE ?
+                                   OR REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(`whatsapp`, ' ', ''), '+', ''), '-', ''), '(', ''), ')', '') LIKE ?)
+                            ORDER BY
+                                (CASE WHEN `id` = ? THEN 0 WHEN `id` = ? THEN 1 ELSE 2 END),
+                                (CASE WHEN `assigned_to` IS NOT NULL AND `assigned_to` != '' AND UPPER(`assigned_to`) != 'UNASSIGNED' THEN 0 ELSE 1 END)
+                            LIMIT 5
+                        ");
+                        $checkCust->execute([$canonicalCustId, $altAccountCustId, "%$clean10", "%$clean10", $canonicalCustId, $altAccountCustId]);
+                        $existingCustRows = $checkCust->fetchAll(PDO::FETCH_ASSOC) ?: [];
+                    }
                 } else {
                     $rawLidDigits = preg_replace('/[^0-9]/', '', (string)($lid ?: $senderJid));
                     if (strlen($rawLidDigits) >= 10) {
@@ -7161,10 +7413,14 @@ if ($action === 'receive_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
                                 ->execute([$updatedCustName, $updatedCustPhone, $updatedCustPhone, $custId]);
                             $pdo->prepare("UPDATE `queries` SET `customer_name` = ?, `customer_phone` = COALESCE(NULLIF(?, ''), `customer_phone`) WHERE `customer_id` = ?")
                                 ->execute([$updatedCustName, $updatedCustPhone, $custId]);
-                        } catch (Exception $eUpdC) {}
+                        } catch (Exception $eUpdC) {
+                            error_log('[receive_message] customer/query name sync failed: ' . $eUpdC->getMessage());
+                        }
                     }
                 }
-            } catch (Exception $eCustMaster) {}
+            } catch (Exception $eCustMaster) {
+                error_log('[receive_message] customer lookup/create failed: ' . $eCustMaster->getMessage());
+            }
 
             // Consolidate any duplicate placeholder customer created under this LID
             try {
@@ -7174,7 +7430,9 @@ if ($action === 'receive_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 if (!empty($senderJid) && (strpos($senderJid, '@lid') !== false || strlen(preg_replace('/[^0-9]/', '', $senderJid)) >= 14)) {
                     mergeLidPlaceholderCustomer($pdo, $custId, $senderJid);
                 }
-            } catch (Exception $eLid) {}
+            } catch (Exception $eLid) {
+                error_log('[receive_message] LID merge failed: ' . $eLid->getMessage());
+            }
         }
 
         $isBot = (!empty($payload['is_outbound']) || ($payload['sender_name'] ?? '') === 'Bot (Auto-Reply)' || ($payload['source'] ?? '') === 'AUTOREPLY_BOT') ? 1 : 0;
@@ -8727,11 +8985,97 @@ if ($action === 'delete_attribute' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     exit;
 }
 
+if ($action === 'upload_bridge_media' && $_SERVER['REQUEST_METHOD'] === 'POST') {
+    $file = $_FILES['media'] ?? ($_FILES['file'] ?? null);
+    if (empty($file) || !isset($file['tmp_name']) || !is_uploaded_file($file['tmp_name'])) {
+        http_response_code(400);
+        echo json_encode(['status' => 'error', 'message' => 'No valid uploaded media file']);
+        exit;
+    }
+    $maxBytes = 12 * 1024 * 1024;
+    $size = (int)($file['size'] ?? 0);
+    if ($size <= 0 || $size > $maxBytes) {
+        http_response_code(413);
+        echo json_encode(['status' => 'error', 'message' => 'File size exceeds 12 MB limit']);
+        exit;
+    }
+    $mimeAllowMap = [
+        'image/jpeg' => ['dir' => 'media', 'prefix' => 'img_', 'ext' => 'jpg'],
+        'image/png' => ['dir' => 'media', 'prefix' => 'img_', 'ext' => 'png'],
+        'image/webp' => ['dir' => 'media', 'prefix' => 'img_', 'ext' => 'webp'],
+        'image/gif' => ['dir' => 'media', 'prefix' => 'img_', 'ext' => 'gif'],
+        'audio/ogg' => ['dir' => 'voice', 'prefix' => 'voice_', 'ext' => 'ogg'],
+        'audio/opus' => ['dir' => 'voice', 'prefix' => 'voice_', 'ext' => 'ogg'],
+        'audio/webm' => ['dir' => 'voice', 'prefix' => 'voice_', 'ext' => 'webm'],
+        'audio/mpeg' => ['dir' => 'voice', 'prefix' => 'voice_', 'ext' => 'mp3'],
+        'audio/mp3' => ['dir' => 'voice', 'prefix' => 'voice_', 'ext' => 'mp3'],
+        'audio/mp4' => ['dir' => 'voice', 'prefix' => 'voice_', 'ext' => 'm4a'],
+        'video/mp4' => ['dir' => 'media', 'prefix' => 'vid_', 'ext' => 'mp4'],
+        'video/webm' => ['dir' => 'media', 'prefix' => 'vid_', 'ext' => 'webm'],
+        'video/quicktime' => ['dir' => 'media', 'prefix' => 'vid_', 'ext' => 'mov'],
+        'application/pdf' => ['dir' => 'docs', 'prefix' => 'doc_', 'ext' => 'pdf'],
+        'application/msword' => ['dir' => 'docs', 'prefix' => 'doc_', 'ext' => 'doc'],
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document' => ['dir' => 'docs', 'prefix' => 'doc_', 'ext' => 'docx'],
+        'application/vnd.ms-excel' => ['dir' => 'docs', 'prefix' => 'doc_', 'ext' => 'xls'],
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' => ['dir' => 'docs', 'prefix' => 'doc_', 'ext' => 'xlsx'],
+        'application/vnd.ms-powerpoint' => ['dir' => 'docs', 'prefix' => 'doc_', 'ext' => 'ppt'],
+        'application/vnd.openxmlformats-officedocument.presentationml.presentation' => ['dir' => 'docs', 'prefix' => 'doc_', 'ext' => 'pptx'],
+        'text/plain' => ['dir' => 'docs', 'prefix' => 'doc_', 'ext' => 'txt'],
+        'text/csv' => ['dir' => 'docs', 'prefix' => 'doc_', 'ext' => 'csv'],
+        'application/zip' => ['dir' => 'docs', 'prefix' => 'doc_', 'ext' => 'zip'],
+        'application/x-zip-compressed' => ['dir' => 'docs', 'prefix' => 'doc_', 'ext' => 'zip']
+    ];
+    $declaredMime = strtolower(trim(explode(';', (string)($_POST['mime'] ?? ($file['type'] ?? '')))[0]));
+    $detectedMime = '';
+    if (function_exists('finfo_open')) {
+        $fi = @finfo_open(FILEINFO_MIME_TYPE);
+        if ($fi) {
+            $detectedMime = strtolower(trim((string)@finfo_file($fi, $file['tmp_name'])));
+            @finfo_close($fi);
+        }
+    }
+    // Reject obvious executable/HTML payloads regardless of declared MIME
+    $blockedDetected = ['text/html', 'application/x-php', 'application/x-httpd-php', 'text/x-php', 'application/javascript', 'text/javascript', 'image/svg+xml', 'application/x-executable', 'application/x-msdownload'];
+    if ($detectedMime !== '' && in_array($detectedMime, $blockedDetected, true)) {
+        error_log('[upload_bridge_media] Blocked dangerous content MIME: ' . $detectedMime);
+        http_response_code(400);
+        echo json_encode(['status' => 'error', 'message' => 'Disallowed file content type']);
+        exit;
+    }
+    $meta = $mimeAllowMap[$declaredMime] ?? ($mimeAllowMap[$detectedMime] ?? null);
+    if (!$meta) {
+        error_log("[upload_bridge_media] Rejected MIME declared=$declaredMime detected=$detectedMime");
+        http_response_code(400);
+        echo json_encode(['status' => 'error', 'message' => 'Unsupported media MIME type']);
+        exit;
+    }
+    $subDir = $meta['dir'];
+    $uploadDir = __DIR__ . '/uploads/' . $subDir . '/';
+    if (!is_dir($uploadDir) && !@mkdir($uploadDir, 0777, true) && !is_dir($uploadDir)) {
+        error_log('[upload_bridge_media] Failed to create directory: ' . $uploadDir);
+        http_response_code(500);
+        echo json_encode(['status' => 'error', 'message' => 'Upload directory unavailable']);
+        exit;
+    }
+    $randToken = function_exists('random_bytes') ? bin2hex(random_bytes(4)) : substr(str_replace('.', '', uniqid('', true)), -8);
+    $fileName = $meta['prefix'] . time() . '_' . $randToken . '.' . $meta['ext'];
+    $destPath = $uploadDir . $fileName;
+    if (!move_uploaded_file($file['tmp_name'], $destPath)) {
+        error_log('[upload_bridge_media] move_uploaded_file failed for ' . $destPath);
+        http_response_code(500);
+        echo json_encode(['status' => 'error', 'message' => 'Failed to save uploaded media']);
+        exit;
+    }
+    $relUrl = 'uploads/' . $subDir . '/' . $fileName;
+    echo json_encode(['status' => 'success', 'url' => $relUrl, 'media_url' => $relUrl, 'size' => $size]);
+    exit;
+}
+
 if (($action === 'upload_product_image' || $action === 'upload_media' || $action === 'upload_broadcast_image' || $action === 'upload_chat_attachment') && $_SERVER['REQUEST_METHOD'] === 'POST') {
     $folderName = ($action === 'upload_broadcast_image') ? 'broadcast' : (($action === 'upload_product_image') ? 'products' : 'media');
     $uploadDir = __DIR__ . '/uploads/' . $folderName . '/';
-    if (!is_dir($uploadDir)) {
-        @mkdir($uploadDir, 0777, true);
+    if (!is_dir($uploadDir) && !@mkdir($uploadDir, 0777, true) && !is_dir($uploadDir)) {
+        error_log('[Media Upload] Failed to create directory: ' . $uploadDir);
     }
 
     $file = $_FILES['image'] ?? ($_FILES['photo'] ?? ($_FILES['file'] ?? ($_FILES['attachment'] ?? null)));
@@ -8784,7 +9128,12 @@ if (($action === 'upload_product_image' || $action === 'upload_media' || $action
             if ($data !== false) {
                 $randSuffix = function_exists('random_bytes') ? bin2hex(random_bytes(3)) : rand(1000, 9999);
         $fileName = 'img_' . time() . '_' . $randSuffix . '.' . $ext;
-                file_put_contents($uploadDir . $fileName, $data);
+                if (@file_put_contents($uploadDir . $fileName, $data) === false) {
+                    error_log('[Media Upload] file_put_contents failed for ' . $uploadDir . $fileName);
+                    http_response_code(500);
+                    echo json_encode(["status" => "error", "message" => "Failed to save uploaded image on server"]);
+                    exit;
+                }
                 $url = 'uploads/' . $folderName . '/' . $fileName;
                 $scheme = (isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] === 'on') ? 'https' : 'http';
             $envHost = parse_url(defined('PHP_API_BASE') ? PHP_API_BASE : (defined('APP_URL') ? APP_URL : 'http://localhost:8000'), PHP_URL_HOST);

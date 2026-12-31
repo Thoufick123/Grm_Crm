@@ -2690,6 +2690,34 @@ function initSocketIO() {
       if (typeof window.fetchState === 'function') window.fetchState();
     });
 
+    SOCKET_IO.on('bulk_send:result', (payload) => {
+      if (!payload || typeof payload !== 'object') return;
+      const delivered = Number(payload.delivered || 0);
+      const requested = Number(payload.requested || 0);
+      const failed = Number(payload.failed || 0);
+      const errors = Array.isArray(payload.errors) ? payload.errors : [];
+      const matchIds = [payload.parent_wa_msg_id, payload.message_uid, payload.temp_client_id].filter(Boolean).map(String);
+      if (matchIds.length > 0 && typeof CRM_STATE !== 'undefined' && CRM_STATE && CRM_STATE.conversations) {
+        Object.values(CRM_STATE.conversations).forEach(list => {
+          if (!Array.isArray(list)) return;
+          list.forEach(m => {
+            if (!m) return;
+            const ids = [m.whatsapp_msg_id, m.message_uid, m.temp_client_id, m.id].filter(Boolean).map(String);
+            if (matchIds.some(id => ids.includes(id))) {
+              m._bulkDelivery = { status: payload.status, delivered, requested, failed, errors };
+            }
+          });
+        });
+      }
+      if (typeof window.setBulkSendLoaderState === 'function') {
+        if (failed > 0 || payload.status === 'PARTIAL_FAILURE' || payload.status === 'DOWNLOAD_FAILED' || payload.status === 'FIRST_SEND_FAILED') {
+          window.setBulkSendLoaderState('partial', requested, { delivered, failed, errors });
+        } else if (payload.status === 'ALL_DELIVERED') {
+          window.setBulkSendLoaderState('done', requested, { delivered, failed: 0 });
+        }
+      }
+    });
+
     SOCKET_IO.on('connect', () => {
       console.log('⚡ Socket.IO Connected to Bridge (ID: ' + SOCKET_IO.id + ')');
       updateSocketConnectionStatusUI('connected');
@@ -10220,12 +10248,14 @@ function renderChatMessages() {
     const allGroupIds = albumMsgs.map(m => String(m.id || m.message_uid || msgId));
     const isOut = msg.sender === 'staff' || msg.direction === 'outbound' || msg.sender === 'bot' || Boolean(msg.isBot);
     const rawMedia = String(msg.media_url || msg.mediaUrl || msg.audio_url || '');
-    const isAudio = msg.type === 'audio' ||
+    const isVideo = msg.type === 'video' || msg.media_type === 'video' || msg.mediaType === 'video' || (rawMedia && (/^data:video\//i.test(rawMedia) || /\.(mp4|mov|m4v)(\?|$)/i.test(rawMedia)));
+    const isDocument = !isVideo && (msg.type === 'document' || msg.media_type === 'document' || msg.mediaType === 'document');
+    const isAudio = !isVideo && !isDocument && (msg.type === 'audio' ||
       msg.media_type === 'audio' ||
       msg.mediaType === 'audio' ||
       (rawMedia && (rawMedia.includes('audio') || rawMedia.startsWith('data:audio') || rawMedia.includes('.ogg') || rawMedia.includes('.mp3') || rawMedia.includes('.m4a') || rawMedia.includes('.webm') || rawMedia.includes('/voice/'))) ||
-      (msg.text && (msg.text.includes('Voice Note') || msg.text.includes('Voice Message') || msg.text.includes('Audio Message') || msg.text.includes('🎤')));
-    const isImage = !isAudio && (msg.type === 'image' || msg.media_type === 'image' || msg.mediaType === 'image' || (rawMedia && (rawMedia.startsWith('data:image') || rawMedia.startsWith('[') || rawMedia.includes('http') || rawMedia.includes('.png') || rawMedia.includes('.jpg') || rawMedia.includes('.jpeg') || rawMedia.includes('blob:'))));
+      (msg.text && (msg.text.includes('Voice Note') || msg.text.includes('Voice Message') || msg.text.includes('Audio Message') || msg.text.includes('🎤'))));
+    const isImage = !isAudio && !isDocument && (isVideo || msg.type === 'image' || msg.media_type === 'image' || msg.mediaType === 'image' || (rawMedia && (rawMedia.startsWith('data:image') || rawMedia.startsWith('[') || rawMedia.includes('http') || rawMedia.includes('.png') || rawMedia.includes('.jpg') || rawMedia.includes('.jpeg') || rawMedia.includes('blob:'))));
     const duration = parseFloat(msg.duration || msg.audioDuration || msg.audio_duration || 8);
 
     window.ACTIVE_CHAT_MESSAGES_MAP = window.ACTIVE_CHAT_MESSAGES_MAP || {};
@@ -10487,6 +10517,23 @@ function renderChatMessages() {
           </div>
         `;
       }
+    } else if (isDocument && !msg.is_deleted) {
+      const safeDocLabel = typeof escapeHtml === 'function' ? escapeHtml(String(msg.text || '[Document]').replace(/^\[Document:\s*|\s*\]$/g, '')) : String(msg.text || 'Document');
+      const resolvedDocUrl = rawMedia ? resolveAppMediaUrl(rawMedia) : '';
+      const safeDocHref = resolvedDocUrl && (resolvedDocUrl.startsWith('http://') || resolvedDocUrl.startsWith('https://') || resolvedDocUrl.startsWith('uploads/') || resolvedDocUrl.startsWith('/uploads/') || resolvedDocUrl.startsWith('data:')) ? resolvedDocUrl.replace(/"/g, '&quot;') : '';
+      contentHtml = safeDocHref
+        ? `<a href="${safeDocHref}" target="_blank" rel="noopener noreferrer" download class="flex items-center gap-2.5 p-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 transition max-w-[300px] shadow-2xs">
+             <span class="material-symbols-outlined text-[24px] text-rose-600 shrink-0">description</span>
+             <span class="min-w-0 flex-1">
+               <span class="block text-xs font-bold text-slate-800 truncate">${safeDocLabel}</span>
+               <span class="block text-[10px] font-semibold text-teal-600">Click to download / open</span>
+             </span>
+             <span class="material-symbols-outlined text-[18px] text-slate-500 shrink-0">download</span>
+           </a>`
+        : `<div class="flex items-center gap-2 p-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-700 max-w-[300px]">
+             <span class="material-symbols-outlined text-[20px] text-slate-500 shrink-0">description</span>
+             <span class="break-words">${safeDocLabel}</span>
+           </div>`;
     } else {
       let rawSafe = typeof escapeHtml === 'function' ? escapeHtml(msg.text || '') : (msg.text || '');
       let formattedMsg = rawSafe
@@ -15879,7 +15926,8 @@ async function dispatchWhatsAppOutbound(phone, text, msgRef, jid = null, account
   // Convert relative mediaUrl(s) to absolute URL(s) for external bridge compatibility
   let absoluteMediaUrl = isMultiPhoto ? JSON.stringify(resolvedMediaList.map(toAbsUrl)) : toAbsUrl(targetMedia);
   const absoluteMediaUrls = isMultiPhoto ? resolvedMediaList.map(toAbsUrl) : undefined;
-  const bridgeSendMediaUrls = isMultiPhoto ? (resolvedBase64List || absoluteMediaUrls) : undefined;
+  const hasFallbackBase64 = isMultiPhoto && resolvedMediaList.some(u => typeof u === 'string' && u.startsWith('data:'));
+  const bridgeSendMediaUrls = isMultiPhoto ? (hasFallbackBase64 ? absoluteMediaUrls : undefined) : undefined;
 
   // Resiliently resolve target phone if missing or placeholder "-"
   let targetPhone = phone;
@@ -16125,10 +16173,10 @@ async function dispatchWhatsAppOutbound(phone, text, msgRef, jid = null, account
         mediaUrl: isMultiPhoto ? targetMedia : (targetBase64 || targetMedia),
         media_urls: isMultiPhoto ? resolvedMediaList : undefined,
         mediaUrls: isMultiPhoto ? resolvedMediaList : undefined,
-        media_data: targetBase64,
-        mediaData: targetBase64,
-        media_data_list: resolvedBase64List,
-        mediaDataList: resolvedBase64List,
+        media_data: isMultiPhoto ? null : targetBase64,
+        mediaData: isMultiPhoto ? null : targetBase64,
+        media_data_list: hasFallbackBase64 ? resolvedBase64List : undefined,
+        mediaDataList: hasFallbackBase64 ? resolvedBase64List : undefined,
         customerId: effectiveCustId,
         message_uid: msgUid,
         temp_client_id: (msgRef && msgRef.temp_client_id) ? msgRef.temp_client_id : msgUid
@@ -16943,11 +16991,39 @@ async function handleSendMessage(event) {
     await Promise.allSettled(uploadPromises);
   }
 
+  // Retry any photo whose initial upload_chat_attachment failed before falling back to base64
+  if (pendingPhotos.length > 0) {
+    const failedUploads = pendingPhotos.filter(p => p && !p.serverUrl && p.dataUrl && p.uploadStatus === 'fallback');
+    if (failedUploads.length > 0) {
+      await Promise.allSettled(failedUploads.map(async (p) => {
+        try {
+          const blobResp = await fetch(p.dataUrl);
+          const blob = await blobResp.blob();
+          const fd = new FormData();
+          fd.append('image', blob, ((p.name || 'image').replace(/\.[^.]+$/, '') + '.jpg'));
+          const upResp = await fetch('api.php?action=upload_chat_attachment', { method: 'POST', body: fd });
+          const upJson = await upResp.json();
+          const retryUrl = upJson?.url || upJson?.media_url;
+          if (upJson && upJson.status === 'success' && retryUrl) {
+            p.serverUrl = retryUrl;
+            p.uploadStatus = 'ready';
+          }
+        } catch (eRetry) {
+          console.warn('[Chat Image Upload Retry Failed]:', eRetry);
+        }
+      }));
+    }
+  }
+
+  const fallbackPhotoCount = pendingPhotos.filter(p => p && !p.serverUrl && p.dataUrl).length;
+  if (fallbackPhotoCount > 0) {
+    console.warn(`[Bulk Photo Upload] ${fallbackPhotoCount}/${pendingPhotos.length} photo(s) fell back to inline base64 after upload retry failed.`);
+  }
   const attachedMediaList = pendingPhotos.map(p => p.serverUrl || p.dataUrl).filter(Boolean);
-  const attachedBase64List = pendingPhotos.map(p => p.dataUrl).filter(Boolean);
+  const attachedBase64List = fallbackPhotoCount > 0 ? pendingPhotos.map(p => p.serverUrl ? null : p.dataUrl) : [];
   const isMultiPhoto = attachedMediaList.length > 1;
   const attachedMedia = isMultiPhoto ? JSON.stringify(attachedMediaList) : (attachedMediaList[0] || null);
-  const attachedBase64 = attachedBase64List[0] || null;
+  const attachedBase64 = fallbackPhotoCount > 0 ? (pendingPhotos.find(p => p && !p.serverUrl && p.dataUrl)?.dataUrl || null) : null;
 
   // Translate text if outbound Send As language is selected
   let textToSend = rawText;
@@ -17119,7 +17195,7 @@ async function handleSendMessage(event) {
 }
 
 window._bulkSendLoaderTimer = null;
-window.setBulkSendLoaderState = function (state, count) {
+window.setBulkSendLoaderState = function (state, count, extra) {
   const btn = document.getElementById('btn-send-chat');
   const iconEl = btn ? btn.querySelector('.material-symbols-outlined') : null;
   const bar = document.getElementById('chat-input-bar-container');
@@ -17154,11 +17230,34 @@ window.setBulkSendLoaderState = function (state, count) {
     return;
   }
 
-  if (state === 'done') {
+  if (state === 'partial') {
+    const delivered = (extra && typeof extra.delivered === 'number') ? extra.delivered : 0;
+    const failed = (extra && typeof extra.failed === 'number') ? extra.failed : Math.max(0, count - delivered);
+    const firstErr = (extra && Array.isArray(extra.errors) && extra.errors[0]) ? String(extra.errors[0]) : '';
     if (btn) {
       btn.disabled = false;
       btn.classList.remove('opacity-80', 'cursor-wait');
-      btn.title = `${count} photos sent!`;
+      btn.title = `${delivered}/${count} photos delivered (${failed} failed)`;
+    }
+    if (iconEl) {
+      iconEl.textContent = 'warning';
+      iconEl.classList.remove('animate-spin');
+    }
+    if (banner) {
+      banner.className = 'mb-2 px-3 py-1.5 rounded-xl text-xs font-bold flex items-center justify-between gap-2 border border-rose-300 bg-rose-50 text-rose-800 shadow-2xs';
+      const safeErr = firstErr.replace(/[<>&"']/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&#39;' }[c]));
+      banner.innerHTML = `<div class="flex items-center gap-2 min-w-0" title="${safeErr}"><span class="material-symbols-outlined text-[16px] text-rose-600 shrink-0">warning</span><span class="truncate">Only ${delivered}/${count} photos delivered (${failed} failed). Please resend missing photos.</span></div><button type="button" onclick="window.setBulkSendLoaderState('idle', 0)" class="text-rose-500 hover:text-rose-800 shrink-0 px-1" title="Dismiss">&times;</button>`;
+    }
+    window._bulkSendLoaderTimer = setTimeout(() => window.setBulkSendLoaderState('idle', 0), 12000);
+    return;
+  }
+
+  if (state === 'done') {
+    const deliveredLabel = (extra && typeof extra.delivered === 'number') ? `${extra.delivered}/${count}` : `${count}`;
+    if (btn) {
+      btn.disabled = false;
+      btn.classList.remove('opacity-80', 'cursor-wait');
+      btn.title = `${deliveredLabel} photos sent!`;
     }
     if (iconEl) {
       iconEl.textContent = 'check_circle';
@@ -17166,7 +17265,7 @@ window.setBulkSendLoaderState = function (state, count) {
     }
     if (banner) {
       banner.className = 'mb-2 px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-2 border border-emerald-300 bg-emerald-50 text-emerald-800 shadow-2xs';
-      banner.innerHTML = `<span class="material-symbols-outlined text-[16px] text-emerald-600">check_circle</span><span>${count} photos sent to WhatsApp!</span>`;
+      banner.innerHTML = `<span class="material-symbols-outlined text-[16px] text-emerald-600">check_circle</span><span>${deliveredLabel} photos sent to WhatsApp!</span>`;
     }
     window._bulkSendLoaderTimer = setTimeout(() => window.setBulkSendLoaderState('idle', 0), 3000);
     return;
