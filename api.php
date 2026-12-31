@@ -1774,7 +1774,7 @@ if ($action === 'get_state' || $action === 'get_all') {
             // STRICT FILTER: The business itself (internal dummy labels) is NOT a customer!
             // Real customer profiles (e.g. Suguna, Karthik) are strictly preserved and NEVER deleted.
             $isBusiness = false;
-            if ($cName === 'GRM Garments' || $cName === 'GRM Garments Business Hub' || $cName === 'GRM Garments Official' || $cName === 'WhatsApp Business #2' || $cName === 'Bot (Auto-Reply)' || strpos($c['id'], '8124038585') !== false) {
+            if ($cName === 'GRM Garments' || $cName === 'GRM Garments Business Hub' || $cName === 'GRM Garments Official' || $cName === 'WhatsApp Business #2' || $cName === 'Bot (Auto-Reply)') {
                 $isBusiness = true;
             }
 
@@ -7240,7 +7240,7 @@ if ($action === 'receive_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         "album_parent_id" => $payload['album_parent_id'] ?? null,
         "duration" => $duration,
         "account_id" => $payload['account_id'] ?? 'account_1',
-        "received_on_number" => $payload['received_on_number'] ?? '+91 97896 60115',
+        "received_on_number" => $payload['received_on_number'] ?? '',
         "priority" => $payload['priority'] ?? 'HIGH',
         "assigned_to" => null,
         "source" => 'REAL_WHATSAPP_LIVE',
@@ -14025,7 +14025,7 @@ if ($action === 'simulate_incoming_call' && $_SERVER['REQUEST_METHOD'] === 'POST
             echo json_encode(["status" => "disabled", "message" => "Call & Number Masking module is currently disabled by Admin."]);
             exit;
         }
-        $virtualNum = $settings['virtual_company_number'] ?? '+91 95009 04638';
+        $virtualNum = $settings['virtual_company_number'] ?? '';
         $eligibleStaff = $settings['eligible_staff_ids'] ?? 'staff_05,admin,all';
         $eligibleArr = array_filter(array_map('trim', explode(',', $eligibleStaff)));
         

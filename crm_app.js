@@ -299,7 +299,7 @@ var INITIAL_CRM_DATA = window.INITIAL_CRM_DATA || {
     id: 1,
     businessName: 'GRM Garments Business Hub',
     displayName: 'GRM Garments Official',
-    phoneNumber: '+91 86680 07593',
+    phoneNumber: '',
     phoneNumberId: '109823471928374',
     wabaId: '982374619283745',
     provider: 'META_CLOUD_API',
@@ -3135,7 +3135,7 @@ function ingestInboundMessage(payload, suppressChime = false) {
 
   // 2. Match or Create Customer in CRM_STATE (ID match first, then phone match)
   const payloadAccountId = payload.account_id || 'account_1';
-  const payloadBusinessNum = payload.received_on_number || CRM_STATE?.whatsappAccount?.phoneNumber || '+91 86680 07593';
+  const payloadBusinessNum = payload.received_on_number || CRM_STATE?.whatsappAccount?.phoneNumber || '';
 
   let customer = null;
   const digits10Match = normalizedDigits ? normalizedDigits.slice(-10) : '';
@@ -6749,7 +6749,7 @@ function renderInboxSettingsView() {
     if (countBadge) {
       countBadge.innerText = `${accounts.length} Lines Configured`;
     }
-    const currentPhone = (CRM_STATE?.whatsappAccount?.phoneNumber || '+91 86680 07593').replace(/\s+/g, '');
+    const currentPhone = (CRM_STATE?.whatsappAccount?.phoneNumber || '').replace(/\s+/g, '');
 
     linesContainer.innerHTML = accounts.map((acc, index) => {
       const accCleanPhone = (acc.connected_number || '').replace(/\s+/g, '');
@@ -8602,7 +8602,7 @@ function renderInboxConversationList() {
     timeDisplay = formatInboxCardTime(timeDisplay);
 
     const custAccountId = cust.accountId || (query ? query.accountId : null) || 'account_1';
-    const custBusinessNumber = cust.businessNumber || (query ? query.businessNumber : null) || '+91 86680 07593';
+    const custBusinessNumber = cust.businessNumber || (query ? query.businessNumber : null) || '';
     const qStatus = query ? (query.status || 'NEW') : 'NEW';
 
     // DUPLICATION PREVENTER: If a card already exists for this 10-digit phone or customerId, MERGE into it!
@@ -17567,7 +17567,7 @@ function generateLiveCategoryStockText(rawPhone) {
 function buildStockAutoReplyMessage(customer) {
   const brand = getBrandName();
   const custName = customer ? customer.name.split(' ')[0] : 'Customer';
-  const phone = CRM_STATE?.whatsappAccount?.phoneNumber || '919789660115';
+  const phone = CRM_STATE?.whatsappAccount?.phoneNumber || '';
   const categoriesText = generateLiveCategoryStockText(phone);
 
   let customTpl = CRM_STATE?.autoReplySettings?.messageTemplate;
@@ -18216,7 +18216,7 @@ function applyPresetTemplateToComposer(ruleId, autoSend = false) {
   if (!customer || !rule) return;
 
   const brand = getBrandName();
-  const phone = CRM_STATE?.whatsappAccount?.phoneNumber || '+91 86680 07593';
+  const phone = CRM_STATE?.whatsappAccount?.phoneNumber || '';
   const cName = customer.name ? customer.name.split(' ')[0] : 'there';
 
   let customText = (rule.replyText || '')
@@ -18268,7 +18268,7 @@ function testMatchAutoReplyQuestion() {
 
   const brand = getBrandName();
   const cName = 'Priya';
-  const phone = CRM_STATE?.whatsappAccount?.phoneNumber || '+91 86680 07593';
+  const phone = CRM_STATE?.whatsappAccount?.phoneNumber || '';
 
   let matchedRule = null;
   let matchedKeyword = '';
@@ -18374,7 +18374,7 @@ function triggerClientSideAutoReplyIfMatched(customer, messageText) {
       setTimeout(() => {
         const brand = getBrandName();
         const cName = customer.name ? customer.name.split(' ')[0] : 'there';
-        const phone = CRM_STATE?.whatsappAccount?.phoneNumber || '+91 86680 07593';
+        const phone = CRM_STATE?.whatsappAccount?.phoneNumber || '';
 
         let customText = (rule.replyText || '')
           .replace(/{customer_name}/g, cName)
@@ -18426,7 +18426,7 @@ function updateAutoReplyLivePreview() {
   const sampleCustomer = { name: 'Mekha 🦋', phone: '+91 98765 43210' };
   const brand = getBrandName();
   const categoriesText = generateLiveCategoryStockText();
-  const phone = CRM_STATE?.whatsappAccount?.phoneNumber || '+91 86680 07593';
+  const phone = CRM_STATE?.whatsappAccount?.phoneNumber || '';
 
   const previewText = rawTemplate
     .replace(/{customer_name}/g, sampleCustomer.name)
@@ -49119,7 +49119,7 @@ function showAddBulkAssignPage() {
       ? getAvailableWhatsAppAccounts()
       : [
           { id: 'account_1', label: 'Line 1: Primary WhatsApp', connected_number: 'Awaiting Link', status: 'DISCONNECTED' },
-          { id: 'account_2', label: 'Line 2: Secondary WhatsApp', connected_number: '+91 86680 07593', status: 'CONNECTED' }
+          { id: 'account_2', label: 'Line 2: Secondary WhatsApp', connected_number: 'Awaiting Link', status: 'DISCONNECTED' }
         ];
 
     const allLinesOpt = `<option value="all" data-name="All Scanned Lines" data-number="Global Lead Pool">All Scanned Accounts / Lines (Global Queue)</option>`;

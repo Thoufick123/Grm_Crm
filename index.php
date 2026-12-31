@@ -80,7 +80,7 @@ $currentUser = is_array($_SESSION['user']) ? $_SESSION['user'] : [];
 $isAdmin = (($currentUser['role'] ?? '') === 'admin' || ($currentUser['id'] ?? '') === 'admin');
 
 // Load configured WhatsApp account for initial render
-$waPhone = '+91 86680 07593';
+$waPhone = 'Awaiting Link';
 $brandName = 'GRM Garments Business Hub';
 
 $configFile = __DIR__ . '/whatsapp_account_config.json';
