@@ -384,7 +384,7 @@ const jidMap = new Map();
 
 // Bounded in-memory cache of real Baileys WAMessage payloads for retry/decryption handshakes
 const WA_MESSAGE_CACHE = new Map();
-const WA_MESSAGE_CACHE_MAX = 500;
+const WA_MESSAGE_CACHE_MAX = 1500;
 function cacheWaMessage(accountId, msgObj) {
     const id = msgObj?.key?.id;
     const message = msgObj?.message;
@@ -2107,15 +2107,35 @@ function resolvePreferredSendJid(phone, jid, accountId = 'account_1') {
     return fullDigits ? `${fullDigits}@s.whatsapp.net` : resolveDestinationJid(phone || rawJid);
 }
 
-// Refresh stale device-list cache when primary mobile device (:0) is missing so messages never go ONLY to Web (:24/:25)
+// Refresh stale device-list cache AND heal primary (:0) Signal session when a retry/desync is detected
 const _DEVICE_SYNC_TIMESTAMPS = new Map();
+const _PRIMARY_DEVICE_LAST_ACK = new Map(); // `${accountId}::${user}` -> ts of last :0 DELIVERED/READ
+const _SIGNAL_REFRESH_NEEDED = new Set(); // `${accountId}::${user}`
 async function ensureRecipientDevicesFresh(sock, jid, accountId) {
     if (!sock || typeof sock.getUSyncDevices !== 'function' || !jid || isNonDirectReceiptJid(jid)) return;
     try {
         const user = String(jid).split('@')[0].split(':')[0].replace(/[^0-9]/g, '');
         if (!user) return;
         const cacheKey = `${accountId}::${jid}`;
+        const userKey = `${accountId}::${user}`;
         const lastSync = _DEVICE_SYNC_TIMESTAMPS.get(cacheKey) || 0;
+
+        // If :0 Android previously failed to ACK (only :24 Web ACKed), force-refresh Signal session once per 5m
+        if (_SIGNAL_REFRESH_NEEDED.has(userKey) && typeof sock.assertSessions === 'function') {
+            _SIGNAL_REFRESH_NEEDED.delete(userKey);
+            const server = String(jid).includes('@lid') ? 'lid' : 's.whatsapp.net';
+            const primaryJid = `${user}@${server}`;
+            try {
+                await Promise.race([
+                    sock.assertSessions([primaryJid], true),
+                    new Promise(resolve => setTimeout(resolve, 4000))
+                ]);
+                console.log(`[Signal Heal] Refreshed primary :0 session for ${primaryJid} on ${accountId}`);
+            } catch (eSig) {
+                console.warn(`[Signal Heal Notice] ${primaryJid}:`, eSig.message);
+            }
+        }
+
         if (Date.now() - lastSync < 5 * 60 * 1000) return;
 
         const devFile = path.join(SESSIONS_BASE_DIR, accountId || 'account_1', `device-list-${user}.json`);
@@ -2410,7 +2430,7 @@ async function initAccountSession(accountId, label = 'WhatsApp Account', options
             try {
                 await saveCreds();
                 if (!accountObj.slotMismatch) {
-                    scheduleDebouncedSessionBackup(accountId, sessionDir, 15000);
+                    scheduleDebouncedSessionBackup(accountId, sessionDir, 5000);
                 }
             } catch (e) {
                 console.warn(`[Creds Save Notice for ${accountId}]:`, e.message);
@@ -3121,6 +3141,23 @@ async function initAccountSession(accountId, label = 'WhatsApp Account', options
                 });
                 if (statusUpper === 'DELIVERED' || statusUpper === 'READ' || statusUpper === 'PLAYED') {
                     console.log(`[Receipt messages.update] account=${accountId} msgId=${msgId} status=${statusUpper} (${statusCode})`);
+                    // Track :0 vs companion (:24/:25) receipts so stale :0 Signal sessions auto-refresh on next send
+                    if (remoteJid) {
+                        const rUser = String(remoteJid).split('@')[0].split(':')[0].replace(/[^0-9]/g, '');
+                        const isCompanion = String(remoteJid).includes(':');
+                        if (rUser) {
+                            const uKey = `${accountId}::${rUser}`;
+                            if (!isCompanion) {
+                                _PRIMARY_DEVICE_LAST_ACK.set(uKey, Date.now());
+                                _SIGNAL_REFRESH_NEEDED.delete(uKey);
+                            } else {
+                                const lastPrimary = _PRIMARY_DEVICE_LAST_ACK.get(uKey) || 0;
+                                if (Date.now() - lastPrimary > 60000) {
+                                    _SIGNAL_REFRESH_NEEDED.add(uKey);
+                                }
+                            }
+                        }
+                    }
                 }
             }
         });
