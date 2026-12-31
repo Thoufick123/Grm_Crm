@@ -3168,6 +3168,51 @@ async function initAccountSession(accountId, label = 'WhatsApp Account', options
             }
         });
 
+        // Raw CB:receipt fallback: catches delivery/read receipts for @lid / multi-device messages
+        // that Baileys' high-level messages.update / message-receipt.update may not emit
+        if (sock.ws && typeof sock.ws.on === 'function') {
+            sock.ws.on('CB:receipt', async (node) => {
+                try {
+                    const attrs = node?.attrs || {};
+                    const fromJid = attrs.from || '';
+                    if (!fromJid || isNonDirectReceiptJid(fromJid)) return;
+                    const rType = String(attrs.type || '').toLowerCase();
+                    if (rType !== '' && rType !== 'read' && rType !== 'played') return;
+
+                    let receiptStatus = 'DELIVERED';
+                    let statusCode = 3;
+                    if (rType === 'read') { receiptStatus = 'READ'; statusCode = 4; }
+                    else if (rType === 'played') { receiptStatus = 'PLAYED'; statusCode = 5; }
+
+                    const receiptIds = [];
+                    if (attrs.id) receiptIds.push(String(attrs.id));
+                    if (Array.isArray(node?.content)) {
+                        for (const child of node.content) {
+                            if (child?.tag === 'list' && Array.isArray(child.content)) {
+                                for (const item of child.content) {
+                                    if (item?.attrs?.id) receiptIds.push(String(item.attrs.id));
+                                }
+                            }
+                        }
+                    }
+                    if (receiptIds.length === 0) return;
+
+                    for (const rId of receiptIds) {
+                        const cached = WA_MESSAGE_CACHE.get(`${accountId}::${rId}`);
+                        if (cached && cached.key && cached.key.fromMe === false) continue;
+                        if (rType === '' && !(cached && cached.key && cached.key.fromMe === true)) continue;
+                        await processOutboundReceiptEvent({
+                            accountId,
+                            msgId: rId,
+                            remoteJid: fromJid,
+                            status: receiptStatus,
+                            statusCode
+                        });
+                    }
+                } catch (eCb) {}
+            });
+        }
+
         // Listen for Real Inbound Customer Messages on this Account
         // Process both 'notify' AND recent 'append' events (Baileys v7 emits 'append' after reconnects / MD sync)
         sock.ev.on('messages.upsert', async (m) => {

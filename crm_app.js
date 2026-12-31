@@ -2579,8 +2579,12 @@ function initSocketIO() {
           const mIds = [m.whatsapp_msg_id, m.message_uid, m.temp_client_id, m.id].filter(Boolean).map(String);
           const idMatched = matchIds.some(id => mIds.includes(id));
           if (!idMatched) return false;
-          // If matched strictly by exact WhatsApp message ID, allow cross-line update (fixes stale/default account_id)
-          if (waMsgId && m.whatsapp_msg_id && String(m.whatsapp_msg_id) === waMsgId) return true;
+          // If matched by exact WhatsApp ID or unique message_uid/temp_client_id, allow cross-line update
+          if ((waMsgId && m.whatsapp_msg_id && String(m.whatsapp_msg_id) === waMsgId) ||
+              (msgUid && m.message_uid && String(m.message_uid) === msgUid) ||
+              (tempId && m.temp_client_id && String(m.temp_client_id) === tempId)) {
+            return true;
+          }
           if (accId && m.account_id && String(m.account_id) !== accId) return false;
           return true;
         };
@@ -2614,6 +2618,7 @@ function initSocketIO() {
           }
         }
         if (stateUpdated && typeof saveCRMState === 'function') {
+          window._FORCE_CHAT_RE_RENDER = true;
           try { saveCRMState(); } catch (e) {}
         }
 
@@ -9981,17 +9986,23 @@ function renderChatMessages() {
     if (!m) return false;
     const waId = m.whatsapp_msg_id ? `wa:${m.whatsapp_msg_id}` : null;
     const uid = m.message_uid ? `uid:${m.message_uid}` : null;
-    const txtTrim = (m.text || m.message_text || '').trim();
-    const contentKey = `c:${m.direction || ''}|${txtTrim}|${m.media_url || ''}|${m.time || ''}`;
-    const isPhotoPlaceholder = !txtTrim || /^(\[Photo(\s+from\s+[^\]]+)?\]|📷\s*Photo(\s*Attachment)?|Photo(\s*Attachment)?)$/i.test(txtTrim);
-    const textTimeKey = (!isPhotoPlaceholder && txtTrim) ? `tt:${m.direction || ''}|${txtTrim}|${m.time || ''}` : null;
-    if ((waId && _seenRenderKeys.has(waId)) || (uid && _seenRenderKeys.has(uid)) || _seenRenderKeys.has(contentKey) || (textTimeKey && _seenRenderKeys.has(textTimeKey))) {
+    const hasConfirmedId = Boolean(waId || uid);
+    if ((waId && _seenRenderKeys.has(waId)) || (uid && _seenRenderKeys.has(uid))) {
       return false;
+    }
+    if (!hasConfirmedId) {
+      const txtTrim = (m.text || m.message_text || '').trim();
+      const contentKey = `c:${m.direction || ''}|${txtTrim}|${m.media_url || ''}|${m.time || ''}`;
+      const isPhotoPlaceholder = !txtTrim || /^(\[Photo(\s+from\s+[^\]]+)?\]|📷\s*Photo(\s*Attachment)?|Photo(\s*Attachment)?)$/i.test(txtTrim);
+      const textTimeKey = (!isPhotoPlaceholder && txtTrim) ? `tt:${m.direction || ''}|${txtTrim}|${m.time || ''}` : null;
+      if (_seenRenderKeys.has(contentKey) || (textTimeKey && _seenRenderKeys.has(textTimeKey))) {
+        return false;
+      }
+      _seenRenderKeys.add(contentKey);
+      if (textTimeKey) _seenRenderKeys.add(textTimeKey);
     }
     if (waId) _seenRenderKeys.add(waId);
     if (uid) _seenRenderKeys.add(uid);
-    _seenRenderKeys.add(contentKey);
-    if (textTimeKey) _seenRenderKeys.add(textTimeKey);
     return true;
   });
 
@@ -10046,11 +10057,12 @@ function renderChatMessages() {
 
   const hasActiveFilter = (selCat !== 'ALL' || selSub !== 'ALL' || selSubsub !== 'ALL' || selSearch.length > 0);
 
-  // Performance Guard: Skip rebuilding chat stream DOM if active customer, message count, latest message and filter haven't changed
+  // Performance Guard: Skip rebuilding chat stream DOM if active customer, message count, statuses, latest message and filter haven't changed
   const lastMsg = messages[messages.length - 1];
   const lastMsgMediaLen = lastMsg ? (Array.isArray(lastMsg.media_urls) ? lastMsg.media_urls.length : (lastMsg.media_url ? String(lastMsg.media_url).length : 0)) : 0;
   const lastMsgKey = lastMsg ? `${lastMsg.id || lastMsg.message_uid}_${lastMsg.status}_${lastMsg.translated_audio_url ? 1 : 0}_${lastMsgMediaLen}` : 'none';
-  const streamFingerprint = `${ACTIVE_CUSTOMER_ID}#${messages.length}#${lastMsgKey}#${selCat}#${selSub}#${selSubsub}#${selSearch}`;
+  const tailStatuses = messages.slice(-25).map(m => (m && m.status) ? m.status[0] : '').join('');
+  const streamFingerprint = `${ACTIVE_CUSTOMER_ID}#${messages.length}#${lastMsgKey}#${tailStatuses}#${selCat}#${selSub}#${selSubsub}#${selSearch}`;
 
   if (stream._lastRenderedFingerprint === streamFingerprint && !window._FORCE_CHAT_RE_RENDER) {
     return;
@@ -45168,7 +45180,8 @@ async function syncCustomerMessagesFromDB(customerId) {
       data.messages.forEach(dbMsg => {
         const keyById = String(dbMsg.id);
         const isDbMedia = Boolean(dbMsg.type === 'image' || dbMsg.media_type === 'image' || dbMsg.type === 'audio' || dbMsg.media_type === 'audio' || dbMsg.media_url);
-        const keyByTime = !isDbMedia ? `${dbMsg.sender}_${dbMsg.time}_${(dbMsg.text || '').slice(0, 25)}` : null;
+        const dbHasConfirmedId = Boolean(dbMsg.whatsapp_msg_id || (dbMsg.message_uid && !String(dbMsg.message_uid).startsWith('tmp_')));
+        const keyByTime = (!isDbMedia && !dbHasConfirmedId) ? `${dbMsg.sender}_${dbMsg.time}_${(dbMsg.text || '').slice(0, 25)}` : null;
         const medKey = (dbMsg.media_url && typeof dbMsg.media_url === 'string' && dbMsg.media_url.length > 15) ? ('med_' + dbMsg.media_url.slice(-35)) : null;
 
         let target = msgMap.get(keyById) ||
@@ -45179,8 +45192,11 @@ async function syncCustomerMessagesFromDB(customerId) {
           (medKey ? msgMap.get(medKey) : null);
         if (!target && !isDbMedia) {
           target = existing.find(m =>
+            !m.whatsapp_msg_id &&
+            (!m.message_uid || String(m.message_uid).startsWith('tmp_')) &&
             m.sender === dbMsg.sender &&
             m.time === dbMsg.time &&
+            String(m.text || '') === String(dbMsg.text || '') &&
             (m.type === dbMsg.type || m.media_type === dbMsg.media_type)
           );
         }
@@ -45233,15 +45249,16 @@ async function syncCustomerMessagesFromDB(customerId) {
       const cleanList = [];
       existing.forEach(m => {
         if (!m) return;
-        const mId = m.id ? String(m.id) : null;
+        const mId = (m.whatsapp_msg_id || m.message_uid || m.id) ? String(m.whatsapp_msg_id || m.message_uid || m.id) : null;
+        const hasUid = Boolean(m.whatsapp_msg_id || (m.message_uid && !String(m.message_uid).startsWith('tmp_')));
         const isImgItem = m.type === 'image' || m.media_type === 'image';
         const fp = (isImgItem && !m.media_url && mId)
           ? `${m.sender}_img_${mId}`
           : `${m.sender}_${m.time}_${(m.text || '').slice(0, 25)}_${(m.media_url || '').slice(-30)}`;
         if (mId && seenIds.has(mId)) return;
-        if (seenFp.has(fp)) return;
+        if (!hasUid && seenFp.has(fp)) return;
         if (mId) seenIds.add(mId);
-        seenFp.add(fp);
+        if (!hasUid) seenFp.add(fp);
         cleanList.push(m);
       });
 
@@ -45249,6 +45266,7 @@ async function syncCustomerMessagesFromDB(customerId) {
       if (typeof saveCRMState === 'function') saveCRMState();
       if (changed) {
         window._FORCE_CONV_LIST_RENDER = true;
+        window._FORCE_CHAT_RE_RENDER = true;
         if (typeof renderInboxConversationList === 'function') {
           const qListEl = document.getElementById('conversation-list-container');
   if (qListEl) {
