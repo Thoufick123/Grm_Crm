@@ -3103,7 +3103,7 @@ function ingestInboundMessage(payload, suppressChime = false) {
   const rawSenderName = payload.sender_name || '';
   const isLineLabel = /whatsapp business|primary line|primary whatsapp|line \d|account_\d|awaiting link/i.test(rawSenderName);
   const cleanSenderName = (!isLineLabel && rawSenderName && !rawSenderName.startsWith('WhatsApp Customer') && !rawSenderName.includes('Admin')) ? rawSenderName : null;
-  const senderName = cleanSenderName || `Customer (${cleanPhone.slice(-4)})`;
+  const senderName = cleanSenderName || (cleanPhone ? `Customer (${cleanPhone.slice(-4)})` : 'WhatsApp Customer');
 
   const messageText = payload.message_text || payload.text || 'Message';
   const timeStr = payload.received_at || new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -3140,13 +3140,15 @@ function ingestInboundMessage(payload, suppressChime = false) {
     const exactCust = allCustomers.find(c => c && String(c.id) === String(payload.customer_id));
     if (exactCust) matchedCustomers.push(exactCust);
   }
-  if (digits10Match && digits10Match.length >= 7) {
+  if ((digits10Match && digits10Match.length >= 7) || payload.sender_jid) {
     for (let i = 0; i < allCustomers.length; i++) {
       const c = allCustomers[i];
       if (!c || matchedCustomers.includes(c)) continue;
       const cPhoneDigits = (c.phone || c.whatsapp || '').replace(/[^0-9]/g, '');
-      const phoneMatch = (cPhoneDigits.length >= 7 && (cPhoneDigits === normalizedDigits || cPhoneDigits.slice(-10) === digits10Match)) ||
-        (c.id && c.id.replace(/[^0-9]/g, '').endsWith(digits10Match)) ||
+      const phoneMatch = (digits10Match && digits10Match.length >= 7 && (
+          (cPhoneDigits.length >= 7 && (cPhoneDigits === normalizedDigits || cPhoneDigits.slice(-10) === digits10Match)) ||
+          (c.id && c.id.replace(/[^0-9]/g, '').endsWith(digits10Match))
+        )) ||
         (c.jid && payload.sender_jid && (c.jid === payload.sender_jid || (c.jid.includes('@') && payload.sender_jid.includes('@') && c.jid.split('@')[0].split(':')[0] === payload.sender_jid.split('@')[0].split(':')[0])));
       if (phoneMatch) matchedCustomers.push(c);
     }
@@ -5556,7 +5558,8 @@ function syncLiveCRMData(force = false) {
   _lastSyncTimestamp = now;
 
   const activeScope = (typeof ACTIVE_VIEW !== 'undefined' && ACTIVE_VIEW) ? ACTIVE_VIEW : 'dashboard';
-  const activeAccount = window.ACTIVE_SEND_ACCOUNT_ID || 'all';
+  // Inbox shows inbound messages from ALL WhatsApp lines by default; ACTIVE_SEND_ACCOUNT_ID controls outbound sending line
+  const activeAccount = (window.INBOX_FILTER_BY_LINE === true && window.ACTIVE_SEND_ACCOUNT_ID) ? window.ACTIVE_SEND_ACCOUNT_ID : 'all';
   fetch(`api.php?action=get_all&scope=${activeScope}&account_id=${encodeURIComponent(activeAccount)}&_t=${now}`, {
     cache: 'no-store',
     headers: { 'Cache-Control': 'no-cache', 'Pragma': 'no-cache' }
@@ -6231,8 +6234,8 @@ function switchActiveWhatsAppLine(accountId, phoneNumber, label) {
     renderInboxSettingsView();
   }
 
-  // If a chat is currently open that does not belong to the selected line, deselect it
-  if (ACTIVE_CUSTOMER_ID && accountId !== 'all') {
+  // Only deselect active chat when strict per-line inbox filtering is explicitly enabled
+  if (window.INBOX_FILTER_BY_LINE === true && ACTIVE_CUSTOMER_ID && accountId !== 'all') {
     const activeCust = (CRM_STATE.customers || []).find(c => c.id === ACTIVE_CUSTOMER_ID);
     const q = activeCust ? (CRM_STATE.queries || []).find(qry => qry.customerId === activeCust.id) : null;
     const cAcc = activeCust ? (activeCust.accountId || (q ? q.accountId : 'account_1')) : null;
@@ -8759,7 +8762,7 @@ function renderInboxConversationList() {
     try { if (typeof localStorage !== 'undefined') localStorage.setItem('GRM_ACTIVE_SEND_ACCOUNT_ID', 'all'); } catch (e) {}
   }
 
-  if (ACTIVE_SEND_ACCOUNT_ID && ACTIVE_SEND_ACCOUNT_ID !== 'all') {
+  if (window.INBOX_FILTER_BY_LINE === true && ACTIVE_SEND_ACCOUNT_ID && ACTIVE_SEND_ACCOUNT_ID !== 'all') {
     const targetStr = String(ACTIVE_SEND_ACCOUNT_ID).trim().toLowerCase();
     const selectedAccObj = availableAccounts.find(a => String(a.id).trim().toLowerCase() === targetStr);
     const selectedPhone10 = selectedAccObj && selectedAccObj.phone

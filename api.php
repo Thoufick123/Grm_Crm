@@ -7329,15 +7329,48 @@ if ($action === 'receive_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 } else {
                     $rawLidDigits = preg_replace('/[^0-9]/', '', (string)($lid ?: $senderJid));
                     if (strlen($rawLidDigits) >= 10) {
-                        $checkCust = $pdo->prepare("
-                            SELECT `id`, `name`, `phone`, `account_id`, `assigned_to`
-                            FROM `customers`
-                            WHERE `id` = ? OR `id` = ?
-                            ORDER BY (CASE WHEN `assigned_to` IS NOT NULL AND `assigned_to` != '' AND UPPER(`assigned_to`) != 'UNASSIGNED' THEN 0 ELSE 1 END)
-                            LIMIT 5
-                        ");
-                        $checkCust->execute(['cust_' . $rawLidDigits, 'cust_' . substr($rawLidDigits, -10)]);
-                        $existingCustRows = $checkCust->fetchAll(PDO::FETCH_ASSOC) ?: [];
+                        // First check if this @lid is already linked to a real customer via jid or prior message history
+                        $lidJidExact = !empty($senderJid) ? $senderJid : ($rawLidDigits . '@lid');
+                        try {
+                            $jidCustStmt = $pdo->prepare("
+                                SELECT `id`, `name`, `phone`, `account_id`, `assigned_to`
+                                FROM `customers`
+                                WHERE `jid` = ? OR `jid` LIKE ?
+                                ORDER BY (CASE WHEN `id` REGEXP '^cust_[6-9][0-9]{9}$' THEN 0 ELSE 1 END),
+                                         (CASE WHEN `assigned_to` IS NOT NULL AND `assigned_to` != '' AND UPPER(`assigned_to`) != 'UNASSIGNED' THEN 0 ELSE 1 END)
+                                LIMIT 5
+                            ");
+                            $jidCustStmt->execute([$lidJidExact, $rawLidDigits . '@%']);
+                            $existingCustRows = $jidCustStmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
+                        } catch (Exception $eJidCust) {
+                            $existingCustRows = [];
+                        }
+                        if (empty($existingCustRows)) {
+                            try {
+                                $msgLidStmt = $pdo->prepare("
+                                    SELECT c.`id`, c.`name`, c.`phone`, c.`account_id`, c.`assigned_to`
+                                    FROM `messages` m
+                                    INNER JOIN `customers` c ON c.`id` = m.`customer_id`
+                                    WHERE (m.`sender_jid` = ? OR m.`sender_jid` LIKE ?)
+                                      AND c.`id` REGEXP '^cust_[6-9][0-9]{9}$'
+                                    ORDER BY m.`id` DESC
+                                    LIMIT 5
+                                ");
+                                $msgLidStmt->execute([$lidJidExact, $rawLidDigits . '@%']);
+                                $existingCustRows = $msgLidStmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
+                            } catch (Exception $eMsgLid) {}
+                        }
+                        if (empty($existingCustRows)) {
+                            $checkCust = $pdo->prepare("
+                                SELECT `id`, `name`, `phone`, `account_id`, `assigned_to`
+                                FROM `customers`
+                                WHERE `id` = ? OR `id` = ?
+                                ORDER BY (CASE WHEN `assigned_to` IS NOT NULL AND `assigned_to` != '' AND UPPER(`assigned_to`) != 'UNASSIGNED' THEN 0 ELSE 1 END)
+                                LIMIT 5
+                            ");
+                            $checkCust->execute(['cust_' . $rawLidDigits, 'cust_' . substr($rawLidDigits, -10)]);
+                            $existingCustRows = $checkCust->fetchAll(PDO::FETCH_ASSOC) ?: [];
+                        }
                         if (empty($existingCustRows)) {
                             $custId = 'cust_' . $rawLidDigits;
                         }
