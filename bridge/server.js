@@ -4330,6 +4330,32 @@ function detectImageMime(imgBuf) {
     return 'image/jpeg';
 }
 
+// Helper: Generate WhatsApp jpegThumbnail, width, and height via jimp@1.6.1 (works on Hostinger without native sharp)
+let _cachedJimpMod = null;
+async function buildImageThumbAndDims(imgBuf) {
+    if (!Buffer.isBuffer(imgBuf) || imgBuf.length === 0) return null;
+    try {
+        if (!_cachedJimpMod) {
+            _cachedJimpMod = await import('jimp');
+        }
+        const JimpCls = _cachedJimpMod?.Jimp || _cachedJimpMod?.default?.Jimp || _cachedJimpMod?.default;
+        if (!JimpCls || typeof JimpCls.read !== 'function') return null;
+        const img = await JimpCls.read(imgBuf);
+        const width = Number(img?.bitmap?.width || img?.width || 0) || undefined;
+        const height = Number(img?.bitmap?.height || img?.height || 0) || undefined;
+        const thumbImg = img.clone().resize({ w: 48 });
+        const thumbBuf = await thumbImg.getBuffer('image/jpeg');
+        return {
+            jpegThumbnail: Buffer.isBuffer(thumbBuf) ? thumbBuf : Buffer.from(thumbBuf),
+            width,
+            height
+        };
+    } catch (e) {
+        console.warn('[Image Thumb Notice]:', e.message);
+        return null;
+    }
+}
+
 // Core Function to Send WhatsApp Message (Supports Text, Audio, Single Image & Multi-Photo Albums)
 async function sendWhatsAppMessage(target, text, accountId = null, mediaUrl = null, mediaUrls = null, meta = {}) {
     let activeAcc = null;
@@ -4485,9 +4511,14 @@ async function sendWhatsAppMessage(target, text, accountId = null, mediaUrl = nu
 
         const downloadFailedCount = Math.max(0, diagEntry.requested - diagEntry.downloaded);
 
-        // Helper: send a single photo with 2 retries (500ms, 1500ms) on transient errors
+        // Helper: send a single photo with 2 retries (500ms, 1500ms) on transient errors + real jimp thumbnail/dims
         const sendOnePhoto = async (item, isFirst) => {
-            const sendOptions = { image: item.buf, mimetype: item.mime };
+            const thumbMeta = await buildImageThumbAndDims(item.buf);
+            const sendOptions = {
+                image: item.buf,
+                mimetype: item.mime,
+                ...(thumbMeta ? thumbMeta : {})
+            };
             if (isFirst && !isGenericPhotoText) sendOptions.caption = finalText;
             const retryDelays = [500, 1500];
             for (let att = 1; att <= 3; att++) {
@@ -4679,7 +4710,12 @@ async function sendWhatsAppMessage(target, text, accountId = null, mediaUrl = nu
             const imgBuf = await getImageBuffer(primaryMedia);
             if (imgBuf) {
                 const imgMime = detectImageMime(imgBuf);
-                const sendOptions = { image: imgBuf, mimetype: imgMime };
+                const thumbMeta = await buildImageThumbAndDims(imgBuf);
+                const sendOptions = {
+                    image: imgBuf,
+                    mimetype: imgMime,
+                    ...(thumbMeta ? thumbMeta : {})
+                };
                 if (!isGenericPhotoText) sendOptions.caption = finalText;
                 sent = await activeAcc.sock.sendMessage(jid, sendOptions);
                 console.log(`[Outbound Media Delivered] Image delivered to ${jid} (ID: ${sent?.key?.id})`);
@@ -6089,6 +6125,19 @@ app.post('/api/send', async (req, res) => {
         const actualAccId = result?.account_id || accountId || 'account_1';
         const actualWaMsgId = result?.whatsapp_msg_id || result?.message_id || null;
         if (actualWaMsgId) PROCESSED_MESSAGE_IDS.add(actualWaMsgId);
+        // Broadcast SENT status to all open CRM browser tabs immediately so none stay stuck at SENDING (clock icon)
+        if (actualWaMsgId) {
+            const sentPayload = {
+                message_uid: reqMsgUid || actualWaMsgId,
+                temp_client_id: req.body?.temp_client_id || null,
+                whatsapp_msg_id: actualWaMsgId,
+                remote_jid: result?.remote_jid || result?.jid || jid || null,
+                account_id: actualAccId,
+                status: 'SENT'
+            };
+            io.emit('message_status_update', sentPayload);
+            io.emit('message:status', { ...sentPayload, status: 'sent' });
+        }
         persistOutboundWaIdWithRetry({
             temp_client_id: req.body?.temp_client_id || null,
             message_uid: req.body?.message_uid || req.body?.messageUid || null,
