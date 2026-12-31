@@ -1391,7 +1391,8 @@ const BRIDGE_EVENT_DIAG = {
     crmApi: [],
     readSync: [],
     bulkSend: [],
-    slotGuard: []
+    slotGuard: [],
+    sendTrace: []
 };
 function pushDiagEvent(bucket, entry, maxLen = 30) {
     try {
@@ -4526,6 +4527,22 @@ async function sendWhatsAppMessage(target, text, accountId = null, mediaUrl = nu
                     const msgSent = await activeAcc.sock.sendMessage(jid, sendOptions);
                     if (msgSent) {
                         cacheWaMessage(activeAcc.id, msgSent);
+                        const im = msgSent?.message?.imageMessage || null;
+                        pushDiagEvent('sendTrace', {
+                            kind: 'bulk_image',
+                            idx: item.idx + 1,
+                            account_id: activeAcc.id,
+                            jid,
+                            msg_id: msgSent?.key?.id || null,
+                            remote_jid: msgSent?.key?.remoteJid || null,
+                            width: im?.width || sendOptions.width || null,
+                            height: im?.height || sendOptions.height || null,
+                            thumb_len: im?.jpegThumbnail?.length || sendOptions.jpegThumbnail?.length || 0,
+                            file_len: Number(im?.fileLength || 0) || item.buf?.length || 0,
+                            has_url: Boolean(im?.url),
+                            has_direct_path: Boolean(im?.directPath),
+                            mimetype: im?.mimetype || sendOptions.mimetype
+                        });
                         return msgSent;
                     }
                 } catch (sendErr) {
@@ -4718,6 +4735,21 @@ async function sendWhatsAppMessage(target, text, accountId = null, mediaUrl = nu
                 };
                 if (!isGenericPhotoText) sendOptions.caption = finalText;
                 sent = await activeAcc.sock.sendMessage(jid, sendOptions);
+                const imSingle = sent?.message?.imageMessage || null;
+                pushDiagEvent('sendTrace', {
+                    kind: 'single_image',
+                    account_id: activeAcc.id,
+                    jid,
+                    msg_id: sent?.key?.id || null,
+                    remote_jid: sent?.key?.remoteJid || null,
+                    width: imSingle?.width || sendOptions.width || null,
+                    height: imSingle?.height || sendOptions.height || null,
+                    thumb_len: imSingle?.jpegThumbnail?.length || sendOptions.jpegThumbnail?.length || 0,
+                    file_len: Number(imSingle?.fileLength || 0) || imgBuf.length,
+                    has_url: Boolean(imSingle?.url),
+                    has_direct_path: Boolean(imSingle?.directPath),
+                    mimetype: imSingle?.mimetype || sendOptions.mimetype
+                });
                 console.log(`[Outbound Media Delivered] Image delivered to ${jid} (ID: ${sent?.key?.id})`);
             } else {
                 throw new Error(`Could not buffer outbound image from: ${String(primaryMedia).slice(0, 100)}`);
@@ -4728,6 +4760,13 @@ async function sendWhatsAppMessage(target, text, accountId = null, mediaUrl = nu
     if (!sent) {
         console.log(`[Outbound Send via ${activeAcc.connectedNumber || activeAcc.id}] Dispatching to ${jid}: "${finalText}"`);
         sent = await activeAcc.sock.sendMessage(jid, { text: finalText });
+        pushDiagEvent('sendTrace', {
+            kind: 'text',
+            account_id: activeAcc.id,
+            jid,
+            msg_id: sent?.key?.id || null,
+            remote_jid: sent?.key?.remoteJid || null
+        });
     }
     if (sent) {
         cacheWaMessage(activeAcc.id, sent);
@@ -5882,6 +5921,34 @@ app.get('/api/debug/events', (req, res) => {
         last_api_error: _lastApiError,
         events: BRIDGE_EVENT_DIAG
     });
+});
+
+app.get('/api/debug/devices', async (req, res) => {
+    try {
+        const accountId = String(req.query.account_id || 'account_1');
+        const target = String(req.query.jid || req.query.phone || '').trim();
+        if (!target) return res.status(400).json({ status: 'error', message: 'jid or phone is required' });
+        const acc = accounts.get(accountId);
+        if (!acc || !acc.sock || acc.status !== 'CONNECTED') {
+            return res.status(503).json({ status: 'error', message: `${accountId} is not connected` });
+        }
+        const preferredJid = resolvePreferredSendJid(target, target, accountId);
+        const forceRefresh = req.query.refresh === '1';
+        const devs = await acc.sock.getUSyncDevices([preferredJid], !forceRefresh, false);
+        const user = String(preferredJid).split('@')[0].split(':')[0].replace(/[^0-9]/g, '');
+        const devFile = path.join(SESSIONS_BASE_DIR, accountId, `device-list-${user}.json`);
+        const diskList = fs.existsSync(devFile) ? JSON.parse(fs.readFileSync(devFile, 'utf8')) : null;
+        return res.json({
+            status: 'ok',
+            account_id: accountId,
+            requested: target,
+            preferred_jid: preferredJid,
+            devices: Array.isArray(devs) ? devs.map(d => ({ jid: d.jid, device: d.device, user: d.user })) : [],
+            disk_device_list: diskList
+        });
+    } catch (e) {
+        return res.status(500).json({ status: 'error', message: e.message });
+    }
 });
 
 // Broadcast Telephony Call Masking Events (call:incoming, call:claimed, call:ended)
