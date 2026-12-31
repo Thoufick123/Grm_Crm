@@ -6774,9 +6774,16 @@ if ($action === 'record_outbound_message' && $_SERVER['REQUEST_METHOD'] === 'POS
                         }
                     }
                 }
-                $checkStmt = $pdo->prepare("SELECT `id`, `message_uid` FROM `messages` WHERE `message_uid` = ? OR (`temp_client_id` IS NOT NULL AND `temp_client_id` != '' AND `temp_client_id` = ?) ORDER BY `id` DESC LIMIT 1");
-                $checkStmt->execute([$msgUid, $tempClientId ?: $msgUid]);
-                $existingRow = $checkStmt->fetch(PDO::FETCH_ASSOC);
+                $existingRow = null;
+                try {
+                    $checkStmt = $pdo->prepare("SELECT `id`, `message_uid` FROM `messages` WHERE `message_uid` = ? OR (`temp_client_id` IS NOT NULL AND `temp_client_id` != '' AND `temp_client_id` = ?) ORDER BY `id` DESC LIMIT 1");
+                    $checkStmt->execute([$msgUid, $tempClientId ?: $msgUid]);
+                    $existingRow = $checkStmt->fetch(PDO::FETCH_ASSOC);
+                } catch (Exception $eChkCol) {
+                    $checkStmt = $pdo->prepare("SELECT `id`, `message_uid` FROM `messages` WHERE `message_uid` = ? ORDER BY `id` DESC LIMIT 1");
+                    $checkStmt->execute([$msgUid]);
+                    $existingRow = $checkStmt->fetch(PDO::FETCH_ASSOC);
+                }
                 $existingMsgId = $existingRow ? (int)$existingRow['id'] : null;
                 if ($existingRow && !empty($existingRow['message_uid'])) {
                     $msgUid = $existingRow['message_uid'];

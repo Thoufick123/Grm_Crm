@@ -1149,8 +1149,9 @@ function storePendingReceipt(entry) {
     const existing = PENDING_RECEIPTS.get(key);
     const nextRank = WA_STATUS_RANK[entry.status] ?? -1;
     const curRank = existing ? (WA_STATUS_RANK[existing.status] ?? -1) : -1;
-    if (existing && nextRank <= curRank) return;
-    PENDING_RECEIPTS.set(key, { ...entry, ts: Date.now() });
+    const mergedRetry = existing ? Math.max(existing.retryCount || 0, entry.retryCount || 0) : (entry.retryCount || 0);
+    if (existing && nextRank < curRank) return;
+    PENDING_RECEIPTS.set(key, { ...entry, retryCount: mergedRetry, ts: Date.now() });
     if (PENDING_RECEIPTS.size > PENDING_RECEIPTS_MAX) {
         const now = Date.now();
         for (const [k, v] of PENDING_RECEIPTS.entries()) {
@@ -1177,7 +1178,7 @@ function pushDiagEvent(bucket, entry, maxLen = 30) {
     } catch (e) {}
 }
 
-async function processOutboundReceiptEvent({ accountId, msgId, remoteJid = null, status, statusCode = null }) {
+async function processOutboundReceiptEvent({ accountId, msgId, remoteJid = null, status, statusCode = null, retryCount = 0 }) {
     const cleanAccId = String(accountId || '').trim();
     const cleanMsgId = String(msgId || '').trim();
     const cleanStatus = String(status || '').trim().toUpperCase();
@@ -1219,12 +1220,20 @@ async function processOutboundReceiptEvent({ accountId, msgId, remoteJid = null,
         }
     }
 
+    const scheduledRetryTimers = global._receiptRetryTimers || (global._receiptRetryTimers = new Set());
     if (shouldStorePending) {
-        storePendingReceipt({ accountId: cleanAccId, msgId: cleanMsgId, remoteJid, status: cleanStatus, statusCode });
-        // Retry at 2s and 6s in case record_outbound_message / update_outbound_whatsapp_id finished after the receipt arrived
-        if (!statusCode || statusCode >= 3) {
-            setTimeout(() => { flushPendingReceipt(cleanAccId, cleanMsgId).catch(() => {}); }, 2000);
-            setTimeout(() => { flushPendingReceipt(cleanAccId, cleanMsgId).catch(() => {}); }, 6000);
+        storePendingReceipt({ accountId: cleanAccId, msgId: cleanMsgId, remoteJid, status: cleanStatus, statusCode, retryCount });
+        // Strict bounded retry: max 2 retries (at 3s and 8s), deduped per account::msgId — prevents exponential retry storms!
+        if (retryCount < 2 && (!statusCode || statusCode >= 3)) {
+            const retryKey = `${cleanAccId}::${cleanMsgId}`;
+            if (!scheduledRetryTimers.has(retryKey)) {
+                scheduledRetryTimers.add(retryKey);
+                const delayMs = retryCount === 0 ? 3000 : 8000;
+                setTimeout(() => {
+                    scheduledRetryTimers.delete(retryKey);
+                    flushPendingReceipt(cleanAccId, cleanMsgId).catch(() => {});
+                }, delayMs);
+            }
         }
     }
 
@@ -1235,9 +1244,10 @@ async function processOutboundReceiptEvent({ accountId, msgId, remoteJid = null,
         status: cleanStatus,
         persisted_status: persistedStatus,
         status_code: statusCode,
+        retry_count: retryCount,
         api_status: attemptResult?.status || null,
         api_result: attemptResult?.result || attemptResult?.code || null,
-        pending_retry: shouldStorePending
+        pending_retry: shouldStorePending && retryCount < 2
     });
 
     const emitPayload = {
@@ -1267,7 +1277,7 @@ async function flushPendingReceipt(accountId, whatsappMsgId) {
         return;
     }
     PENDING_RECEIPTS.delete(key);
-    await processOutboundReceiptEvent(pending);
+    await processOutboundReceiptEvent({ ...pending, retryCount: (pending.retryCount || 0) + 1 });
 }
 
 let _lastWorkingCrmBase = null;
@@ -3605,17 +3615,34 @@ async function initAccountSession(accountId, label = 'WhatsApp Account', options
                                 phone: realRecipientPhone,
                                 text: outText,
                                 jid: recipientJid,
+                                remote_jid: recipientJid,
                                 lid: isLid ? digitsOnly : null,
                                 accountId: accountId,
                                 media_url: outMediaUrl,
                                 mediaUrl: outMediaUrl,
                                 type: outType,
                                 message_uid: msgId,
+                                whatsapp_msg_id: msgId,
                                 sender_name: 'Super Admin (WhatsApp Mobile)',
                                 customer_name: recipientContactName,
                                 recipient_name: recipientContactName,
                                 source: 'WHATSAPP_PHONE_DIRECT'
-                            }).catch(() => {});
+                            }).then((recRes) => {
+                                pushDiagEvent('crmApi', {
+                                    action: 'record_outbound_message_phone',
+                                    msg_id: msgId,
+                                    account_id: accountId,
+                                    ok: Boolean(recRes && recRes.status === 'success' && recRes.id),
+                                    saved_id: recRes?.id || null,
+                                    wa_id: recRes?.whatsapp_msg_id || null,
+                                    customer_id: recRes?.customer_id || null
+                                });
+                                if (msgId && recRes && recRes.id) {
+                                    flushPendingReceipt(accountId, msgId).catch(() => {});
+                                }
+                            }).catch((eRec) => {
+                                pushDiagEvent('crmApi', { action: 'record_outbound_message_phone', msg_id: msgId, ok: false, error: eRec?.message });
+                            });
                         } catch (errFromMe) {
                             console.warn('[Admin Phone Reply Capture Notice]:', errFromMe.message);
                         }
