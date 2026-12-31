@@ -3621,78 +3621,47 @@ async function sendWhatsAppMessage(target, text, accountId = null, mediaUrl = nu
             const uploadMs = Date.now() - albumStartMs;
             console.log(`[Outbound Album Uploaded] ${readyCount}/${bufferedImages.length} ready in ${uploadMs}ms (cache hits: ${cacheHits}) -> ${jid}`);
 
-            // Step 3: Create album header only AFTER media is uploaded to CDN
-            let albumParentKey = null;
-            if (readyCount > 1) {
-                try {
-                    const albumHeader = await activeAcc.sock.sendMessage(jid, {
-                        album: {
-                            expectedImageCount: readyCount,
-                            expectedVideoCount: 0
-                        }
-                    });
-                    albumParentKey = albumHeader?.key || null;
-                    console.log(`[Outbound Album Header Created] ${readyCount} photos -> ${jid} (Parent: ${albumParentKey?.id})`);
-                } catch (albErr) {
-                    console.warn('[Album Header Unsupported/Skipped, relaying individually]:', albErr.message);
-                }
-            }
-
-            // Step 4: Relay tiny protobuf packets in exact order (no media re-upload on retry!)
+            // Step 3: Relay pre-uploaded imageMessage packets directly in exact order
+            // (Skip fragile albumMessage/MEDIA_ALBUM header — WhatsApp silently holds/hides child photos on some clients;
+            //  direct pre-uploaded relays deliver 100% immediately and WhatsApp mobile auto-groups consecutive photos.)
             const userJid = activeAcc.sock?.user?.id || activeAcc.sock?.authState?.creds?.me?.id;
             const relayStartMs = Date.now();
             let firstSent = null;
             let deliveredCount = 0;
-            const mediaAlbumType = proto?.MessageAssociation?.AssociationType?.MEDIA_ALBUM;
 
             for (let i = 0; i < preparedResults.length; i++) {
                 const entry = preparedResults[i];
                 if (!entry) continue;
 
                 if (entry.imageMessage) {
-                    const buildAndRelay = async (withAlbumParent) => {
+                    try {
                         const imgMsg = { ...entry.imageMessage };
                         if (i === 0 && !isGenericPhotoText) {
                             imgMsg.caption = finalText;
                         }
-                        const messageContent = { imageMessage: imgMsg };
-                        if (withAlbumParent && albumParentKey && mediaAlbumType !== undefined) {
-                            messageContent.messageContextInfo = {
-                                messageSecret: crypto.randomBytes(32),
-                                messageAssociation: {
-                                    associationType: mediaAlbumType,
-                                    parentMessageKey: albumParentKey
-                                }
-                            };
-                        } else {
-                            messageContent.messageContextInfo = {
+                        const waMsg = generateWAMessageFromContent(jid, {
+                            imageMessage: imgMsg,
+                            messageContextInfo: {
                                 messageSecret: crypto.randomBytes(32)
-                            };
-                        }
-                        const waMsg = generateWAMessageFromContent(jid, messageContent, {
+                            }
+                        }, {
                             userJid,
                             messageId: generateMessageIDV2(userJid)
                         });
                         await activeAcc.sock.relayMessage(jid, waMsg.message, { messageId: waMsg.key.id });
-                        return waMsg;
-                    };
-
-                    try {
-                        const relayed = await buildAndRelay(true);
-                        if (!firstSent) firstSent = relayed;
+                        if (!firstSent) firstSent = waMsg;
                         deliveredCount++;
                     } catch (relayErr) {
-                        if (albumParentKey) {
-                            try {
-                                // Lightweight relay-only retry (zero media re-upload)
-                                const relayedRetry = await buildAndRelay(false);
-                                if (!firstSent) firstSent = relayedRetry;
-                                deliveredCount++;
-                            } catch (retryErr) {
-                                console.warn(`[Album Photo #${i + 1} Relay Retry Failed]:`, retryErr.message);
-                            }
-                        } else {
-                            console.warn(`[Album Photo #${i + 1} Relay Failed]:`, relayErr.message);
+                        console.warn(`[Album Photo #${i + 1} Relay Failed]:`, relayErr.message);
+                        // Fallback to direct sendMessage only if relay itself failed
+                        const fallbackOpts = { image: entry.item.buf, mimetype: entry.item.mime };
+                        if (i === 0 && !isGenericPhotoText) fallbackOpts.caption = finalText;
+                        try {
+                            const fbSent = await activeAcc.sock.sendMessage(jid, fallbackOpts);
+                            if (!firstSent) firstSent = fbSent;
+                            deliveredCount++;
+                        } catch (fbErr) {
+                            console.warn(`[Album Photo #${i + 1} Relay Fallback Failed]:`, fbErr.message);
                         }
                     }
                 } else {
@@ -3709,7 +3678,7 @@ async function sendWhatsAppMessage(target, text, accountId = null, mediaUrl = nu
                 }
 
                 if (i < preparedResults.length - 1) {
-                    await new Promise(r => setTimeout(r, 25));
+                    await new Promise(r => setTimeout(r, 35));
                 }
             }
             sent = firstSent;
