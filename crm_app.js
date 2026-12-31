@@ -16123,7 +16123,7 @@ function formatOutboundBrandMessage(text) {
 }
 
 // 1:1 Live Chat Multi-Photo Attachment Controller
-const MAX_CHAT_BULK_IMAGES = 20;
+const MAX_CHAT_BULK_IMAGES = 30;
 let _CHAT_BULK_LIMIT_ALERTED = false;
 let CHAT_ATTACHED_IMAGE_DATA = null;
 let CHAT_ATTACHED_IMAGES = [];
@@ -16143,18 +16143,33 @@ function renderChatAttachedImagesPreview() {
     return;
   }
 
+  const total = CHAT_ATTACHED_IMAGES.length;
+  const readyCount = CHAT_ATTACHED_IMAGES.filter(it => it.uploadStatus === 'ready').length;
+  const uploadingCount = CHAT_ATTACHED_IMAGES.filter(it => it.uploadStatus === 'uploading').length;
+
   strip.classList.remove('hidden');
-  if (countBadge) countBadge.innerText = String(CHAT_ATTACHED_IMAGES.length);
+  if (countBadge) countBadge.innerText = String(total);
   if (nameEl) {
-    nameEl.innerText = CHAT_ATTACHED_IMAGES.length === 1
-      ? `${CHAT_ATTACHED_IMAGES[0].name || 'photo.jpg'} — Ready to send`
-      : `${CHAT_ATTACHED_IMAGES.length} photos selected — Will send as album`;
+    if (uploadingCount > 0) {
+      nameEl.innerText = `Uploading ${readyCount}/${total} photo(s)…`;
+    } else if (total === 1) {
+      nameEl.innerText = `${CHAT_ATTACHED_IMAGES[0].name || 'photo.jpg'} — Ready to send`;
+    } else {
+      nameEl.innerText = `${total} photos ready — Will send as album`;
+    }
   }
 
   if (thumbsList) {
-    thumbsList.innerHTML = CHAT_ATTACHED_IMAGES.map((item, idx) => `
+    thumbsList.innerHTML = CHAT_ATTACHED_IMAGES.map((item, idx) => {
+      const statusDot = item.uploadStatus === 'ready'
+        ? `<span class="absolute top-0.5 left-0.5 w-3.5 h-3.5 rounded-full bg-emerald-600 text-white flex items-center justify-center shadow" title="Uploaded & ready"><span class="material-symbols-outlined text-[10px]">check</span></span>`
+        : (item.uploadStatus === 'uploading'
+          ? `<span class="absolute top-0.5 left-0.5 w-3 h-3 rounded-full bg-amber-400 border border-white animate-pulse shadow" title="Uploading…"></span>`
+          : '');
+      return `
       <div class="relative w-14 h-14 rounded-lg overflow-hidden bg-slate-200 shrink-0 border border-emerald-300 shadow-2xs group">
         <img src="${item.dataUrl}" alt="Photo ${idx + 1}" class="w-full h-full object-cover">
+        ${statusDot}
         <span class="absolute bottom-0.5 left-0.5 px-1 rounded bg-slate-900/75 text-white text-[9px] font-bold leading-tight">${idx + 1}</span>
         <button type="button" onclick="removeChatAttachedImage('${item.id}')"
           class="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-rose-600/90 hover:bg-rose-700 text-white flex items-center justify-center shadow transition cursor-pointer"
@@ -16162,7 +16177,8 @@ function renderChatAttachedImagesPreview() {
           <span class="material-symbols-outlined text-[12px]">close</span>
         </button>
       </div>
-    `).join('');
+    `;
+    }).join('');
   }
 }
 
@@ -16203,7 +16219,7 @@ function compressAndAttachChatImage(file) {
         canvas.height = h;
         const ctx = canvas.getContext('2d');
         ctx.drawImage(img, 0, 0, w, h);
-        const compressedDataUrl = canvas.toDataURL('image/jpeg', 0.78);
+        const compressedDataUrl = canvas.toDataURL('image/jpeg', 0.74);
 
         const itemId = 'att_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
         const entry = {
@@ -16212,6 +16228,7 @@ function compressAndAttachChatImage(file) {
           serverUrl: null,
           name: file.name,
           file: file,
+          uploadStatus: 'uploading',
           uploadPromise: null
         };
 
@@ -16230,15 +16247,22 @@ function compressAndAttachChatImage(file) {
                   const u = json?.url || json?.media_url;
                   if (json && json.status === 'success' && u) {
                     entry.serverUrl = u;
+                    entry.uploadStatus = 'ready';
+                  } else {
+                    entry.uploadStatus = 'fallback';
                   }
+                  if (CHAT_ATTACHED_IMAGES.some(it => it.id === itemId)) renderChatAttachedImagesPreview();
                   resUpload(entry.serverUrl);
                 })
                 .catch(err => {
                   console.warn('[Chat Image Upload Note]:', err);
+                  entry.uploadStatus = 'fallback';
+                  if (CHAT_ATTACHED_IMAGES.some(it => it.id === itemId)) renderChatAttachedImagesPreview();
                   resUpload(null);
                 });
-            }, 'image/jpeg', 0.85);
+            }, 'image/jpeg', 0.74);
           } catch (err) {
+            entry.uploadStatus = 'fallback';
             resUpload(null);
           }
         });
@@ -16858,7 +16882,12 @@ async function handleSendMessage(event) {
   }
 
   if (pendingPhotos.length > 0) {
-    const uploadPromises = pendingPhotos.map(p => p && p.uploadPromise ? Promise.race([p.uploadPromise, new Promise(r => setTimeout(r, 2500))]) : Promise.resolve());
+    const waitLimitMs = Math.min(15000, Math.max(4000, pendingPhotos.length * 600));
+    const uploadPromises = pendingPhotos.map(p =>
+      (p && p.uploadPromise && !p.serverUrl)
+        ? Promise.race([p.uploadPromise, new Promise(r => setTimeout(r, waitLimitMs))])
+        : Promise.resolve()
+    );
     await Promise.allSettled(uploadPromises);
   }
 
