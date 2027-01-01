@@ -1026,16 +1026,6 @@ async function convertToWhatsAppOpus(inputBuffer, inputExt = 'mp3') {
         }
     }
 
-    // Check if ALREADY valid WhatsApp-compliant Ogg Opus (starts with OggS and contains OpusHead)
-    const isAlreadyOpusOgg = (actualExt === 'ogg' && inputBuffer.length > 28 &&
-        inputBuffer[0] === 0x4F && inputBuffer[1] === 0x67 && inputBuffer[2] === 0x67 && inputBuffer[3] === 0x53 &&
-        inputBuffer.indexOf(Buffer.from('OpusHead')) !== -1);
-
-    if (isAlreadyOpusOgg) {
-        // Already native Ogg Opus - valid for direct WhatsApp PTT delivery
-        return inputBuffer;
-    }
-
     if (!ffmpegBinPath) {
         console.warn('[Audio Transcode] FFmpeg binary not available, falling back to raw buffer');
         return inputBuffer;
@@ -1051,9 +1041,8 @@ async function convertToWhatsAppOpus(inputBuffer, inputExt = 'mp3') {
     try {
         fs.writeFileSync(tempIn, inputBuffer);
         const { execSync } = require('child_process');
-        // Transcode to strict WhatsApp PTT standard: 48000Hz, mono, libopus in ogg container, voice-optimized voip profile
-        // Include -fflags +genpts+igndts -avoid_negative_ts make_zero to handle browser MediaRecorder WebM fragmented chunks
-        const cmd = `"${ffmpegBinPath}" -y -fflags +genpts+igndts -avoid_negative_ts make_zero -i "${tempIn}" -vn -c:a libopus -b:a 32k -ar 48000 -ac 1 -application voip -f ogg "${tempOut}"`;
+        // Transcode to strict WhatsApp PTT standard: 16000Hz, mono, libopus in clean ogg container (strips browser metadata)
+        const cmd = `"${ffmpegBinPath}" -y -fflags +genpts+igndts -avoid_negative_ts make_zero -i "${tempIn}" -map_metadata -1 -vn -c:a libopus -b:a 24k -ar 16000 -ac 1 -vbr on -compression_level 10 -application voip -f ogg "${tempOut}"`;
         execSync(cmd, { stdio: 'ignore', timeout: 10000 });
         if (fs.existsSync(tempOut) && fs.statSync(tempOut).size > 0) {
             const converted = fs.readFileSync(tempOut);
@@ -4882,12 +4871,32 @@ async function sendWhatsAppMessage(target, text, accountId = null, mediaUrl = nu
                     opusAudioBuf.indexOf(Buffer.from('OpusHead')) !== -1);
 
                 if (isOpusOgg) {
+                    // Extract RFC 7845 Ogg Opus duration from last OggS page granule position (always 48kHz clock)
+                    let pttSeconds = 1;
+                    try {
+                        const lastOggIdx = opusAudioBuf.lastIndexOf(Buffer.from('OggS'));
+                        if (lastOggIdx >= 0 && lastOggIdx + 14 <= opusAudioBuf.length) {
+                            const lo = opusAudioBuf.readUInt32LE(lastOggIdx + 6);
+                            const hi = opusAudioBuf.readInt32LE(lastOggIdx + 10);
+                            if (hi >= 0) {
+                                const granule = (hi * 4294967296) + lo;
+                                const calcSec = Math.round(granule / 48000);
+                                if (calcSec >= 1 && calcSec <= 3600) pttSeconds = calcSec;
+                            }
+                        }
+                    } catch (eDur) {}
+                    const pttWaveform = new Uint8Array(64);
+                    for (let wi = 0; wi < 64; wi++) {
+                        pttWaveform[wi] = 20 + Math.round(45 * Math.abs(Math.sin((wi + 1) * 0.45)));
+                    }
                     sent = await activeAcc.sock.sendMessage(jid, {
                         audio: opusAudioBuf,
                         mimetype: 'audio/ogg; codecs=opus',
-                        ptt: true
+                        ptt: true,
+                        seconds: pttSeconds,
+                        waveform: pttWaveform
                     });
-                    console.log(`[Outbound Voice Delivered] Voice note delivered as WhatsApp PTT to ${jid} (ID: ${sent?.key?.id})`);
+                    console.log(`[Outbound Voice Delivered] Voice note delivered as WhatsApp PTT to ${jid} (${pttSeconds}s, ${opusAudioBuf.length}B, ID: ${sent?.key?.id})`);
                 } else {
                     console.warn('[PTT Not Viable, Sending Playable Standard Audio]: Format is', actualExt);
                     let safeMime = 'audio/mpeg';
