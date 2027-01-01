@@ -593,6 +593,30 @@ indexAllLidMappings();
 
 const SHARED_LID_MAPPINGS_FILE = path.resolve(__dirname, '..', 'lid_mappings.json');
 
+const _LID_DB_SYNCED_PAIRS = new Map();
+const _LID_DB_MISS_CACHE = new Map();
+
+function syncLidMappingToCrmDb(lidDigits, pnDigits, accountId = null) {
+    const cleanLid = String(lidDigits || '').replace(/\D/g, '');
+    const cleanPn = String(pnDigits || '').replace(/\D/g, '');
+    if (cleanLid.length < 10 || cleanPn.length < 10 || cleanLid === cleanPn) return;
+    const cacheKey = `${cleanLid}:${cleanPn}`;
+    if (_LID_DB_SYNCED_PAIRS.has(cacheKey)) return;
+    _LID_DB_SYNCED_PAIRS.set(cacheKey, Date.now());
+    if (_LID_DB_SYNCED_PAIRS.size > 2000) {
+        const firstKey = _LID_DB_SYNCED_PAIRS.keys().next().value;
+        if (firstKey) _LID_DB_SYNCED_PAIRS.delete(firstKey);
+    }
+    _LID_DB_MISS_CACHE.delete(cleanLid);
+    if (typeof callCrmApi === 'function') {
+        callCrmApi('save_lid_mapping', {
+            lid: cleanLid,
+            phone: cleanPn,
+            account_id: accountId || null
+        }).catch(() => {});
+    }
+}
+
 function saveLidMappingToDisk(lidDigits, pnDigits, accountId = null) {
     if (!lidDigits || !pnDigits) return;
     try {
@@ -610,6 +634,7 @@ function saveLidMappingToDisk(lidDigits, pnDigits, accountId = null) {
         sharedMap[lidDigits] = pnDigits;
         sharedMap[pnDigits] = lidDigits;
         fs.writeFileSync(SHARED_LID_MAPPINGS_FILE, JSON.stringify(sharedMap, null, 2));
+        syncLidMappingToCrmDb(lidDigits, pnDigits, accountId);
     } catch (e) {}
 }
 
@@ -681,6 +706,28 @@ async function resolveLidToPhoneNumber(jidOrLid, currentSock = null, accountId =
                 }
             }
         } catch (eDisk) {}
+    }
+
+    // 5. Fallback to shared MySQL lid_mappings table via CRM API (with 30s miss cache)
+    const lastMiss = _LID_DB_MISS_CACHE.get(cleanDigits);
+    if ((!lastMiss || (Date.now() - lastMiss) > 30000) && typeof callCrmApi === 'function') {
+        try {
+            const dbRes = await callCrmApi('resolve_lid_mapping', { lid: cleanDigits });
+            if (dbRes && dbRes.status === 'success' && dbRes.phone) {
+                const ph = String(dbRes.phone).replace(/\D/g, '');
+                if (ph && ph.length >= 10) {
+                    LID_TO_PHONE_MAP.set(cleanDigits, ph);
+                    PHONE_TO_LID_MAP.set(ph, cleanDigits);
+                    saveLidMappingToDisk(cleanDigits, ph, accountId);
+                    return ph;
+                }
+            }
+            _LID_DB_MISS_CACHE.set(cleanDigits, Date.now());
+            if (_LID_DB_MISS_CACHE.size > 2000) {
+                const fk = _LID_DB_MISS_CACHE.keys().next().value;
+                if (fk) _LID_DB_MISS_CACHE.delete(fk);
+            }
+        } catch (eDbLid) {}
     }
 
     return null;
@@ -1433,12 +1480,37 @@ function runWithReceiptLimit(fn) {
     });
 }
 
+// 10-second dedupe cache so Baileys messages.update/message-receipt.update and CB:receipt
+// do not fire duplicate update_message_status HTTP calls for the exact same receipt.
+const RECENT_RECEIPT_DEDUPE_CACHE = new Map();
+const RECENT_RECEIPT_DEDUPE_TTL_MS = 10000;
+const RECENT_RECEIPT_DEDUPE_MAX = 1000;
+
 async function processOutboundReceiptEvent({ accountId, msgId, remoteJid = null, status, statusCode = null, retryCount = 0 }) {
     const cleanAccId = String(accountId || '').trim();
     const cleanMsgId = String(msgId || '').trim();
     const cleanStatus = String(status || '').trim().toUpperCase();
     if (!cleanAccId || !cleanMsgId || !(cleanStatus in WA_STATUS_RANK) || cleanStatus === 'SENDING') return;
     if (isNonDirectReceiptJid(remoteJid)) return;
+
+    if (retryCount === 0) {
+        const nowMs = Date.now();
+        const dedupeKey = `${cleanAccId}::${cleanMsgId}::${cleanStatus}`;
+        const prevTs = RECENT_RECEIPT_DEDUPE_CACHE.get(dedupeKey);
+        if (prevTs && (nowMs - prevTs) < RECENT_RECEIPT_DEDUPE_TTL_MS) {
+            return;
+        }
+        RECENT_RECEIPT_DEDUPE_CACHE.set(dedupeKey, nowMs);
+        if (RECENT_RECEIPT_DEDUPE_CACHE.size > RECENT_RECEIPT_DEDUPE_MAX) {
+            for (const [k, ts] of RECENT_RECEIPT_DEDUPE_CACHE.entries()) {
+                if ((nowMs - ts) >= RECENT_RECEIPT_DEDUPE_TTL_MS || RECENT_RECEIPT_DEDUPE_CACHE.size > RECENT_RECEIPT_DEDUPE_MAX) {
+                    RECENT_RECEIPT_DEDUPE_CACHE.delete(k);
+                } else {
+                    break;
+                }
+            }
+        }
+    }
 
     const payload = {
         message_uid: cleanMsgId,

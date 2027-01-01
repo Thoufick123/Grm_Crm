@@ -138,26 +138,97 @@ function saveBase64MediaIfPresent(&$mediaUrl, $type = null) {
 /**
  * WhatsApp Privacy LID (15-digit linked identifier) to Genuine Phone Resolver
  */
-function resolveLidPhone($phoneOrJid) {
+function ensureLidMappingsTable($pdo) {
+    static $ensured = false;
+    if ($ensured || !$pdo) return;
+    $ensured = true;
+    try {
+        $pdo->exec("
+            CREATE TABLE IF NOT EXISTS `lid_mappings` (
+                `lid` VARCHAR(32) NOT NULL PRIMARY KEY,
+                `phone` VARCHAR(32) NOT NULL,
+                `phone10` VARCHAR(16) NOT NULL,
+                `account_id` VARCHAR(32) NULL,
+                `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                INDEX `idx_lid_phone10` (`phone10`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+        ");
+    } catch (Exception $e) {}
+}
+
+function saveLidMappingToDb($pdo, $lidDigits, $phoneRaw, $accountId = null) {
+    if (!$pdo) return false;
+    $cleanLid = preg_replace('/[^0-9]/', '', (string)$lidDigits);
+    $cleanPn = preg_replace('/[^0-9]/', '', (string)$phoneRaw);
+    if (strlen($cleanLid) < 10 || strlen($cleanPn) < 10 || $cleanLid === $cleanPn) return false;
+    $phone10 = substr($cleanPn, -10);
+    if (!preg_match('/^[6-9]\d{9}$/', $phone10) && strlen($cleanPn) < 10) return false;
+    ensureLidMappingsTable($pdo);
+    try {
+        $stmt = $pdo->prepare("
+            INSERT INTO `lid_mappings` (`lid`, `phone`, `phone10`, `account_id`)
+            VALUES (?, ?, ?, ?)
+            ON DUPLICATE KEY UPDATE
+                `phone` = VALUES(`phone`),
+                `phone10` = VALUES(`phone10`),
+                `account_id` = COALESCE(VALUES(`account_id`), `account_id`),
+                `updated_at` = NOW()
+        ");
+        return $stmt->execute([$cleanLid, $cleanPn, $phone10, $accountId ?: null]);
+    } catch (Exception $e) {
+        return false;
+    }
+}
+
+function resolveLidPhone($phoneOrJid, $pdoOverride = null) {
     if (empty($phoneOrJid)) return $phoneOrJid;
     $target = trim((string)$phoneOrJid);
     $clean = preg_replace('/[^0-9]/', '', $target);
     if (empty($clean)) return $target;
+
+    $formatMapped = function ($mapped) {
+        $mapped = preg_replace('/[^0-9]/', '', (string)$mapped);
+        if (strlen($mapped) >= 10) {
+            if (strlen($mapped) === 10) return '+91 ' . substr($mapped, 0, 5) . ' ' . substr($mapped, 5);
+            if (strlen($mapped) === 12 && str_starts_with($mapped, '91')) return '+91 ' . substr($mapped, 2, 5) . ' ' . substr($mapped, 7);
+            return '+' . $mapped;
+        }
+        return null;
+    };
 
     $sharedLidFile = __DIR__ . '/lid_mappings.json';
     if (file_exists($sharedLidFile)) {
         try {
             $map = json_decode(file_get_contents($sharedLidFile), true) ?: [];
             if (isset($map[$clean])) {
-                $mapped = preg_replace('/[^0-9]/', '', (string)$map[$clean]);
-                if (strlen($mapped) >= 10) {
-                    if (strlen($mapped) === 10) return '+91 ' . substr($mapped, 0, 5) . ' ' . substr($mapped, 5);
-                    if (strlen($mapped) === 12 && str_starts_with($mapped, '91')) return '+91 ' . substr($mapped, 2, 5) . ' ' . substr($mapped, 7);
-                    return '+' . $mapped;
+                $fmt = $formatMapped($map[$clean]);
+                if ($fmt !== null) return $fmt;
+            }
+        } catch (Exception $e) {}
+    }
+
+    static $dbLidCache = [];
+    if (array_key_exists($clean, $dbLidCache)) {
+        return $dbLidCache[$clean] !== null ? $dbLidCache[$clean] : $target;
+    }
+    global $pdo;
+    $db = $pdoOverride ?: ($pdo ?? null);
+    if ($db) {
+        try {
+            ensureLidMappingsTable($db);
+            $stmt = $db->prepare("SELECT `phone` FROM `lid_mappings` WHERE `lid` = ? LIMIT 1");
+            $stmt->execute([$clean]);
+            $rowPhone = $stmt->fetchColumn();
+            if ($rowPhone) {
+                $fmt = $formatMapped($rowPhone);
+                if ($fmt !== null) {
+                    $dbLidCache[$clean] = $fmt;
+                    return $fmt;
                 }
             }
         } catch (Exception $e) {}
     }
+    $dbLidCache[$clean] = null;
     return $target;
 }
 
@@ -1208,7 +1279,9 @@ if (!in_array($action, $publicActions)) {
         'simulate_incoming_call',
         'dismiss_call',
         'webhook_message_revoke',
-        'get_whatsapp_accounts'
+        'get_whatsapp_accounts',
+        'save_lid_mapping',
+        'resolve_lid_mapping'
     ];
     if (!$isAuthenticated && in_array($action, $bridgeAuthorizedActions, true)) {
         $configuredSecret = (string)(getenv('BRIDGE_RECEIPT_SECRET') ?: (getenv('BRIDGE_INTERNAL_SECRET') ?: ($_ENV['BRIDGE_RECEIPT_SECRET'] ?? ($_ENV['BRIDGE_INTERNAL_SECRET'] ?? ''))));
@@ -1261,6 +1334,35 @@ if (!in_array($action, $publicActions)) {
 // preventing parallel API fetches from the same browser tab/device from queueing serially.
 if ($action !== 'save_user_preference' && session_status() === PHP_SESSION_ACTIVE) {
     session_write_close();
+}
+
+// Bridge <-> MySQL shared @lid mapping endpoints
+if ($action === 'save_lid_mapping') {
+    $raw = file_get_contents('php://input');
+    $d = json_decode($raw, true) ?: $_POST;
+    $lid = trim((string)($d['lid'] ?? ''));
+    $phone = trim((string)($d['phone'] ?? ''));
+    $accId = trim((string)($d['account_id'] ?? '')) ?: null;
+    $ok = ($pdo && $lid !== '' && $phone !== '') ? saveLidMappingToDb($pdo, $lid, $phone, $accId) : false;
+    echo json_encode(['status' => $ok ? 'success' : 'error', 'saved' => (bool)$ok]);
+    exit;
+}
+
+if ($action === 'resolve_lid_mapping') {
+    $raw = file_get_contents('php://input');
+    $d = json_decode($raw, true) ?: $_REQUEST;
+    $lid = preg_replace('/[^0-9]/', '', (string)($d['lid'] ?? ($_GET['lid'] ?? '')));
+    $foundPhone = null;
+    if ($pdo && strlen($lid) >= 10) {
+        ensureLidMappingsTable($pdo);
+        try {
+            $stmt = $pdo->prepare("SELECT `phone` FROM `lid_mappings` WHERE `lid` = ? LIMIT 1");
+            $stmt->execute([$lid]);
+            $foundPhone = $stmt->fetchColumn() ?: null;
+        } catch (Exception $e) {}
+    }
+    echo json_encode(['status' => 'success', 'lid' => $lid, 'phone' => $foundPhone]);
+    exit;
 }
 
 // Authenticated payment reset endpoint (moved behind auth gate to fix critical unauthenticated wipe vulnerability)
@@ -7211,6 +7313,10 @@ if ($action === 'receive_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     $phoneInfo = cleanWhatsAppPhone($targetPhone);
     $senderPhone = $phoneInfo['formatted'];
     $clean10 = $phoneInfo['clean10'];
+    if ($pdo && !empty($clean10) && (!empty($lid) || str_contains($senderJid, '@lid'))) {
+        $lidToSave = !empty($lid) ? $lid : explode('@', $senderJid)[0];
+        saveLidMappingToDb($pdo, $lidToSave, $clean10, $payload['account_id'] ?? null);
+    }
     // Never treat an unmapped 12-15 digit LID (not starting with 91[6-9]) as a real Indian phone number
     if (!empty($clean10) && (str_contains($senderJid, '@lid') || !empty($lid)) && !preg_match('/^[6-9]\d{9}$/', $clean10)) {
         $clean10 = '';
