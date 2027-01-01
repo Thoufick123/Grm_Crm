@@ -44922,6 +44922,7 @@ window.dispatchTranslatedVoice = async function (sendMode = 'translated') {
       window.resetVoiceRecorder();
 
       // ONLY dispatch via client Bridge if backend did not already dispatch directly
+      const voiceMsgUid = data.message_uid || data.message_id || ('msg_voice_' + Date.now());
       if (data.bridge_dispatched !== true && targetAudio) {
         let bridgeDispatched = false;
         const inlineAudioData = (typeof targetAudio === 'string' && targetAudio.startsWith('data:'))
@@ -44933,6 +44934,7 @@ window.dispatchTranslatedVoice = async function (sendMode = 'translated') {
             text: '🎤 WhatsApp Voice Note',
             jid: customer?.jid || null,
             accountId: targetAccId,
+            message_uid: voiceMsgUid,
             mediaUrl: data.audio_url || targetAudio,
             media_url: data.audio_url || targetAudio,
             mediaData: inlineAudioData,
@@ -44960,6 +44962,7 @@ window.dispatchTranslatedVoice = async function (sendMode = 'translated') {
                   text: '🎤 WhatsApp Voice Note',
                   jid: customer?.jid || null,
                   accountId: targetAccId,
+                  message_uid: voiceMsgUid,
                   mediaUrl: data.audio_url || targetAudio,
                   media_url: data.audio_url || targetAudio,
                   mediaData: inlineAudioData,
@@ -44979,11 +44982,15 @@ window.dispatchTranslatedVoice = async function (sendMode = 'translated') {
         if (!CRM_STATE.conversations[custId]) {
           CRM_STATE.conversations[custId] = [];
         }
-        const effectiveMsgId = data.message_id || ('msg_voice_' + Date.now());
-        const alreadyExists = CRM_STATE.conversations[custId].some(m => m && (m.id === effectiveMsgId || m.message_uid === effectiveMsgId));
+        const effectiveMsgId = voiceMsgUid;
+        const alreadyExists = CRM_STATE.conversations[custId].some(m => m && (m.id === effectiveMsgId || m.message_uid === effectiveMsgId || (data.whatsapp_msg_id && m.whatsapp_msg_id === data.whatsapp_msg_id)));
         if (!alreadyExists) {
           CRM_STATE.conversations[custId].push({
             id: effectiveMsgId,
+            message_uid: effectiveMsgId,
+            whatsapp_msg_id: data.whatsapp_msg_id || undefined,
+            account_id: targetAccId,
+            direction: 'outbound',
             sender: 'staff',
             text: '🎤 WhatsApp Voice Note',
             type: 'audio',
@@ -44994,7 +45001,7 @@ window.dispatchTranslatedVoice = async function (sendMode = 'translated') {
             audioDuration: data.duration,
             duration: data.duration,
             time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-            status: 'DELIVERED'
+            status: data.status || 'SENT'
           });
           if (typeof saveCRMState === 'function') {
             saveCRMState();

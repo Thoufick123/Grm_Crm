@@ -144,9 +144,10 @@ try {
         }
     }
 
-    // Call WhatsApp Bridge
-    $waMsgId = 'wamid_' . uniqid();
-    $deliveryStatus = 'DELIVERED';
+    // Call WhatsApp Bridge (single authoritative dispatch with shared message_uid)
+    $msgUid = 'msg_voice_' . bin2hex(random_bytes(8));
+    $waMsgId = null;
+    $deliveryStatus = 'SENT';
     $bridgeDispatched = false;
     $accountId = trim((string)($input['account_id'] ?? ''));
     if ($accountId === '' || strtolower($accountId) === 'all') {
@@ -154,7 +155,7 @@ try {
     }
     try {
         $waService = new WhatsAppMediaService();
-        $sendResult = $waService->sendVoiceMessage($phone, $audioUrl, $customerId, $accountId);
+        $sendResult = $waService->sendVoiceMessage($phone, $audioUrl, $customerId, $accountId, $msgUid);
         if (!empty($sendResult['message_id'])) {
             $waMsgId = $sendResult['message_id'];
         }
@@ -169,23 +170,43 @@ try {
         $bridgeDispatched = false;
     }
 
-    // 1. Persist into messages table
+    // 1. Persist into messages table with message_uid, whatsapp_msg_id, direction, account_id so echoes never duplicate
     if ($pdo && !empty($customerId)) {
-        $msgStmt = $pdo->prepare("
-            INSERT INTO `messages` 
-            (`customer_id`, `sender`, `text`, `media_type`, `media_url`, `audio_duration`, `time_str`, `status`, `created_at`)
-            VALUES (?, 'staff', '🎤 WhatsApp Voice Note', 'audio', ?, ?, ?, ?, NOW())
-        ");
-        $msgStmt->execute([
-            $customerId,
-            $audioUrl,
-            (string)$duration,
-            date('h:i A'),
-            $deliveryStatus
-        ]);
+        try {
+            $msgStmt = $pdo->prepare("
+                INSERT INTO `messages` 
+                (`message_uid`, `whatsapp_msg_id`, `customer_id`, `sender`, `direction`, `text`, `message_text`, `media_type`, `media_url`, `audio_duration`, `account_id`, `source`, `time_str`, `timestamp_epoch`, `status`, `created_at`)
+                VALUES (?, ?, ?, 'staff', 'outbound', '🎤 WhatsApp Voice Note', '🎤 WhatsApp Voice Note', 'audio', ?, ?, ?, 'CRM_OUTBOUND', ?, ?, ?, NOW())
+            ");
+            $msgStmt->execute([
+                $msgUid,
+                $waMsgId,
+                $customerId,
+                $audioUrl,
+                (string)$duration,
+                $accountId,
+                date('h:i A'),
+                time(),
+                $deliveryStatus
+            ]);
+        } catch (Exception $eMsgIns) {
+            $msgStmt = $pdo->prepare("
+                INSERT INTO `messages` 
+                (`customer_id`, `sender`, `text`, `media_type`, `media_url`, `audio_duration`, `time_str`, `status`, `created_at`)
+                VALUES (?, 'staff', '🎤 WhatsApp Voice Note', 'audio', ?, ?, ?, ?, NOW())
+            ");
+            $msgStmt->execute([
+                $customerId,
+                $audioUrl,
+                (string)$duration,
+                date('h:i A'),
+                $deliveryStatus
+            ]);
+        }
     }
 
     // 2. Update voice_messages record
+    $effectiveWaId = $waMsgId ?: $msgUid;
     if ($pdo && !empty($voiceMsgId)) {
         $upStmt = $pdo->prepare("
             UPDATE `voice_messages`
@@ -195,7 +216,7 @@ try {
                 `updated_at` = NOW()
             WHERE `id` = ?
         ");
-        $upStmt->execute([$waMsgId, $deliveryStatus, $voiceMsgId]);
+        $upStmt->execute([$effectiveWaId, $deliveryStatus, $voiceMsgId]);
     }
 
     // 3. Update live_messages_queue.json
@@ -203,7 +224,9 @@ try {
     if (file_exists($queueFile)) {
         $q = json_decode(file_get_contents($queueFile), true) ?: [];
         $q[] = [
-            'id' => $waMsgId ?: ('msg_' . uniqid()),
+            'id' => $msgUid,
+            'message_uid' => $msgUid,
+            'whatsapp_msg_id' => $waMsgId,
             'sender_name' => 'CRM Staff',
             'sender_phone' => $phone,
             'customer_id' => $customerId,
@@ -223,7 +246,9 @@ try {
 
     echo json_encode([
         'success' => true,
-        'message_id' => $waMsgId,
+        'message_id' => $msgUid,
+        'message_uid' => $msgUid,
+        'whatsapp_msg_id' => $waMsgId,
         'audio_url' => $audioUrl,
         'duration' => $duration,
         'status' => $deliveryStatus,
