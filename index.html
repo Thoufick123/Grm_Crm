@@ -2557,12 +2557,14 @@
                   <span class="material-symbols-outlined text-[19px]">bolt</span>
                 </button>
 
-                <!-- Input Field: Message Text (Always visible on mobile & desktop) -->
-                <input type="text" id="chat-input-text"
+                <!-- Input Field: Multi-line Message Textarea (preserves newlines for templates & pasted text; Enter sends, Shift+Enter adds newline) -->
+                <textarea id="chat-input-text" rows="1"
                   placeholder="Type a message or response..."
-                  data-i18n-placeholder="customer.type_message" oninput="onReplyInputChange(this.value)"
-                  class="flex-1 min-w-[50px] px-2.5 sm:px-4 py-2 sm:py-2.5 bg-slate-100 border border-slate-200 rounded-xl text-xs font-medium focus:outline-none focus:ring-2 focus:ring-brand-wa focus:bg-white transition"
-                  autocomplete="off">
+                  data-i18n-placeholder="customer.type_message"
+                  oninput="onReplyInputChange(this.value); if(window.autoResizeChatInput) window.autoResizeChatInput(this);"
+                  onkeydown="if(event.key==='Enter' && !event.shiftKey && !event.isComposing){ event.preventDefault(); const f=this.closest('form'); if(f) f.requestSubmit(); }"
+                  class="flex-1 min-w-[50px] px-2.5 sm:px-4 py-2 sm:py-2.5 bg-slate-100 border border-slate-200 rounded-xl text-xs font-medium focus:outline-none focus:ring-2 focus:ring-brand-wa focus:bg-white transition resize-none overflow-y-auto max-h-28 leading-snug"
+                  autocomplete="off"></textarea>
 
                 <!-- Voice Recording Microphone Trigger Button -->
                 <button type="button" id="btn-voice-record" onclick="toggleVoiceRecording()"

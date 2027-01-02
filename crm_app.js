@@ -17217,7 +17217,10 @@ async function handleSendMessage(event) {
 
   saveCRMState();
   const prevInputText = input.value;
-  if (!pendingPhotos.length) input.value = '';
+  if (!pendingPhotos.length) {
+    input.value = '';
+    input.style.height = 'auto';
+  }
   renderChatMessages();
   const qListEl = document.getElementById('conversation-list-container');
   if (qListEl) {
@@ -18206,6 +18209,12 @@ function renderInboxPresetTemplatesBar() {
   }).join('');
 }
 
+window.autoResizeChatInput = function (el) {
+  if (!el) return;
+  el.style.height = 'auto';
+  el.style.height = Math.min(el.scrollHeight || 36, 112) + 'px';
+};
+
 function applyPresetTemplateToComposer(ruleId, autoSend = false) {
   if (!ACTIVE_CUSTOMER_ID) {
     
@@ -18229,6 +18238,7 @@ function applyPresetTemplateToComposer(ruleId, autoSend = false) {
   const inputEl = document.getElementById('chat-input-text');
   if (inputEl) {
     inputEl.value = finalMsg;
+    if (typeof window.autoResizeChatInput === 'function') window.autoResizeChatInput(inputEl);
     inputEl.focus();
   }
 
