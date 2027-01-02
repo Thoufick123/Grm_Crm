@@ -1631,7 +1631,7 @@ var LAST_POLL_EPOCH = window.LAST_POLL_EPOCH || 0;
 var SOCKET_IO = window.SOCKET_IO || null;
 var SOCKET_IO_BRIDGE_URL = window.SOCKET_IO_BRIDGE_URL || null;
 var MULTI_ACCOUNTS_STATE = window.MULTI_ACCOUNTS_STATE || []; // Multi-WhatsApp accounts from Bridge
-var ACTIVE_SEND_ACCOUNT_ID = (typeof localStorage !== 'undefined' && localStorage.getItem('GRM_ACTIVE_SEND_ACCOUNT_ID')) || window.ACTIVE_SEND_ACCOUNT_ID || 'all';
+var ACTIVE_SEND_ACCOUNT_ID = (typeof sessionStorage !== 'undefined' && sessionStorage.getItem('GRM_ACTIVE_SEND_ACCOUNT_ID')) || window.ACTIVE_SEND_ACCOUNT_ID || 'all';
 var REVEALED_CUSTOMERS = window.REVEALED_CUSTOMERS || new Set(); // Stores customer IDs whose numbers are temporarily revealed
 
 // Global Staff Filter Helper for RBAC Isolation across Dashboard & Follow-ups
@@ -6206,7 +6206,7 @@ function renderPhoneSwitcherDropdown() {
 function switchActiveWhatsAppLine(accountId, phoneNumber, label) {
   ACTIVE_SEND_ACCOUNT_ID = accountId;
   try {
-    localStorage.setItem('GRM_ACTIVE_SEND_ACCOUNT_ID', accountId);
+    if (typeof sessionStorage !== 'undefined') sessionStorage.setItem('GRM_ACTIVE_SEND_ACCOUNT_ID', accountId);
   } catch (e) {}
   if (!CRM_STATE.whatsappAccount) {
     CRM_STATE.whatsappAccount = {};
@@ -6239,8 +6239,8 @@ function switchActiveWhatsAppLine(accountId, phoneNumber, label) {
     renderInboxSettingsView();
   }
 
-  // Only deselect active chat when strict per-line inbox filtering is explicitly enabled
-  if (window.INBOX_FILTER_BY_LINE === true && ACTIVE_CUSTOMER_ID && accountId !== 'all') {
+  // Deselect active chat if it belongs to a different WhatsApp line
+  if (ACTIVE_CUSTOMER_ID && accountId !== 'all') {
     const activeCust = (CRM_STATE.customers || []).find(c => c.id === ACTIVE_CUSTOMER_ID);
     const q = activeCust ? (CRM_STATE.queries || []).find(qry => qry.customerId === activeCust.id) : null;
     const cAcc = activeCust ? (activeCust.accountId || (q ? q.accountId : 'account_1')) : null;
@@ -6248,6 +6248,13 @@ function switchActiveWhatsAppLine(accountId, phoneNumber, label) {
       ACTIVE_CUSTOMER_ID = null;
     }
   }
+
+  const qListEl = document.getElementById('conversation-list-container');
+  if (qListEl) {
+    qListEl._lastRenderedFingerprint = null;
+    qListEl._lastQueueFp = null;
+  }
+  window._FORCE_CONV_LIST_RENDER = true;
 
   // Refresh inbox conversation list & header & chat messages & customer 360
   if (ACTIVE_VIEW === 'inbox') {
@@ -8764,10 +8771,10 @@ function renderInboxConversationList() {
   // If saved ACTIVE_SEND_ACCOUNT_ID no longer exists in availableAccounts, reset to 'all'
   if (ACTIVE_SEND_ACCOUNT_ID && ACTIVE_SEND_ACCOUNT_ID !== 'all' && availableAccountIds.length > 0 && !availableAccountIds.includes(ACTIVE_SEND_ACCOUNT_ID)) {
     ACTIVE_SEND_ACCOUNT_ID = 'all';
-    try { if (typeof localStorage !== 'undefined') localStorage.setItem('GRM_ACTIVE_SEND_ACCOUNT_ID', 'all'); } catch (e) {}
+    try { if (typeof sessionStorage !== 'undefined') sessionStorage.setItem('GRM_ACTIVE_SEND_ACCOUNT_ID', 'all'); } catch (e) {}
   }
 
-  if (window.INBOX_FILTER_BY_LINE === true && ACTIVE_SEND_ACCOUNT_ID && ACTIVE_SEND_ACCOUNT_ID !== 'all') {
+  if (ACTIVE_SEND_ACCOUNT_ID && ACTIVE_SEND_ACCOUNT_ID !== 'all') {
     const targetStr = String(ACTIVE_SEND_ACCOUNT_ID).trim().toLowerCase();
     const selectedAccObj = availableAccounts.find(a => String(a.id).trim().toLowerCase() === targetStr);
     const selectedPhone10 = selectedAccObj && selectedAccObj.phone
@@ -8803,11 +8810,7 @@ function renderInboxConversationList() {
       return acc === targetStr || targetStr.includes(acc) || acc.includes(targetStr);
     });
 
-    // Guard: If matches exist on this line, filter to it. If no matches exist (e.g. ID mismatch or new slot),
-    // never wipe out the entire inbox — gracefully keep showing all customer cards!
-    if (lineCards.length > 0) {
-      customerCards = lineCards;
-    }
+    customerCards = lineCards;
   } else {
     // When viewing all lines, show customer threads across all active accounts
     customerCards = customerCards.filter(c => availableAccountIds.includes(c.accountId) || !c.accountId || true);
