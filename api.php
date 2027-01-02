@@ -550,6 +550,50 @@ function pickLeastLoadedEligibleStaff($pdo, $lowThreshold = 0, &$loadMapRef = nu
     return $bestId;
 }
 
+/**
+ * Checks whether a customer (by ID or trailing 10-digit phone) already has an assigned staff owner.
+ * Prevents Bulk Assign / Auto-Assign from overwriting an existing staff owner via duplicate/LID rows.
+ */
+function findExistingPhoneOwner($pdo, $customerId, $phone = '') {
+    if (!$pdo) return null;
+    try {
+        if (!empty($customerId)) {
+            $st = $pdo->prepare("SELECT `assigned_to` FROM `customers` WHERE `id` = ? AND `assigned_to` IS NOT NULL AND `assigned_to` != '' AND UPPER(`assigned_to`) != 'UNASSIGNED' LIMIT 1");
+            $st->execute([$customerId]);
+            $own = $st->fetchColumn();
+            if (!isUnassignedValue($own)) return trim((string)$own);
+
+            $stQ = $pdo->prepare("SELECT `assigned_to` FROM `queries` WHERE `customer_id` = ? AND `assigned_to` IS NOT NULL AND `assigned_to` != '' AND UPPER(`assigned_to`) != 'UNASSIGNED' LIMIT 1");
+            $stQ->execute([$customerId]);
+            $ownQ = $stQ->fetchColumn();
+            if (!isUnassignedValue($ownQ)) return trim((string)$ownQ);
+        }
+        $digits = preg_replace('/[^0-9]/', '', (string)$phone);
+        if (strlen($digits) < 10 && !empty($customerId) && preg_match('/^cust_([6-9]\d{9})(?:_account_\d+)?$/', (string)$customerId, $mIdP)) {
+            $digits = $mIdP[1];
+        }
+        if (strlen($digits) >= 10) {
+            $p10 = substr($digits, -10);
+            try {
+                $stP = $pdo->prepare("SELECT `assigned_to` FROM `customers` WHERE `phone10` = ? AND `assigned_to` IS NOT NULL AND `assigned_to` != '' AND UPPER(`assigned_to`) != 'UNASSIGNED' LIMIT 1");
+                $stP->execute([$p10]);
+                $ownP = $stP->fetchColumn();
+                if (!isUnassignedValue($ownP)) return trim((string)$ownP);
+            } catch (Exception $eP10) {
+                $stP = $pdo->prepare("SELECT `assigned_to` FROM `customers` WHERE (REPLACE(REPLACE(REPLACE(REPLACE(`phone`, ' ', ''), '+', ''), '-', ''), '(', '') LIKE ? OR REPLACE(REPLACE(REPLACE(REPLACE(`whatsapp`, ' ', ''), '+', ''), '-', ''), '(', '') LIKE ?) AND `assigned_to` IS NOT NULL AND `assigned_to` != '' AND UPPER(`assigned_to`) != 'UNASSIGNED' LIMIT 1");
+                $stP->execute(["%$p10", "%$p10"]);
+                $ownP = $stP->fetchColumn();
+                if (!isUnassignedValue($ownP)) return trim((string)$ownP);
+            }
+            $stQP = $pdo->prepare("SELECT `assigned_to` FROM `queries` WHERE REPLACE(REPLACE(REPLACE(REPLACE(`customer_phone`, ' ', ''), '+', ''), '-', ''), '(', '') LIKE ? AND `assigned_to` IS NOT NULL AND `assigned_to` != '' AND UPPER(`assigned_to`) != 'UNASSIGNED' LIMIT 1");
+            $stQP->execute(["%$p10"]);
+            $ownQP = $stQP->fetchColumn();
+            if (!isUnassignedValue($ownQP)) return trim((string)$ownQP);
+        }
+    } catch (Exception $e) {}
+    return null;
+}
+
 function assignCustomerAtomically($pdo, $customerId, $queryId, $accountId, $newStaff, $type = 'AUTO', $reason = null, $initiatedBy = 'system', $onlyIfUnassigned = true) {
     if (!$pdo || empty($customerId) || empty($newStaff)) {
         return ['assigned' => false, 'owner' => null];
@@ -6377,7 +6421,8 @@ if ($action === 'auto_assign_least_loaded' && $_SERVER['REQUEST_METHOD'] === 'PO
 
         // 2. Fetch genuinely unassigned queries (also check authoritative customers.assigned_to)
         $qStmt = $pdo->query("
-            SELECT q.id, q.customer_id, q.account_id, c.assigned_to AS customer_owner
+            SELECT q.id, q.customer_id, q.account_id, c.assigned_to AS customer_owner,
+                   COALESCE(NULLIF(c.phone, ''), NULLIF(c.whatsapp, ''), q.customer_phone) AS customer_phone
             FROM `queries` q
             LEFT JOIN `customers` c ON c.id = q.customer_id
             WHERE (q.assigned_to IS NULL OR q.assigned_to = '' OR UPPER(q.assigned_to) = 'UNASSIGNED')
@@ -6436,11 +6481,19 @@ if ($action === 'auto_assign_least_loaded' && $_SERVER['REQUEST_METHOD'] === 'PO
                 $cid = $uq['customer_id'] ?? '';
                 $qid = $uq['id'];
                 $custOwner = $uq['customer_owner'] ?? '';
+                if (isUnassignedValue($custOwner)) {
+                    $custOwner = findExistingPhoneOwner($pdo, $cid, $uq['customer_phone'] ?? '');
+                }
 
-                // Protect existing customer owner: if customer is already assigned, sync query to that SAME owner!
-                if (!empty($cid) && !isUnassignedValue($custOwner)) {
+                // Protect existing customer owner: if customer (or any matching 10-digit phone row) is already assigned, sync query to that SAME owner!
+                if (!empty($custOwner) && !isUnassignedValue($custOwner)) {
                     $pdo->prepare("UPDATE `queries` SET `assigned_to` = ?, `status` = IF(UPPER(COALESCE(`status`,'NEW')) IN ('RESOLVED','CONVERTED','DND','CLOSED'), `status`, 'ASSIGNED') WHERE `id` = ? AND (`assigned_to` IS NULL OR `assigned_to` = '' OR UPPER(`assigned_to`) = 'UNASSIGNED')")
                         ->execute([$custOwner, $qid]);
+                    if (!empty($cid)) {
+                        $pdo->prepare("UPDATE `customers` SET `assigned_to` = ? WHERE `id` = ? AND (`assigned_to` IS NULL OR `assigned_to` = '' OR UPPER(`assigned_to`) = 'UNASSIGNED')")
+                            ->execute([$custOwner, $cid]);
+                        $processedCustomers[$cid] = $custOwner;
+                    }
                     continue;
                 }
 
@@ -10351,6 +10404,16 @@ if ($action === 'assign_query' && $_SERVER['REQUEST_METHOD'] === 'POST') {
             if (isUnassignedValue($assignedTo) && !$allowUnassign && !isUnassignedValue($lockedPrevOwner)) {
                 $assignedTo = $lockedPrevOwner;
             }
+            // Permanent Staff Lock: once assigned, only Admin / Super Admin can transfer ownership to another staff member
+            if (!isUnassignedValue($lockedPrevOwner) && strcasecmp((string)$assignedTo, (string)$lockedPrevOwner) !== 0) {
+                $sessUser = $_SESSION['user'] ?? [];
+                $sessRole = strtolower(trim((string)($sessUser['role'] ?? '')));
+                $sessId = strtolower(trim((string)($sessUser['id'] ?? '')));
+                $isAdminChanger = ($sessId === 'admin' || $sessRole === 'admin' || $sessRole === 'super admin' || (function_exists('isSubAdminUser') && isSubAdminUser($sessUser)));
+                if (!$isAdminChanger) {
+                    $assignedTo = $lockedPrevOwner;
+                }
+            }
 
             if (!$existingQ) {
                 $pdo->prepare("
@@ -11016,6 +11079,7 @@ if ($action === 'execute_bulk_assign' && $_SERVER['REQUEST_METHOD'] === 'POST') 
                         FROM `queries` q
                         LEFT JOIN `customers` c ON q.customer_id = c.id
                         WHERE (q.assigned_to = 'UNASSIGNED' OR q.assigned_to IS NULL OR q.assigned_to = '' OR q.assigned_to = 'unassigned')
+                          AND (c.assigned_to IS NULL OR c.assigned_to = '' OR UPPER(c.assigned_to) = 'UNASSIGNED')
                           AND q.status NOT IN ('RESOLVED', 'CLOSED', 'DND')
                           AND (c.is_dnd = 0 OR c.is_dnd IS NULL)
 
@@ -11056,6 +11120,7 @@ if ($action === 'execute_bulk_assign' && $_SERVER['REQUEST_METHOD'] === 'POST') 
                         FROM `queries` q
                         LEFT JOIN `customers` c ON q.customer_id = c.id
                         WHERE (q.assigned_to = 'UNASSIGNED' OR q.assigned_to IS NULL OR q.assigned_to = '' OR q.assigned_to = 'unassigned')
+                          AND (c.assigned_to IS NULL OR c.assigned_to = '' OR UPPER(c.assigned_to) = 'UNASSIGNED')
                           AND q.status NOT IN ('RESOLVED', 'CLOSED', 'DND')
                           AND (c.is_dnd = 0 OR c.is_dnd IS NULL)
 
@@ -11107,6 +11172,18 @@ if ($action === 'execute_bulk_assign' && $_SERVER['REQUEST_METHOD'] === 'POST') 
                 $cName = $cand['customer_name'] ?? 'Customer';
                 $cPhone = $cand['customer_phone'] ?? '';
                 $candAcc = $cand['account_id'] ?? $accountId;
+
+                // Protect existing owner: never overwrite a customer/phone already assigned to another staff member
+                $lockedOwner = findExistingPhoneOwner($pdo, $cid, $cPhone);
+                if (!empty($lockedOwner) && strcasecmp($lockedOwner, $staffId) !== 0) {
+                    if (!empty($qid)) {
+                        $pdo->prepare("UPDATE `queries` SET `assigned_to` = ?, `status` = IF(UPPER(COALESCE(`status`,'NEW')) IN ('RESOLVED','CONVERTED','DND','CLOSED'), `status`, 'ASSIGNED') WHERE `id` = ? AND (`assigned_to` IS NULL OR `assigned_to` = '' OR UPPER(`assigned_to`) = 'UNASSIGNED')")->execute([$lockedOwner, $qid]);
+                    }
+                    if (!empty($cid)) {
+                        $pdo->prepare("UPDATE `customers` SET `assigned_to` = ? WHERE `id` = ? AND (`assigned_to` IS NULL OR `assigned_to` = '' OR UPPER(`assigned_to`) = 'UNASSIGNED')")->execute([$lockedOwner, $cid]);
+                    }
+                    continue;
+                }
                 $customerIds[] = $cid;
 
                 // Ensure customer exists in customers table
@@ -11207,9 +11284,9 @@ if ($action === 'execute_bulk_assign' && $_SERVER['REQUEST_METHOD'] === 'POST') 
                 $candPhones10 = array_values(array_unique($candPhones10));
                 foreach ($candPhones10 as $p10) {
                     try {
-                        $pdo->prepare("UPDATE `customers` SET `assigned_to` = ? WHERE REPLACE(REPLACE(REPLACE(REPLACE(`phone`, ' ', ''), '+', ''), '-', ''), '(', '') LIKE ? OR REPLACE(REPLACE(REPLACE(REPLACE(`whatsapp`, ' ', ''), '+', ''), '-', ''), '(', '') LIKE ?")
+                        $pdo->prepare("UPDATE `customers` SET `assigned_to` = ? WHERE (REPLACE(REPLACE(REPLACE(REPLACE(`phone`, ' ', ''), '+', ''), '-', ''), '(', '') LIKE ? OR REPLACE(REPLACE(REPLACE(REPLACE(`whatsapp`, ' ', ''), '+', ''), '-', ''), '(', '') LIKE ?) AND (`assigned_to` IS NULL OR `assigned_to` = '' OR UPPER(`assigned_to`) = 'UNASSIGNED')")
                             ->execute([$staffId, "%$p10", "%$p10"]);
-                        $pdo->prepare("UPDATE `queries` SET `assigned_to` = ?, `status` = 'ASSIGNED' WHERE REPLACE(REPLACE(REPLACE(REPLACE(`customer_phone`, ' ', ''), '+', ''), '-', ''), '(', '') LIKE ?")
+                        $pdo->prepare("UPDATE `queries` SET `assigned_to` = ?, `status` = 'ASSIGNED' WHERE REPLACE(REPLACE(REPLACE(REPLACE(`customer_phone`, ' ', ''), '+', ''), '-', ''), '(', '') LIKE ? AND (`assigned_to` IS NULL OR `assigned_to` = '' OR UPPER(`assigned_to`) = 'UNASSIGNED')")
                             ->execute([$staffId, "%$p10"]);
                     } catch (Exception $ePhSync) {}
                 }
